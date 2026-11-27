@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownRight,
   ArrowRight,
@@ -14,6 +14,8 @@ import {
   CreditCard,
   LayoutDashboard,
   LoaderCircle,
+  LogOut,
+  Menu,
   Package,
   Plus,
   ReceiptText,
@@ -23,12 +25,13 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { ActionMenu } from '@/components/ui/action-menu';
 import { BrandLogo } from '@/components/brand/brand-logo';
 import { ThemeToggle } from '@/components/theme/theme-toggle';
 import { Button, Field, Skeleton } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
-import { authenticatedApiRequest } from '@/features/auth/auth-api';
+import { authenticatedApiRequest, signOut } from '@/features/auth/auth-api';
 import { fetchCustomers } from '@/features/customers/customer-api';
 import { fetchReport, type ReportPayload } from '@/features/reports/report-api';
 
@@ -367,9 +370,13 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
 
 export function AdminDashboardPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const today = useMemo(() => indiaDay(new Date()), []);
   const start = useMemo(() => addDays(today, -29), [today]);
   const end = useMemo(() => addDays(today, 30), [today]);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { show } = useToasts();
   const customers = useQuery({
     queryKey: ['admin-dashboard', 'customers'],
     queryFn: () => fetchCustomers({ q: '', status: 'ALL', page: 1, limit: 1 }),
@@ -418,11 +425,29 @@ export function AdminDashboardPage() {
     { to: '/admin', label: 'Overview', icon: LayoutDashboard },
     ...sections.map(({ to, label, icon }) => ({ to, label, icon })),
   ];
+
+  async function logout() {
+    try {
+      await signOut();
+      queryClient.clear();
+      navigate('/login', { replace: true });
+    } catch (error) {
+      show(error instanceof Error ? error.message : 'Could not sign out. Please try again.', 'error');
+    }
+  }
+
   return (
     <div className="app-surface min-h-screen bg-[#f4f5f7] text-slate-900 lg:flex">
+      {mobileMenuOpen && (
+        <button
+          aria-label="Close admin navigation"
+          className="fixed inset-0 z-30 bg-slate-950/40 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
       <aside
         style={{ backgroundColor: '#121316', color: '#FFFFFF' }}
-        className="hidden w-64 shrink-0 flex-col bg-[#121316] px-5 py-6 text-white lg:flex"
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col bg-[#121316] px-5 py-6 text-white transition-transform duration-300 lg:static lg:z-auto lg:translate-x-0 ${mobileMenuOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'} lg:visible`}
       >
         <Link to="/admin" className="flex items-center gap-3">
           <BrandLogo size="small" />
@@ -431,6 +456,14 @@ export function AdminDashboardPage() {
             <p className="text-[10px] tracking-[.2em] text-slate-400">KAVACH</p>
           </div>
         </Link>
+        <button
+          type="button"
+          aria-label="Close navigation"
+          onClick={() => setMobileMenuOpen(false)}
+          className="absolute right-4 top-6 grid size-9 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
+        >
+          <X size={18} />
+        </button>
         <p className="mb-3 mt-10 px-3 text-[10px] font-bold uppercase tracking-[.18em] text-slate-500">
           Workspace
         </p>
@@ -439,6 +472,7 @@ export function AdminDashboardPage() {
             <Link
               key={to}
               to={to}
+              onClick={() => setMobileMenuOpen(false)}
               className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition ${to === '/admin' ? 'bg-[#C8102E] font-semibold text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}
               style={to === '/admin' ? { backgroundColor: '#C8102E', color: '#FFFFFF' } : undefined}
             >
@@ -461,6 +495,14 @@ export function AdminDashboardPage() {
       <main className="min-w-0 flex-1 px-4 py-5 sm:px-7 lg:px-10 lg:py-8">
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 lg:hidden">
+            <button
+              type="button"
+              aria-label="Open admin navigation"
+              onClick={() => setMobileMenuOpen(true)}
+              className="grid size-10 place-items-center rounded-xl text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+            >
+              <Menu size={20} />
+            </button>
             <BrandLogo size="small" />
             <span className="text-sm font-bold">Virtual Raksha Kavach</span>
           </div>
@@ -486,6 +528,13 @@ export function AdminDashboardPage() {
               <Plus size={17} />
               <span className="hidden sm:inline">Add employee</span>
             </button>
+            <ActionMenu
+              className="lg:hidden"
+              label="Open account actions"
+              items={[
+                { label: 'Sign out', icon: LogOut, onSelect: () => void logout(), destructive: true },
+              ]}
+            />
           </div>
         </header>
 

@@ -31,7 +31,13 @@ export function AuthGuard({ role, children }: { role: AccountRole; children: Rea
   if (session.data.mustChangePassword && location.pathname !== '/first-login-password')
     return <Navigate to="/first-login-password" replace />;
   if (session.data.role !== role) return <Navigate to={rolePaths[session.data.role]} replace />;
-  return children;
+  return (
+    <div
+      className={`authenticated-layout authenticated-layout--${session.data.role.toLowerCase()} ${location.pathname === '/admin' ? 'authenticated-layout--admin-dashboard' : ''}`}
+    >
+      {children}
+    </div>
+  );
 }
 
 export function PermissionGuard({

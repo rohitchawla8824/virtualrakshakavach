@@ -41,6 +41,45 @@ body {
   min-height: 100vh;
   margin: 0;
 }
+.authenticated-layout {
+  --authenticated-watermark-offset: 0px;
+  isolation: isolate;
+}
+.authenticated-layout::before,
+.authenticated-layout .app-surface::before {
+  position: fixed;
+  top: 50%;
+  left: calc(50% + var(--authenticated-watermark-offset));
+  z-index: -1;
+  width: clamp(280px, 24vw, 360px);
+  aspect-ratio: 584 / 765;
+  transform: translate(-50%, -50%);
+  background-image: url('/virtuallogo-transparent.png');
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+  content: '';
+  opacity: 0.055;
+  pointer-events: none;
+}
+.authenticated-layout .app-surface {
+  isolation: isolate;
+}
+@media (min-width: 1024px) {
+  .authenticated-layout--employee,
+  .authenticated-layout--admin-dashboard {
+    --authenticated-watermark-offset: 128px;
+  }
+  .authenticated-layout--customer {
+    --authenticated-watermark-offset: 144px;
+  }
+}
+@media (max-width: 639px) {
+  .authenticated-layout::before,
+  .authenticated-layout .app-surface::before {
+    width: clamp(160px, 50vw, 220px);
+  }
+}
 .auth-backdrop {
   position: absolute;
   inset: 0;
@@ -76,22 +115,6 @@ body {
   background: #7f1024;
   animation-delay: -7s;
 }
-.auth-watermark {
-  position: absolute;
-  top: 50%;
-  left: 47%;
-  width: clamp(16rem, 30vw, 24rem);
-  aspect-ratio: 584 / 765;
-  opacity: 0.18;
-  transform: translate(-50%, -50%);
-  animation: auth-logo-float 12s ease-in-out infinite alternate;
-}
-.auth-watermark img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
 .auth-input {
   transition:
     border-color 180ms ease,
@@ -112,17 +135,8 @@ body {
     transform: translate3d(5%, 4%, 0) scale(1.08);
   }
 }
-@keyframes auth-logo-float {
-  from {
-    transform: translate(-50%, -52%);
-  }
-  to {
-    transform: translate(-50%, -48%);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .auth-glow,
-  .auth-watermark {
+  .auth-glow {
     animation: none;
   }
 }

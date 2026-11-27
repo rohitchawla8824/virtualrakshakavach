@@ -16,6 +16,7 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ActionMenu } from '@/components/ui/action-menu';
 import { BrandLogo } from '@/components/brand/brand-logo';
 import { Badge, Button, Panel, Skeleton } from '@/components/ui/primitives';
 import { signOut, getCurrentUser } from '@/features/auth/auth-api';
@@ -70,6 +71,9 @@ export function PortalLayout({ role }: { role: PortalRole }) {
       })
     : links.CUSTOMER;
   const activeLabel = links[role].find((link) => link.to === location.pathname)?.label ?? title;
+  const profilePath = employee ? '/employee/profile' : '/portal/profile';
+  const profileLabel = employee ? 'Profile & security' : 'Personal profile';
+  const profileIcon = employee ? KeyRound : UserRound;
 
   return (
     <div className={`app-surface min-h-screen text-slate-900 ${employee ? 'bg-[#f4f5f7]' : 'bg-[#f5f5f6]'}`}>
@@ -140,15 +144,31 @@ export function PortalLayout({ role }: { role: PortalRole }) {
         </div>
       </aside>
       <div className={`min-h-screen ${employee ? 'lg:pl-64' : 'lg:pl-72'}`}>
-        <header className={`sticky top-0 z-20 flex h-[76px] items-center gap-3 border-b px-4 backdrop-blur-xl sm:px-7 ${employee ? 'border-slate-200 bg-white/90' : 'border-slate-200 bg-white/95'}`}>
-          <button aria-label="Open navigation" onClick={() => setMobileOpen(true)} className="rounded-lg p-2 text-slate-600 lg:hidden"><Menu size={20} /></button>
-          <div className="hidden items-center gap-2 text-sm text-slate-400 sm:flex"><span>{employee ? 'Workspace' : 'Portal'}</span><span>/</span><span className="font-semibold capitalize text-slate-900">{activeLabel}</span></div>
-          <div className="ml-auto flex items-center gap-2 text-sm text-slate-500">
-            <span className="hidden sm:inline">{employee ? 'Signed in as' : 'Account'}</span>
+        <header className={`sticky top-0 z-20 flex h-[76px] items-center gap-1 border-b px-4 backdrop-blur-xl sm:gap-3 sm:px-7 ${employee ? 'border-slate-200 bg-white/90' : 'border-slate-200 bg-white/95'}`}>
+          <div className="flex min-w-0 shrink-0 items-center gap-1 lg:hidden">
+            <button aria-label="Open navigation" onClick={() => setMobileOpen(true)} className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"><Menu size={20} /></button>
+            <BrandLogo size="small" />
+            <span className="max-w-[88px] text-xs font-bold leading-tight sm:hidden">Virtual Raksha Kavach</span>
+          </div>
+          <div className="hidden items-center gap-2 text-sm text-slate-400 lg:flex"><span>{employee ? 'Workspace' : 'Portal'}</span><span>/</span><span className="font-semibold capitalize text-slate-900">{activeLabel}</span></div>
+          <div className="ml-auto hidden items-center gap-2 text-sm text-slate-500 lg:flex">
+            <span>{employee ? 'Signed in as' : 'Account'}</span>
             <span className="max-w-48 truncate font-medium text-slate-800">{user.data?.displayName ?? user.data?.email ?? 'Loading account…'}</span>
           </div>
-          <ThemeToggle />
-          <Button variant="ghost" className="hidden sm:inline-flex" onClick={() => navigate(employee ? '/employee/profile' : '/portal/profile')}>Account</Button>
+          <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0">
+            <ThemeToggle />
+            <ActionMenu
+              className="lg:hidden"
+              label="Open account actions"
+              items={[
+                { label: profileLabel, icon: profileIcon, to: profilePath },
+                { label: 'Sign out', icon: LogOut, onSelect: () => void logout(), destructive: true },
+              ]}
+            />
+          </div>
+          <div className="hidden lg:inline-flex">
+            <Button variant="ghost" onClick={() => navigate(profilePath)}>Account</Button>
+          </div>
         </header>
         <div className="mx-auto max-w-[1440px] space-y-6 px-4 py-6 sm:px-7 sm:py-8">
           <AnimatePresence mode="wait" initial={false}>

@@ -25,7 +25,7 @@ const rolePaths: Record<AccountRole, string> = {
 
 function BrandPanel() {
   return (
-    <aside className="relative flex min-h-[220px] flex-col justify-between p-6 sm:p-10 lg:min-h-screen lg:p-12">
+    <aside className="relative flex min-h-[88px] flex-col justify-between p-4 sm:min-h-[220px] sm:p-10 lg:min-h-screen lg:p-12">
       <div className="relative flex items-center gap-3">
         <BrandLogo />
         <div>
@@ -33,7 +33,7 @@ function BrandPanel() {
           <p className="text-xs text-white/55">Business management, reimagined</p>
         </div>
       </div>
-      <div className="relative max-w-lg pb-2 pt-10 lg:pb-0">
+      <div className="relative hidden max-w-lg pb-2 pt-10 sm:block lg:pb-0">
         <div className="mb-5 flex size-12 items-center justify-center rounded-2xl border border-action/30 bg-action/10">
           <LockKeyhole size={22} className="text-rose-400" />
         </div>
@@ -81,39 +81,36 @@ export function LoginPage() {
     }
   }
   return (
-    <div className="auth-screen relative min-h-screen overflow-hidden bg-[#080808] text-white lg:grid lg:grid-cols-[1.04fr_0.96fr]">
+    <div className="auth-screen relative min-h-[100dvh] overflow-x-hidden overflow-y-auto bg-[#080808] text-white sm:min-h-screen sm:overflow-hidden lg:grid lg:grid-cols-[1.04fr_0.96fr]">
       <div aria-hidden="true" className="auth-backdrop">
         <div className="auth-grid" />
-        <div className="auth-watermark">
-          <img src="/virtuallogo-transparent.png" alt="" />
-        </div>
         <div className="auth-glow auth-glow-primary" />
         <div className="auth-glow auth-glow-secondary" />
       </div>
       <BrandPanel />
-      <main className="relative flex min-h-[calc(100vh-220px)] items-center justify-center px-5 pb-10 sm:px-10 lg:min-h-screen lg:py-12">
+      <main className="relative flex min-h-[calc(100dvh-88px)] items-center justify-center px-4 pb-4 pt-0 sm:min-h-[calc(100vh-220px)] sm:px-10 sm:pb-10 lg:min-h-screen lg:py-12">
         <motion.div
           initial={{ opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-          className="auth-card w-full max-w-[440px] rounded-3xl border border-white/10 bg-white/[0.045] p-6 shadow-[0_24px_100px_rgba(0,0,0,0.45)] backdrop-blur-xl sm:p-9"
+          className="auth-card w-full max-w-[440px] rounded-3xl border border-white/10 bg-white/[0.045] p-5 shadow-[0_24px_100px_rgba(0,0,0,0.45)] backdrop-blur-xl sm:p-9"
         >
           <div>
-            <div className="mb-6 grid size-12 place-items-center rounded-2xl border border-action/30 bg-action/10 text-rose-400">
+            <div className="mb-3 grid size-10 place-items-center rounded-2xl border border-action/30 bg-action/10 text-rose-400 sm:mb-6 sm:size-12">
               <LockKeyhole size={22} />
             </div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-rose-400">
               Welcome back
             </p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">
+            <h1 className="mt-1 text-3xl font-bold tracking-tight text-white sm:mt-2">
               Sign in to your account
             </h1>
-            <p className="mt-2 text-sm text-white/55">
+            <p className="mt-1 text-sm text-white/55 sm:mt-2">
               Enter your details to access your workspace.
             </p>
           </div>
-          <form className="mt-8 space-y-5" onSubmit={submit}>
-            <label className="block space-y-1.5 text-sm font-medium text-white/80">
+          <form className="mt-5 space-y-3 sm:mt-8 sm:space-y-5" onSubmit={submit}>
+            <label className="block space-y-1 text-sm font-medium text-white/80 sm:space-y-1.5">
               <span>Email address</span>
               <span className="relative block">
                 <Mail
@@ -131,7 +128,7 @@ export function LoginPage() {
                 />
               </span>
             </label>
-            <label className="block space-y-1.5 text-sm font-medium text-white/80">
+            <label className="block space-y-1 text-sm font-medium text-white/80 sm:space-y-1.5">
               <span>Password</span>
               <span className="relative block">
                 <LockKeyhole
@@ -169,7 +166,7 @@ export function LoginPage() {
               {submitting ? 'Signing in…' : 'Sign in'} {!submitting && <ArrowRight size={17} />}
             </Button>
           </form>
-          <p className="mt-8 text-center text-xs leading-5 text-white/40">
+          <p className="mt-5 text-center text-xs leading-5 text-white/40 sm:mt-8">
             Protected workspace · Your account access is managed by your administrator.
           </p>
         </motion.div>
