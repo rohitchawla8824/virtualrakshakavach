@@ -1,8 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { validateRequest } from '../../middleware/validate-request.js';
-import { authenticateUser, requireCsrf, requireRole } from '../auth/auth.middleware.js';
 import {
+  authenticateUser,
+  requireCsrf,
+  requirePermission,
+  requireRole,
+} from '../auth/auth.middleware.js';
+import { passwordSchema } from '../auth/auth.schemas.js';
+import {
+  createEmployeeAccountController,
   listAssignableEmployeesController,
   ownEmployeeProfileController,
   updateOwnEmployeeProfileController,
@@ -23,6 +30,24 @@ const ownProfileSchema = z
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0);
+const createEmployeeSchema = z
+  .object({
+    email: z.string().trim().email().max(254),
+    displayName: z.string().trim().min(1).max(160),
+    phone: z.string().trim().max(32).optional(),
+    permissions: z.array(z.string().trim().min(3).max(80)).max(100),
+    temporaryPassword: passwordSchema,
+  })
+  .strict();
+employeeRouter.post(
+  '/',
+  authenticateUser,
+  requireCsrf,
+  requireRole('ADMIN'),
+  requirePermission('users:invite'),
+  validateRequest({ body: createEmployeeSchema }),
+  createEmployeeAccountController,
+);
 employeeRouter.get('/me', authenticateUser, ownEmployeeProfileController);
 employeeRouter.patch(
   '/me',

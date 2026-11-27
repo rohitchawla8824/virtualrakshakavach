@@ -94,7 +94,7 @@ describe('authentication API', () => {
       employeeId: '665f00000000000000000003',
       sessionId: 'employee-session',
       role: 'EMPLOYEE',
-      permissions: ['customers:read', 'customers:create'],
+      permissions: ['customers:read'],
     };
     const testApp = express();
     testApp.get(
@@ -110,7 +110,7 @@ describe('authentication API', () => {
     const response = await request(testApp).get('/me');
 
     expect(response.status).toBe(200);
-    expect(response.body.user.permissions).toEqual(['customers:read', 'customers:create']);
+    expect(response.body.user.permissions).toEqual(['customers:read']);
     expect(response.body.user.passwordHash).toBeUndefined();
   });
 });

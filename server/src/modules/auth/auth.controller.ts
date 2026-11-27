@@ -12,7 +12,6 @@ import { createCsrfToken, hashOpaqueToken } from './auth.crypto.js';
 import {
   acceptInvitation,
   confirmEmailChange,
-  createInvitation,
   changePassword,
   issuePasswordReset,
   loadPublicUser,
@@ -123,11 +122,6 @@ export const confirmEmailChangeController: RequestHandler = async (request, resp
   await confirmEmailChange(request.body.token);
   clearAuthCookies(response);
   response.status(200).json({ message: 'Email address confirmed. Please sign in again.' });
-};
-
-export const createInvitationController: RequestHandler = async (request, response) => {
-  const invitation = await createInvitation(request.body, request.auth!.userId);
-  response.status(201).json({ invitation });
 };
 
 export const acceptInvitationController: RequestHandler = async (request, response) => {

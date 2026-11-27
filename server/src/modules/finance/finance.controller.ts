@@ -1,5 +1,8 @@
 import type { RequestHandler } from 'express';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { AuthError } from '../auth/auth.errors.js';
+import { CustomerModel } from '../identity/identity.model.js';
 import {
   createInvoice,
   createRefund,
@@ -49,20 +52,31 @@ const money = (paise: number) => {
   const value = BigInt(paise);
   return `INR ${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
 };
+async function pdfLogo() {
+  try {
+    return await readFile(resolve(process.cwd(), 'client', 'public', 'virtuallogo.jpeg'));
+  } catch {
+    return undefined;
+  }
+}
 export const listInvoicesController: RequestHandler = async (req, res) =>
   res.json(json(await listInvoices(auth(req), req.query as never)));
 export const createInvoiceController: RequestHandler = async (req, res) =>
   res.status(201).json({ invoice: json(await createInvoice(req.body, auth(req))) });
 export const invoicePdfController: RequestHandler = async (req, res) => {
   const i = await getInvoice(String(req.params.invoiceId), auth(req));
+  const customer = await CustomerModel.findById(i.customerId).select('displayName email').lean();
   const lines = [
-    `Virtual Raksha Kavach`,
-    `Invoice ${i.invoiceNumber}`,
-    `Issued: ${date(i.issuedAt)}`,
-    `Due: ${date(i.dueAt)}`,
-    `Customer: ${i.customerId}`,
+    `INVOICE  |  ${i.invoiceNumber}`,
+    `Issued: ${date(i.issuedAt)}    Due: ${date(i.dueAt)}`,
     '',
-    'Description | Qty | Unit INR | Line INR',
+    'BILL TO',
+    customer?.displayName ?? 'Customer',
+    customer?.email ?? '',
+    '',
+    'ITEMS',
+    'Description | Qty | Unit price | Line total',
+    '--------------------------------------------------------------------------',
     ...i.lines.map(
       (l) =>
         `${l.nameSnapshot} | ${l.quantity} | ${money(l.unitPricePaise)} | ${money(l.lineTotalPaise)}`,
@@ -72,12 +86,13 @@ export const invoicePdfController: RequestHandler = async (req, res) => {
     `${i.taxLabel ?? 'Tax'} (${i.taxRateBps ?? 0} bps): ${money(i.taxPaise)}`,
     `Total: ${money(i.totalPaise)}`,
     `Status: ${i.status}`,
-    'Tax settings require accountant review; this document is not a GST tax invoice.',
+    '',
+    'Tax configuration requires accountant review. This document is not a GST tax invoice.',
   ];
   res
     .type('application/pdf')
     .setHeader('Content-Disposition', `inline; filename="${i.invoiceNumber}.pdf"`)
-    .send(textPdf(lines));
+    .send(textPdf(lines, await pdfLogo()));
 };
 export const listPaymentsController: RequestHandler = async (req, res) =>
   res.json(json(await listPayments(auth(req), req.query as never)));
@@ -100,10 +115,11 @@ export const receiptPdfController: RequestHandler = async (req, res) => {
     .populate('invoiceId', 'invoiceNumber')
     .lean();
   const lines = [
-    `Virtual Raksha Kavach`,
-    `Payment receipt`,
-    `Payment ID: ${p._id}`,
+    `PAYMENT RECEIPT`,
+    `Receipt reference: ${p._id}`,
     `Date: ${date(p.receivedAt ?? p.createdAt)}`,
+    '',
+    'PAYMENT DETAILS',
     `Method: ${p.method}`,
     `Status: ${p.status}`,
     `Amount: ${money(p.amountPaise)}`,
@@ -117,7 +133,7 @@ export const receiptPdfController: RequestHandler = async (req, res) => {
   res
     .type('application/pdf')
     .setHeader('Content-Disposition', `inline; filename="receipt-${p._id}.pdf"`)
-    .send(textPdf(lines));
+    .send(textPdf(lines, await pdfLogo()));
 };
 export const customerLedgerController: RequestHandler = async (req, res) =>
   res.json(json(await ledger(auth(req), String(req.params.customerId))));

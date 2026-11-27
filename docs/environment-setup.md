@@ -26,7 +26,7 @@ repository or print secret values in deployment logs.
 | Name                           | Value / rule                                                                                     | Secret?                                             |
 | ------------------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
 | `NODE_ENV`                     | `production`                                                                                     | No                                                  |
-| `NODE_VERSION`                 | `24.11.1` or a tested compatible Node 24 LTS patch                                                | No                                                  |
+| `NODE_VERSION`                 | `24.11.1` or a tested compatible Node 24 LTS patch                                               | No                                                  |
 | `HOST`                         | `0.0.0.0` (Render public services require this bind address)                                     | No                                                  |
 | `PORT`                         | Leave unset; Render injects the listener port                                                    | No                                                  |
 | `MONGODB_URI`                  | Atlas demo-cluster URI; URL-encode reserved credential characters; use a least-privilege DB user | **Yes**                                             |
@@ -49,27 +49,28 @@ repository or print secret values in deployment logs.
 
 Render supplies `PORT`; the app default is only for local development. The API's production startup
 rejects missing MongoDB, JWT, SMTP host/from, local frontend URLs, and local CORS origins. SMTP is
-mandatory in production because account invitation and recovery links are email-based.
+required for password recovery, email changes, and configured email notifications; customer account
+creation itself uses a staff-set temporary password.
 
 ### SMTP caveat for Render Free
 
 Render Free blocks outbound ports `25`, `465`, and `587`; many SMTP providers require one of those.
 The application's current mail adapter speaks SMTP, not an email provider's HTTPS API. Before using
 Render Free, confirm an approved relay supports a permitted port (for example, a provider-supported
-alternate submission port), and test invitation, reset, and notification messages. If not, email
-features are a blocker for this hosting choice; do not enter customer accounts that cannot recover
-access. Do not select a paid provider or host without approval.
+alternate submission port), and test password-reset, email-change, and notification messages. If not,
+email-dependent recovery and notification features are a blocker for this hosting choice. Do not
+select a paid provider or host without approval.
 
 ## Cloudflare Pages variables
 
 Set build and Function variables in the Pages project's **Production** environment. Keep preview
 branches disconnected from the demo database unless they have an isolated database of their own.
 
-| Name                | Value                                         | Purpose                                                   |
-| ------------------- | --------------------------------------------- | --------------------------------------------------------- |
+| Name                | Value                                              | Purpose                                                   |
+| ------------------- | -------------------------------------------------- | --------------------------------------------------------- |
 | `NODE_VERSION`      | `24.11.1` (or tested compatible Node 24 LTS patch) | Pages build runtime                                       |
-| `VITE_API_BASE_URL` | `/api/v1`                                     | Public build-time API path; deliberately same-origin      |
-| `API_ORIGIN`        | `https://<service>.onrender.com`              | Pages Function upstream; runtime variable, no credentials |
+| `VITE_API_BASE_URL` | `/api/v1`                                          | Public build-time API path; deliberately same-origin      |
+| `API_ORIGIN`        | `https://<service>.onrender.com`                   | Pages Function upstream; runtime variable, no credentials |
 
 Only `VITE_*` values are compiled into JavaScript. Never put MongoDB, JWT, SMTP, or Razorpay secrets
 there. `VITE_API_PROXY_TARGET` is for local Vite development and must not be set to a secret or used

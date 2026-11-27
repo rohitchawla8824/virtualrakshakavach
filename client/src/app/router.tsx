@@ -8,6 +8,7 @@ import {
   EmployeeProfilePage,
   FinancePage,
   ForgotPasswordPage,
+  FirstLoginPasswordPage,
   InvitationAcceptPage,
   LoginPage,
   PasswordResetPage,
@@ -16,11 +17,14 @@ import {
   PortalProductsPage,
   ReportsPage,
   SubscriptionsPage,
+  WelcomePage,
 } from './lazy-pages';
 
 export const router = createBrowserRouter([
   { path: '/', element: <Navigate to="/admin" replace /> },
   { path: '/login', element: <LoginPage /> },
+  { path: '/welcome', element: <WelcomePage /> },
+  { path: '/first-login-password', element: <FirstLoginPasswordPage /> },
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/reset-password', element: <PasswordResetPage /> },
   { path: '/invite/accept', element: <InvitationAcceptPage /> },
@@ -36,11 +40,7 @@ export const router = createBrowserRouter([
       { index: true, element: <PortalDashboard role="EMPLOYEE" /> },
       {
         path: 'customers',
-        element: (
-          <PermissionGuard anyOf={['customers:read', 'customers:create']}>
-            <CustomerManagementPage role="EMPLOYEE" />
-          </PermissionGuard>
-        ),
+        element: <CustomerManagementPage role="EMPLOYEE" />,
       },
       {
         path: 'customers/:customerId',

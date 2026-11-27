@@ -37,7 +37,7 @@
   box-sizing: border-box;
 }
 body {
-  min-width: 320px;
+  min-width: 0;
   min-height: 100vh;
   margin: 0;
 }
@@ -141,6 +141,47 @@ select:focus-visible {
   color-scheme: dark;
   background: #080808;
   color: #e2e8f0;
+}
+.welcome-screen {
+  position: relative;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(200, 16, 46, 0.2), transparent 38%),
+    #080808;
+}
+.welcome-orb {
+  position: absolute;
+  width: min(80vw, 720px);
+  aspect-ratio: 1;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 50%;
+  box-shadow: 0 0 0 52px rgba(255, 255, 255, 0.015), 0 0 0 104px rgba(255, 255, 255, 0.01);
+  animation: welcome-pulse 2.4s ease-out infinite;
+}
+@keyframes welcome-pulse {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+}
+.dark .app-surface {
+  background-color: #080808 !important;
+  color: #e2e8f0;
+}
+.dark .app-surface article,
+.dark .app-surface .bg-white\/90,
+.dark .app-surface .bg-white\/95 {
+  background-color: #161616;
+  border-color: #303030;
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-orb {
+    animation: none;
+  }
 }
 .dark .app-surface {
   background: #080808;

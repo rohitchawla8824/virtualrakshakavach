@@ -5,7 +5,6 @@ import {
   acceptInvitationController,
   changePasswordController,
   confirmEmailChangeController,
-  createInvitationController,
   csrfController,
   currentUserController,
   forgotPasswordController,
@@ -18,22 +17,15 @@ import {
 import {
   authenticateCsrfSource,
   authenticateUser,
+  authenticateUserForPasswordChange,
   requireCsrf,
-  requirePermission,
   requireRefreshCsrf,
   requireRefreshCsrfWhenPresent,
   requireRole,
 } from './auth.middleware.js';
+import { passwordSchema } from './auth.schemas.js';
 import { z } from 'zod';
 
-const passwordSchema = z
-  .string()
-  .min(12)
-  .max(128)
-  .refine(
-    (password) => Buffer.byteLength(password, 'utf8') <= 72,
-    'Password must be no more than 72 UTF-8 bytes.',
-  );
 const loginSchema = z
   .object({ email: z.string().trim().email().max(254), password: z.string().min(1).max(128) })
   .strict();
@@ -43,15 +35,6 @@ const resetSchema = z
   .strict();
 const invitationAcceptSchema = resetSchema;
 const confirmEmailChangeSchema = z.object({ token: z.string().min(32).max(200) }).strict();
-const createInvitationSchema = z
-  .object({
-    email: z.string().trim().email().max(254),
-    displayName: z.string().trim().min(1).max(160),
-    role: z.enum(['EMPLOYEE', 'CUSTOMER']),
-    phone: z.string().trim().max(32).optional(),
-    permissions: z.array(z.string().trim().min(3).max(80)).max(100).optional(),
-  })
-  .strict();
 const statusSchema = z.object({ status: z.enum(['ACTIVE', 'SUSPENDED']) }).strict();
 const userIdSchema = z.object({ userId: z.string().regex(/^[a-f\d]{24}$/i) });
 
@@ -81,7 +64,7 @@ export const authRouter = Router();
 authRouter.post('/login', loginLimiter, validateRequest({ body: loginSchema }), loginController);
 authRouter.post(
   '/change-password',
-  authenticateUser,
+  authenticateUserForPasswordChange,
   requireCsrf,
   validateRequest({
     body: z
@@ -93,7 +76,7 @@ authRouter.post(
 authRouter.post('/logout', requireRefreshCsrfWhenPresent, logoutController);
 authRouter.post('/refresh', requireRefreshCsrf, refreshController);
 authRouter.get('/csrf', authenticateCsrfSource, csrfController);
-authRouter.get('/me', authenticateUser, currentUserController);
+authRouter.get('/me', authenticateUserForPasswordChange, currentUserController);
 authRouter.post(
   '/forgot-password',
   recoveryLimiter,
@@ -117,15 +100,6 @@ authRouter.post(
   recoveryLimiter,
   validateRequest({ body: invitationAcceptSchema }),
   acceptInvitationController,
-);
-authRouter.post(
-  '/invitations',
-  authenticateUser,
-  requireCsrf,
-  requireRole('ADMIN'),
-  requirePermission('users:invite'),
-  validateRequest({ body: createInvitationSchema }),
-  createInvitationController,
 );
 authRouter.patch(
   '/users/:userId/status',

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { app } from '../src/app.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
-import { createInvitation } from '../src/modules/auth/auth.service.js';
-import { CustomerModel, EmployeeModel } from '../src/modules/identity/identity.model.js';
+import { verifyPassword } from '../src/modules/auth/auth.crypto.js';
+import { CustomerModel, EmployeeModel, UserModel } from '../src/modules/identity/identity.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
 import {
   archiveCustomer,
@@ -19,7 +19,7 @@ import {
 
 vi.mock('../src/modules/auth/auth.service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/modules/auth/auth.service.js')>();
-  return { ...actual, createInvitation: vi.fn() };
+  return { ...actual, requestEmailChange: vi.fn() };
 });
 
 const admin: AuthContext = {
@@ -33,7 +33,7 @@ const employee: AuthContext = {
   employeeId: '665f00000000000000000003',
   sessionId: 'session-employee',
   role: 'EMPLOYEE',
-  permissions: ['customers:read', 'customers:create', 'customers:update'],
+  permissions: ['customers:read', 'customers:update'],
 };
 
 function chain(value: unknown) {
@@ -80,15 +80,6 @@ describe('customer management service', () => {
     expect(findSpy).not.toHaveBeenCalled();
   });
 
-  it('denies employee customer creation without the create permission', async () => {
-    const restricted = { ...employee, permissions: ['customers:read'] };
-    const invitationSpy = vi.mocked(createInvitation);
-    await expect(
-      createCustomer({ displayName: 'Asha Rao', email: 'asha@example.test' }, restricted),
-    ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
-    expect(invitationSpy).not.toHaveBeenCalled();
-  });
-
   it('denies employee profile updates without the update permission', async () => {
     const restricted = { ...employee, permissions: ['customers:read'] };
     const findSpy = vi.spyOn(CustomerModel, 'findOne');
@@ -114,27 +105,66 @@ describe('customer management service', () => {
     expect(findSpy).not.toHaveBeenCalled();
   });
 
-  it('automatically assigns an employee-created customer to the creator', async () => {
-    vi.spyOn(CustomerModel, 'exists').mockResolvedValue(null);
-    vi.mocked(createInvitation).mockResolvedValue({
+  it('lets every employee create a customer with a hashed temporary password', async () => {
+    const temporaryPassword = 'Temporary Customer 2026!';
+    const user = {
+      _id: '665f00000000000000000004',
       id: '665f00000000000000000004',
-      profileId: '665f00000000000000000005',
       email: 'asha@example.test',
-      role: 'CUSTOMER',
-      invitationExpiresAt: new Date('2026-11-16T00:00:00.000Z'),
-    });
+      status: 'INVITED',
+      save: vi.fn().mockResolvedValue(undefined),
+    };
+    const customer = {
+      _id: '665f00000000000000000005',
+      id: '665f00000000000000000005',
+    };
+    vi.spyOn(UserModel, 'exists').mockResolvedValue(null);
+    vi.spyOn(CustomerModel, 'exists').mockResolvedValue(null);
+    const createUser = vi.spyOn(UserModel, 'create').mockResolvedValue(user as never);
+    const createProfile = vi.spyOn(CustomerModel, 'create').mockResolvedValue(customer as never);
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
-    await createCustomer({ displayName: 'Asha Rao', email: 'asha@example.test' }, employee);
+    const result = await createCustomer(
+      {
+        displayName: 'Asha Rao',
+        email: 'asha@example.test',
+        temporaryPassword,
+      },
+      { ...employee, permissions: [] },
+    );
 
-    expect(createInvitation).toHaveBeenCalledWith(
+    expect(createUser).toHaveBeenCalledWith(
       expect.objectContaining({
+        email: 'asha@example.test',
         role: 'CUSTOMER',
+        status: 'INVITED',
+        mustChangePassword: true,
+        passwordHash: expect.stringMatching(/^\$2/),
+      }),
+    );
+    const createInput = createUser.mock.calls[0]?.[0] as { passwordHash: string };
+    await expect(verifyPassword(temporaryPassword, createInput.passwordHash)).resolves.toBe(true);
+    expect(user.status).toBe('ACTIVE');
+    expect(user.save).toHaveBeenCalledOnce();
+    expect(createProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: user._id,
+        email: 'asha@example.test',
         assignedEmployeeIds: [employee.employeeId],
         primaryEmployeeId: employee.employeeId,
       }),
-      employee.userId,
     );
+    expect(result).toEqual({ customerId: customer.id, email: user.email });
+    expect(result).not.toHaveProperty('passwordHash');
+  });
+
+  it('prevents employees from archiving customer accounts', async () => {
+    const findById = vi.spyOn(CustomerModel, 'findById');
+    await expect(archiveCustomer('665f00000000000000000008', employee)).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'FORBIDDEN',
+    });
+    expect(findById).not.toHaveBeenCalled();
   });
 
   it('does not let employees change assignments, even with profile edit access', async () => {
@@ -247,5 +277,15 @@ describe('customer API access boundaries', () => {
     expect(
       createCustomerSchema.safeParse({ displayName: 'Asha', email: 'not-an-email' }).success,
     ).toBe(false);
+    expect(
+      createCustomerSchema.safeParse({ displayName: 'Asha', email: 'asha@example.test' }).success,
+    ).toBe(false);
+    expect(
+      createCustomerSchema.safeParse({
+        displayName: 'Asha',
+        email: 'asha@example.test',
+        temporaryPassword: 'Strong temporary password 2026!',
+      }).success,
+    ).toBe(true);
   });
 });

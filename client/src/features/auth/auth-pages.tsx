@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/brand-logo';
@@ -9,9 +9,11 @@ import { useToasts } from '@/components/ui/use-toasts';
 import {
   acceptInvitation,
   confirmEmailChange,
+  getCurrentUser,
   requestPasswordReset,
   resetPassword,
   signIn,
+  updatePassword,
   type AccountRole,
 } from './auth-api';
 
@@ -68,7 +70,10 @@ export function LoginPage() {
     try {
       const user = await signIn(email, password);
       queryClient.setQueryData(['auth', 'session'], user);
-      navigate(rolePaths[user.role], { replace: true });
+      navigate(user.mustChangePassword ? '/first-login-password' : '/welcome', {
+        replace: true,
+        state: { user },
+      });
     } catch (error) {
       show(error instanceof Error ? error.message : 'Sign-in failed. Please try again.', 'error');
     } finally {
@@ -80,7 +85,7 @@ export function LoginPage() {
       <div aria-hidden="true" className="auth-backdrop">
         <div className="auth-grid" />
         <div className="auth-watermark">
-        <img src="/virtuallogo-transparent.png" alt="" />
+          <img src="/virtuallogo-transparent.png" alt="" />
         </div>
         <div className="auth-glow auth-glow-primary" />
         <div className="auth-glow auth-glow-secondary" />
@@ -171,6 +176,114 @@ export function LoginPage() {
       </main>
       {view}
     </div>
+  );
+}
+
+export function FirstLoginPasswordPage() {
+  const session = useQuery({
+    queryKey: ['auth', 'session'],
+    queryFn: getCurrentUser,
+    retry: false,
+  });
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const { show, view } = useToasts();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  if (session.isPending)
+    return <main className="min-h-screen bg-surface" aria-label="Loading account" />;
+  if (session.isError || !session.data) return <Navigate to="/login" replace />;
+  if (!session.data.mustChangePassword)
+    return <Navigate to={rolePaths[session.data.role]} replace />;
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (password !== confirmation) {
+      setError('New passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      await updatePassword(currentPassword, password);
+      queryClient.removeQueries({ queryKey: ['auth', 'session'], exact: true });
+      show('Password updated. Sign in again with your new password.', 'success');
+      navigate('/login', { replace: true });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not update your password.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-surface px-5 py-10">
+      <motion.section
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="panel w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 shadow-sm sm:p-9"
+      >
+        <div className="mb-7 flex items-center gap-3">
+          <BrandLogo size="small" />
+          <span className="text-sm font-bold text-navy">Virtual Raksha Kavach</span>
+        </div>
+        <div className="grid size-12 place-items-center rounded-2xl bg-cyan-50 text-cyan">
+          <LockKeyhole size={22} />
+        </div>
+        <p className="mt-6 text-xs font-bold uppercase tracking-[0.16em] text-cyan">
+          First sign-in
+        </p>
+        <h1 className="mt-2 text-2xl font-bold tracking-tight text-navy">
+          Change your temporary password
+        </h1>
+        <p className="mt-2 text-sm leading-6 text-slate-500">
+          Set a new password before continuing. Use at least 12 characters.
+        </p>
+        <form onSubmit={submit} className="mt-6 space-y-4">
+          <Field
+            label="Temporary password"
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+            required
+          />
+          <Field
+            label="New password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            minLength={12}
+            maxLength={72}
+            required
+          />
+          <Field
+            label="Confirm new password"
+            type="password"
+            autoComplete="new-password"
+            value={confirmation}
+            onChange={(event) => setConfirmation(event.target.value)}
+            minLength={12}
+            maxLength={72}
+            required
+          />
+          {error && (
+            <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
+              {error}
+            </p>
+          )}
+          <Button className="w-full" type="submit" disabled={submitting}>
+            {submitting ? 'Updating…' : 'Set new password'}
+          </Button>
+        </form>
+      </motion.section>
+      {view}
+    </main>
   );
 }
 
@@ -273,7 +386,7 @@ function CompleteAccountForm({ mode }: { mode: 'invitation' | 'reset' }) {
       if (isInvitation) {
         const user = await acceptInvitation(token, password);
         queryClient.setQueryData(['auth', 'session'], user);
-        navigate(rolePaths[user.role], { replace: true });
+        navigate('/welcome', { replace: true, state: { user } });
       } else {
         await resetPassword(token, password);
         show('Password updated. Sign in with your new password.', 'success');

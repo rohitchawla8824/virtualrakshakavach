@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
+import { hashPassword } from '../auth/auth.crypto.js';
 import { AuthError } from '../auth/auth.errors.js';
-import { createInvitation, requestEmailChange } from '../auth/auth.service.js';
+import { requestEmailChange } from '../auth/auth.service.js';
 import type { AuthContext } from '../auth/auth.types.js';
 import {
   CustomerModel,
@@ -16,6 +17,7 @@ type CustomerCreateInput = {
   displayName: string;
   email: string;
   phone?: string;
+  temporaryPassword: string;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
 };
@@ -189,8 +191,12 @@ export async function getOwnCustomer(auth: AuthContext) {
 
 export async function createCustomer(input: CustomerCreateInput, auth: AuthContext) {
   if (auth.role === 'CUSTOMER') throw forbidden();
-  requireEmployeePermission(auth, 'customers:create');
-  if (await CustomerModel.exists({ email: input.email.trim().toLowerCase() }))
+  const email = input.email.trim().toLowerCase();
+  const [existingUser, existingCustomer] = await Promise.all([
+    UserModel.exists({ email }),
+    CustomerModel.exists({ email }),
+  ]);
+  if (existingUser || existingCustomer)
     throw new AuthError(
       409,
       'CUSTOMER_EXISTS',
@@ -209,22 +215,59 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
     primaryEmployeeId = validated.primaryEmployeeId;
   }
 
-  const invitation = await createInvitation(
-    {
-      ...input,
+  const passwordHash = await hashPassword(input.temporaryPassword);
+  let userId: Types.ObjectId | undefined;
+  let customerId: Types.ObjectId | undefined;
+  try {
+    const user = await UserModel.create({
+      email,
+      passwordHash,
       role: 'CUSTOMER',
+      status: 'INVITED',
+      mustChangePassword: true,
+    });
+    userId = user._id;
+    const customer = await CustomerModel.create({
+      userId: user._id,
+      displayName: input.displayName,
+      email,
+      phone: input.phone,
       assignedEmployeeIds,
       primaryEmployeeId,
-    },
-    auth.userId,
-  );
-  await AuditLogModel.create({
-    actorUserId: auth.userId,
-    action: 'CUSTOMER_CREATED',
-    entityType: 'Customer',
-    entityId: invitation.profileId,
-  });
-  return invitation;
+    });
+    customerId = customer._id;
+    await AuditLogModel.create({
+      actorUserId: auth.userId,
+      action: 'CUSTOMER_CREATED',
+      entityType: 'Customer',
+      entityId: customer._id,
+    });
+    user.status = 'ACTIVE';
+    await user.save();
+    return { customerId: customer.id, email: user.email };
+  } catch (error) {
+    await Promise.all([
+      ...(userId ? [UserModel.deleteOne({ _id: userId })] : []),
+      ...(customerId
+        ? [
+            CustomerModel.deleteOne({ _id: customerId }),
+            AuditLogModel.deleteOne({
+              actorUserId: auth.userId,
+              action: 'CUSTOMER_CREATED',
+              entityType: 'Customer',
+              entityId: customerId,
+            }),
+          ]
+        : []),
+    ]);
+    if (error && typeof error === 'object' && 'code' in error && error.code === 11000)
+      throw new AuthError(
+        409,
+        'CUSTOMER_EXISTS',
+        'A customer profile already uses this email address.',
+      );
+    throw error;
+  }
 }
 
 export async function updateCustomer(

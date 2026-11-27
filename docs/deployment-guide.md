@@ -87,9 +87,9 @@ Pages Function `API_ORIGIN` in Step 3. Confirm
   this API process, so they are not dependable while it is asleep or restarted. Treat reminders as
   best-effort preview behavior only.
 - Render Free blocks outbound SMTP ports 25, 465, and 587. The current API uses Nodemailer SMTP;
-  invitation, password-reset, and notification email will not work with providers using those ports.
-  Do not invite users until an approved relay using a supported port is configured and tested, or a
-  server-side HTTPS email adapter is implemented. No email provider is selected here.
+  password-reset, email-change, and notification email will not work with providers using those ports.
+  Do not rely on email-dependent recovery until an approved relay using a supported port is configured
+  and tested, or a server-side HTTPS email adapter is implemented. No email provider is selected here.
 - Render's outbound IP ranges are shared and may change. Allowlist the currently displayed ranges
   in Atlas and monitor for changes; a fixed dedicated IP is a paid feature.
 
@@ -100,11 +100,11 @@ These restrictions make Render Free inappropriate for a real business or product
 Create a Git-connected Pages project using the project name selected in Step 2. In **Build &
 deployments** use:
 
-| Setting                | Value                                                         |
-| ---------------------- | ------------------------------------------------------------- |
-| Root directory         | repository root (`/`)                                         |
-| Build command          | `npm ci && npm run build:client`                              |
-| Build output directory | `client/dist`                                                 |
+| Setting                | Value                                                |
+| ---------------------- | ---------------------------------------------------- |
+| Root directory         | repository root (`/`)                                |
+| Build command          | `npm ci && npm run build:client`                     |
+| Build output directory | `client/dist`                                        |
 | Node.js build version  | `24.11.1` (or a tested compatible Node 24 LTS patch) |
 
 Set these Pages variables:
@@ -139,8 +139,9 @@ After Pages deploys, use only synthetic demo data and verify:
 3. `https://<project>.pages.dev/api/v1/health/ready` returns `200` while Atlas is connected.
 4. Browser developer tools show API calls to the Pages origin (not direct `onrender.com` calls),
    with cookies marked HttpOnly, Secure, and SameSite Strict.
-5. Login, session refresh, logout, CSRF-protected mutations, password reset/invitations, PDF download,
-   and Razorpay Test Mode checkout/webhook flow are smoke-tested. Do not use live credentials.
+5. Login, session refresh, logout, CSRF-protected mutations, password reset/email confirmation,
+   previously issued invitation acceptance, PDF download, and Razorpay Test Mode checkout/webhook
+   flow are smoke-tested. Do not use live credentials.
 6. Requests with an unapproved `Origin` do not receive credentialed CORS access.
 7. Render logs contain request IDs and safe error names only; no cookies, passwords, tokens, database
    URIs, personal records, or payment credentials appear.

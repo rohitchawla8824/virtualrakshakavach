@@ -45,6 +45,8 @@ type CustomerFormValues = {
   displayName: string;
   email: string;
   phone: string;
+  temporaryPassword: string;
+  passwordConfirmation: string;
   assignedEmployeeIds: string[];
   primaryEmployeeId: string;
 };
@@ -96,6 +98,8 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
   const [displayName, setDisplayName] = useState(customer?.displayName ?? '');
   const [email, setEmail] = useState(customer?.email ?? '');
   const [phone, setPhone] = useState(customer?.phone ?? '');
+  const [temporaryPassword, setTemporaryPassword] = useState('');
+  const [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [assignedEmployeeIds, setAssignedEmployeeIds] = useState(
     customer?.assignedEmployeeIds?.map(employeeId) ?? [],
   );
@@ -112,10 +116,25 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isCreate && temporaryPassword !== passwordConfirmation) {
+      setError('Temporary passwords do not match.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
-      await onSave({ displayName, email, phone, assignedEmployeeIds, primaryEmployeeId }, customer);
+      await onSave(
+        {
+          displayName,
+          email,
+          phone,
+          temporaryPassword,
+          passwordConfirmation,
+          assignedEmployeeIds,
+          primaryEmployeeId,
+        },
+        customer,
+      );
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Customer could not be saved.');
     } finally {
@@ -150,7 +169,7 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
             </h2>
             <p className="mt-1 text-sm text-slate-500">
               {isCreate
-                ? 'The customer will receive a secure account invitation by email.'
+                ? 'Set a temporary login password. The customer must change it at first sign-in.'
                 : 'Email changes take effect after confirmation at the new address.'}
             </p>
           </div>
@@ -187,6 +206,35 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
             maxLength={32}
           />
         </div>
+        {isCreate && (
+          <>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <Field
+                label="Temporary password"
+                type="password"
+                autoComplete="new-password"
+                value={temporaryPassword}
+                onChange={(event) => setTemporaryPassword(event.target.value)}
+                minLength={12}
+                maxLength={72}
+                required
+              />
+              <Field
+                label="Confirm temporary password"
+                type="password"
+                autoComplete="new-password"
+                value={passwordConfirmation}
+                onChange={(event) => setPasswordConfirmation(event.target.value)}
+                minLength={12}
+                maxLength={72}
+                required
+              />
+            </div>
+            <p className="mt-2 text-xs text-slate-500">
+              Use at least 12 characters. Share the temporary password securely.
+            </p>
+          </>
+        )}
         {isAdmin && (
           <div className="mt-5 rounded-xl border border-slate-200 p-4">
             <h3 className="text-sm font-semibold text-slate-800">Employee assignments</h3>
@@ -195,8 +243,8 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
             ) : employees.isError ? (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                 <p role="alert" className="text-sm text-danger">
-                  Employee assignments couldn’t load. You can still invite the customer without an
-                  assignment and assign an employee later.
+                  Employee assignments couldn’t load. You can still create the customer account
+                  without an assignment and assign an employee later.
                   {requestDiagnostic(employees.error) && (
                     <span className="mt-1 block text-xs text-slate-600">
                       {requestDiagnostic(employees.error)}
@@ -266,7 +314,7 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
             Cancel
           </Button>
           <Button type="submit" disabled={saving}>
-            {saving ? 'Saving…' : isCreate ? 'Send invitation' : 'Save changes'}
+            {saving ? 'Saving…' : isCreate ? 'Create customer account' : 'Save changes'}
           </Button>
         </div>
       </form>
@@ -366,9 +414,10 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     enabled: role === 'EMPLOYEE',
     staleTime: 30_000,
   });
-  const canCreateCustomers =
+  const canReadCustomers =
     role === 'ADMIN' ||
-    (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:create') === true);
+    (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:read') === true);
+  const canCreateCustomers = role === 'ADMIN' || role === 'EMPLOYEE';
   const canUpdateCustomer =
     ownPortal ||
     role === 'ADMIN' ||
@@ -385,7 +434,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   const list = useQuery({
     queryKey: ['customers', { search, status, page }],
     queryFn: () => fetchCustomers({ q: search, status, page, limit: 20 }),
-    enabled: !ownPortal && !customerId,
+    enabled: !ownPortal && !customerId && canReadCustomers,
   });
   const detail = useQuery({
     queryKey: ['customers', ownPortal ? 'me' : customerId],
@@ -418,6 +467,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
       const created = await createCustomer({
         displayName: values.displayName,
         email: values.email,
+        temporaryPassword: values.temporaryPassword,
         ...(values.phone ? { phone: values.phone } : {}),
         ...(role === 'ADMIN'
           ? {
@@ -426,7 +476,10 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
             }
           : {}),
       });
-      show(`Invitation sent to ${created.invitation.email}.`, 'success');
+      show(
+        `Customer account created for ${created.email}. Share the temporary password securely and ask them to change it at first sign-in.`,
+        'success',
+      );
       setEditorOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['customers'] });
       return;
@@ -499,43 +552,57 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-7 sm:py-8">
         {!customerId && !ownPortal && (
           <>
-            <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <p className="text-sm text-slate-500">
-                  Manage customer accounts and assigned relationships.
-                </p>
-              </div>
-              <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-                <label className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 sm:flex-none">
-                  <Search size={16} className="text-slate-400" />
-                  <input
-                    aria-label="Search customers"
-                    value={search}
+            {canReadCustomers ? (
+              <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <p className="text-sm text-slate-500">
+                    Manage customer accounts and assigned relationships.
+                  </p>
+                </div>
+                <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+                  <label className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 sm:flex-none">
+                    <Search size={16} className="text-slate-400" />
+                    <input
+                      aria-label="Search customers"
+                      value={search}
+                      onChange={(event) => {
+                        setSearch(event.target.value);
+                        setPage(1);
+                      }}
+                      placeholder="Search name, email or phone"
+                      className="w-full bg-transparent text-sm outline-none sm:w-64"
+                    />
+                  </label>
+                  <select
+                    aria-label="Filter customer status"
+                    value={status}
                     onChange={(event) => {
-                      setSearch(event.target.value);
+                      setStatus(event.target.value);
                       setPage(1);
                     }}
-                    placeholder="Search name, email or phone"
-                    className="w-full bg-transparent text-sm outline-none sm:w-64"
-                  />
-                </label>
-                <select
-                  aria-label="Filter customer status"
-                  value={status}
-                  onChange={(event) => {
-                    setStatus(event.target.value);
-                    setPage(1);
-                  }}
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="ALL">All statuses</option>
-                  <option value="ACTIVE">Active</option>
-                  <option value="INACTIVE">Archived</option>
-                </select>
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="ALL">All statuses</option>
+                    <option value="ACTIVE">Active</option>
+                    <option value="INACTIVE">Archived</option>
+                  </select>
+                </div>
               </div>
-            </div>
+            ) : (
+              <p className="mb-5 text-sm text-slate-500">
+                You can create customer accounts here. Viewing assigned customer records requires
+                customer read access.
+              </p>
+            )}
             <Panel className="overflow-hidden">
-              {list.isLoading ? (
+              {!canReadCustomers ? (
+                <div className="p-5">
+                  <EmptyState
+                    title="Customer list access is not enabled"
+                    description="Use Add customer to create an account. Customer records remain restricted by employee permissions."
+                  />
+                </div>
+              ) : list.isLoading ? (
                 <div className="space-y-3 p-5">
                   <Skeleton className="h-11" />
                   <Skeleton className="h-11" />

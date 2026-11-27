@@ -115,9 +115,10 @@ Relationships are initial schema definitions and indexes, not finalized business
   are HttpOnly, SameSite Strict, and Secure in production. Refresh secrets and one-time links are
   stored only as hashes. A server-validated HMAC-bound CSRF token is required for cookie-authenticated
   state changes. Sessions expire and are revocable server-side.
-- Admin creates Employee/Customer accounts and delivers approved one-time email invitations. The
-  approved link expires after 24 hours; invitation resend limits remain pending. Email is the primary
-  login identifier and phone is optional. OTP may be added later.
+- Email is the primary login identifier and phone is optional. Admin creates Employee accounts, and
+  Admin or any Employee can create Customer accounts, using temporary passwords hashed immediately.
+  Both account types must change the password at first sign-in; protected APIs reject the account
+  until then. Employee-created customers are assigned to that Employee as primary.
 - Cookie-based state changes require CSRF protection; production requires HTTPS, strict CORS,
   security headers, input validation, rate limits, secret management, and least-privilege database
   access.
@@ -134,8 +135,9 @@ Relationships are initial schema definitions and indexes, not finalized business
 - Razorpay is planned in sandbox/test mode first. Live credentials and activation require client
   approval. Email and in-app reminders are initial channels; SMS/WhatsApp depend on later provider
   and consent decisions.
-- Customer records are invite-provisioned, soft-archived, employee-assignment scoped, and exposed to
-  customers through the authenticated profile only. Customer email changes require a 24-hour
+- Customer records are staff-provisioned with temporary passwords, soft-archived, employee-assignment
+  scoped, and exposed to customers through the authenticated profile only. Previously issued
+  invitation tokens remain redeemable only until expiry. Customer email changes require a 24-hour
   confirmation link to the proposed address and revoke existing sessions after confirmation.
 - Full route scope is in [API Specification](api-specification.md); unapproved request payloads and
   tax behavior are intentionally not invented here.

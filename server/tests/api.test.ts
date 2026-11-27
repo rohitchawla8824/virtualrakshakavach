@@ -7,6 +7,7 @@ import { app } from '../src/app.js';
 import { logger } from '../src/config/logger.js';
 import { errorHandler } from '../src/middleware/error-handler.js';
 import { validateRequest } from '../src/middleware/validate-request.js';
+import { AuthError } from '../src/modules/auth/auth.errors.js';
 import { CategoryModel } from '../src/modules/catalogue/catalogue.model.js';
 import { PaymentModel } from '../src/modules/finance/finance.model.js';
 
@@ -45,6 +46,48 @@ describe('API foundation', () => {
     const response = await request(app).get('/api/v1/not-a-real-module');
     expect(response.status).toBe(404);
     expect(response.body.error).toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('returns a safe actionable 503 when invitation email delivery fails', async () => {
+    const emailApp = express();
+    emailApp.get('/invitation', (_request, _response, next) => {
+      next(
+        new AuthError(
+          503,
+          'EMAIL_DELIVERY_FAILED',
+          'SMTP authentication failed with a private credential.',
+        ),
+      );
+    });
+    emailApp.get('/smtp-auth', (_request, _response, next) => {
+      next(new AuthError(503, 'SMTP_AUTH_FAILED', 'Credential value that must not be exposed.'));
+    });
+    emailApp.get('/unexpected', (_request, _response, next) => {
+      next(new Error('private database details'));
+    });
+    emailApp.use(errorHandler);
+
+    const deliveryFailure = await request(emailApp).get('/invitation');
+    expect(deliveryFailure.status).toBe(503);
+    expect(deliveryFailure.body.error).toEqual({
+      code: 'EMAIL_DELIVERY_FAILED',
+      message: 'Email delivery failed. Verify the server SMTP settings and try again.',
+    });
+    expect(deliveryFailure.text).not.toContain('private credential');
+
+    const authFailure = await request(emailApp).get('/smtp-auth');
+    expect(authFailure.status).toBe(503);
+    expect(authFailure.body.error).toEqual({
+      code: 'SMTP_AUTH_FAILED',
+      message:
+        'SMTP authentication failed. Check the SMTP username and password configured on the server.',
+    });
+    expect(authFailure.text).not.toContain('Credential value');
+
+    const unexpectedFailure = await request(emailApp).get('/unexpected');
+    expect(unexpectedFailure.status).toBe(500);
+    expect(unexpectedFailure.body.error.message).toBe('An unexpected server error occurred.');
+    expect(unexpectedFailure.text).not.toContain('private database details');
   });
 
   it('rejects malformed JSON bodies', async () => {

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -70,6 +71,7 @@ function Stat({
 }
 
 export function PortalDashboard({ role }: { role: PortalRole }) {
+  const reduceMotion = useReducedMotion();
   const user = useQuery({ queryKey: ['current-user'], queryFn: getCurrentUser });
   const own = useQuery({
     queryKey: ['own-customer'],
@@ -166,11 +168,11 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-bold uppercase tracking-[.18em] text-[#C8102E]">
-            {role === 'EMPLOYEE' ? 'Employee portal' : 'Customer portal'}
+            {role === 'EMPLOYEE' ? 'Employee workspace' : 'Customer portal'}
           </p>
           <h1 className="mt-2 text-3xl font-bold">
             {role === 'EMPLOYEE'
-              ? 'Your assigned work'
+              ? 'Overview'
               : `Welcome, ${own.data?.customer.displayName ?? 'back'}`}
           </h1>
           <p className="mt-2 text-sm text-slate-500">
@@ -181,34 +183,58 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
       </header>
       {role === 'EMPLOYEE' ? (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <motion.section
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            className="relative overflow-hidden rounded-3xl bg-[#17181C] px-6 py-7 text-white shadow-lg sm:px-9 sm:py-9"
+          >
+            <motion.div
+              aria-hidden="true"
+              className="absolute -right-16 -top-28 size-80 rounded-full bg-[#C8102E]/25 blur-3xl"
+              animate={reduceMotion ? { opacity: 0.65 } : { scale: [0.92, 1.08, 0.92], opacity: [0.55, 0.9, 0.55] }}
+              transition={reduceMotion ? undefined : { duration: 8, repeat: Infinity, ease: 'easeInOut' }}
+            />
+            <div className="relative flex flex-wrap items-end justify-between gap-5">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[.18em] text-rose-300">Business at a glance</p>
+                <h2 className="mt-2 text-2xl font-bold sm:text-3xl">Good to see you, {user.data?.displayName ?? 'Team member'}</h2>
+                <p className="mt-2 max-w-xl text-sm text-slate-300">Your assigned work, customer activity and approved workspace updates in one place.</p>
+              </div>
+              {canCustomerRead && (
+                <Link to="/employee/customers" className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-4 py-2.5 text-sm font-semibold transition hover:bg-white/10">
+                  View customers <ArrowRight size={16} />
+                </Link>
+              )}
+            </div>
+          </motion.section>
+          <motion.div
+            initial="hidden"
+            animate="show"
+            variants={{ hidden: {}, show: { transition: { staggerChildren: 0.08 } } }}
+            className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
+          >
             {canCustomerRead && (
-              <Stat
-                label="Assigned active customers"
-                value={String(customers.data?.pagination.total ?? 0)}
-                icon={Users}
-              />
+              <motion.div variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }} whileHover={{ y: -3 }} transition={{ duration: 0.2 }}>
+                <Stat label="Assigned active customers" value={String(customers.data?.pagination.total ?? 0)} icon={Users} />
+              </motion.div>
             )}
             {canSubsRead && (
-              <Stat
-                label="Active subscriptions"
-                value={String(activeSubs.length)}
-                icon={ShieldCheck}
-                note={`${upcomingSubs.length} upcoming`}
-              />
+              <motion.div variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }} whileHover={{ y: -3 }} transition={{ duration: 0.2 }}>
+                <Stat label="Active subscriptions" value={String(activeSubs.length)} icon={ShieldCheck} note={`${upcomingSubs.length} upcoming`} />
+              </motion.div>
             )}
             {canFinanceRead && (
-              <Stat
-                label="Payments collected"
-                value={money(paidPaise)}
-                icon={Wallet}
-                note="Successful records only"
-              />
+              <motion.div variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }} whileHover={{ y: -3 }} transition={{ duration: 0.2 }}>
+                <Stat label="Payments collected" value={money(paidPaise)} icon={Wallet} note="Successful records only" />
+              </motion.div>
             )}
             {canFinanceRead && (
-              <Stat label="Open invoice totals" value={money(outstanding)} icon={CreditCard} />
+              <motion.div variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }} whileHover={{ y: -3 }} transition={{ duration: 0.2 }}>
+                <Stat label="Open invoice totals" value={money(outstanding)} icon={CreditCard} />
+              </motion.div>
             )}
-          </div>
+          </motion.div>
           {canCustomerRead && (
             <Panel className="overflow-hidden">
               <div className="flex items-center justify-between border-b border-slate-100 p-5">

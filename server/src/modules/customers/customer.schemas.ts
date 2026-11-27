@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { passwordSchema } from '../auth/auth.schemas.js';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const phone = z.string().trim().max(32).optional();
@@ -29,6 +30,7 @@ export const createCustomerSchema = z
     displayName: z.string().trim().min(1).max(160),
     email: z.string().trim().email().max(254),
     phone,
+    temporaryPassword: passwordSchema,
     assignedEmployeeIds: z.array(objectId).max(50).optional(),
     primaryEmployeeId: objectId.optional(),
   })

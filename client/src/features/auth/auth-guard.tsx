@@ -28,6 +28,8 @@ export function AuthGuard({ role, children }: { role: AccountRole; children: Rea
     );
   if (session.isError || !session.data)
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (session.data.mustChangePassword && location.pathname !== '/first-login-password')
+    return <Navigate to="/first-login-password" replace />;
   if (session.data.role !== role) return <Navigate to={rolePaths[session.data.role]} replace />;
   return children;
 }

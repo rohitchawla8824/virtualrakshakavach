@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bell,
   FileText,
@@ -20,6 +21,7 @@ import { Badge, Button, Panel, Skeleton } from '@/components/ui/primitives';
 import { signOut, getCurrentUser } from '@/features/auth/auth-api';
 import { fetchNotifications } from '@/features/finance/finance-api';
 import { useToasts } from '@/components/ui/use-toasts';
+import { ThemeToggle } from '@/components/theme/theme-toggle';
 
 export type PortalRole = 'EMPLOYEE' | 'CUSTOMER';
 const links = {
@@ -48,7 +50,9 @@ export function PortalLayout({ role }: { role: PortalRole }) {
   const { show } = useToasts();
   const user = useQuery({ queryKey: ['current-user'], queryFn: getCurrentUser });
   const notifications = useQuery({ queryKey: ['notifications'], queryFn: fetchNotifications });
-  const title = role === 'EMPLOYEE' ? 'Employee workspace' : 'Customer portal';
+  const employee = role === 'EMPLOYEE';
+  const title = employee ? 'Employee workspace' : 'Customer portal';
+
   async function logout() {
     try {
       await signOut();
@@ -58,50 +62,43 @@ export function PortalLayout({ role }: { role: PortalRole }) {
       show(error instanceof Error ? error.message : 'Could not sign out. Try again.', 'error');
     }
   }
-  const visibleLinks =
-    role === 'CUSTOMER'
-      ? links.CUSTOMER
-      : links.EMPLOYEE.filter((link) => {
-          if (link.to === '/employee' || link.to === '/employee/profile') return true;
-          if (link.to === '/employee/customers')
-            return user.data?.permissions?.includes('customers:read') === true;
-          if (link.to === '/employee/subscriptions')
-            return user.data?.permissions?.includes('subscriptions:read') === true;
-          if (link.to === '/employee/collections')
-            return (
-              user.data?.permissions?.includes('finance:read') === true ||
-              user.data?.permissions?.includes('payments:record') === true
-            );
-          return false;
-        });
+  const visibleLinks = employee
+    ? links.EMPLOYEE.filter((link) => {
+        if (link.to === '/employee' || link.to === '/employee/profile' || link.to === '/employee/customers') return true;
+        if (link.to === '/employee/subscriptions') return user.data?.permissions?.includes('subscriptions:read') === true;
+        return user.data?.permissions?.includes('finance:read') === true || user.data?.permissions?.includes('payments:record') === true;
+      })
+    : links.CUSTOMER;
   const activeLabel = links[role].find((link) => link.to === location.pathname)?.label ?? title;
+
   return (
-    <div className="min-h-screen bg-[#f5f5f6] text-slate-900">
+    <div className={`app-surface min-h-screen text-slate-900 ${employee ? 'bg-[#f4f5f7]' : 'bg-[#f5f5f6]'}`}>
       {mobileOpen && (
-        <button
+        <motion.button
           aria-label="Close navigation overlay"
-          className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+          className="fixed inset-0 z-30 bg-black/50 backdrop-blur-sm lg:hidden"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
           onClick={() => setMobileOpen(false)}
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-slate-200 bg-white transition-transform ${mobileOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}
+        style={employee ? { backgroundColor: '#121316', color: '#FFFFFF' } : undefined}
+        className={`fixed inset-y-0 left-0 z-40 flex ${employee ? 'w-64' : 'w-72'} flex-col border-r transition-transform duration-300 ${employee ? 'border-white/10 bg-[#121316] text-white' : 'border-slate-200 bg-white'} ${mobileOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}
       >
-        <div className="flex h-20 items-center gap-3 border-b border-slate-100 px-5">
+        <div className={`flex h-20 items-center gap-3 border-b px-5 ${employee ? 'border-white/10' : 'border-slate-100'}`}>
           <BrandLogo size="small" />
           <div>
-            <p className="text-sm font-bold text-slate-900">Virtual Raksha Kavach</p>
-            <p className="text-xs text-slate-500">{title}</p>
+            <p className={`text-sm font-bold ${employee ? 'text-white' : 'text-slate-900'}`}>{employee ? 'VIRTUAL RAKSHA' : 'Virtual Raksha Kavach'}</p>
+            <p className={`text-[10px] tracking-[.18em] ${employee ? 'text-slate-400' : 'text-slate-500'}`}>{employee ? 'KAVACH · EMPLOYEE' : title}</p>
           </div>
-          <button
-            className="ml-auto rounded-lg p-2 lg:hidden"
-            aria-label="Close menu"
-            onClick={() => setMobileOpen(false)}
-          >
+          <button className="ml-auto rounded-lg p-2 lg:hidden" aria-label="Close menu" onClick={() => setMobileOpen(false)}>
             <X size={18} />
           </button>
         </div>
-        <nav aria-label={`${title} navigation`} className="space-y-1 p-4">
+        <p className="mb-3 mt-8 px-7 text-[10px] font-bold uppercase tracking-[.18em] text-slate-500">Workspace</p>
+        <nav aria-label={`${title} navigation`} className="space-y-1 px-4">
           {visibleLinks.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
@@ -109,75 +106,56 @@ export function PortalLayout({ role }: { role: PortalRole }) {
               to={to}
               onClick={() => setMobileOpen(false)}
               className={({ isActive }) =>
-                `flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold transition ${isActive ? 'bg-[#111111] text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-[#C8102E]'}`
+                `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition duration-200 ${employee ? (isActive ? 'bg-[#C8102E] font-semibold text-white shadow-[0_8px_20px_rgba(200,16,46,.22)]' : 'text-slate-300 hover:bg-white/10 hover:text-white') : (isActive ? 'bg-[#111111] font-semibold text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-[#C8102E]')}`
               }
             >
-              <Icon size={18} />
-              {label}
+              <Icon size={18} />{label}
             </NavLink>
           ))}
         </nav>
         <div className="mt-auto p-4">
-          <Panel className="p-4">
-            <div className="flex items-start gap-3">
-              <Bell size={17} className="mt-0.5 text-[#C8102E]" />
-              <div>
-                <p className="text-sm font-semibold">Notifications</p>
-                {notifications.isLoading ? (
-                  <Skeleton className="mt-2 h-4 w-24" />
-                ) : (
-                  <p className="mt-1 text-xs text-slate-500">
-                    {notifications.data?.items.length ?? 0} recent updates
-                  </p>
-                )}
-              </div>
+          {employee ? (
+            <div className="mb-4 rounded-2xl border border-white/10 bg-white/[.04] p-4">
+              <div className="grid size-9 place-items-center rounded-xl bg-white/10 text-rose-300"><ShieldCheck size={18} /></div>
+              <p className="mt-3 text-sm font-semibold text-white">Secure workspace</p>
+              <p className="mt-1 text-xs leading-5 text-slate-400">Your access follows assigned work and approved permissions.</p>
             </div>
-          </Panel>
-          <div className="mt-4 flex items-center gap-3 border-t border-slate-100 pt-4">
-            <div className="grid size-9 place-items-center rounded-full bg-red-50 text-sm font-bold text-[#C8102E]">
-              {user.data?.email?.slice(0, 1).toUpperCase() ?? 'U'}
+          ) : (
+            <Panel className="p-4">
+              <div className="flex items-start gap-3"><Bell size={17} className="mt-0.5 text-[#C8102E]" /><div><p className="text-sm font-semibold">Notifications</p>{notifications.isLoading ? <Skeleton className="mt-2 h-4 w-24" /> : <p className="mt-1 text-xs text-slate-500">{notifications.data?.items.length ?? 0} recent updates</p>}</div></div>
+            </Panel>
+          )}
+          <div className={`mt-4 flex items-center gap-3 border-t pt-4 ${employee ? 'border-white/10' : 'border-slate-100'}`}>
+            <div className={`grid size-9 place-items-center rounded-full text-sm font-bold ${employee ? 'bg-white/10 text-rose-300' : 'bg-red-50 text-[#C8102E]'}`}>
+              {(user.data?.displayName ?? user.data?.email)?.slice(0, 1).toUpperCase() ?? 'U'}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{user.data?.email ?? 'Account'}</p>
-              <Badge tone="slate">{role === 'EMPLOYEE' ? 'Employee' : 'Customer'}</Badge>
+              <p className={`truncate text-sm font-semibold ${employee ? 'text-white' : ''}`}>{user.data?.displayName ?? user.data?.email ?? 'Account'}</p>
+              <Badge tone="slate">{employee ? 'Employee' : 'Customer'}</Badge>
             </div>
-            <button
-              aria-label="Sign out"
-              title="Sign out"
-              className="rounded-lg p-2 text-slate-500 hover:bg-red-50 hover:text-[#C8102E]"
-              onClick={() => void logout()}
-            >
+            <button aria-label="Sign out" title="Sign out" className={`rounded-lg p-2 transition ${employee ? 'text-slate-400 hover:bg-white/10 hover:text-white' : 'text-slate-500 hover:bg-red-50 hover:text-[#C8102E]'}`} onClick={() => void logout()}>
               <LogOut size={18} />
             </button>
           </div>
         </div>
       </aside>
-      <div className="min-h-screen lg:pl-72">
-        <header className="sticky top-0 z-20 flex h-20 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-7">
-          <button
-            aria-label="Open navigation"
-            onClick={() => setMobileOpen(true)}
-            className="rounded-lg p-2 text-slate-600 lg:hidden"
-          >
-            <Menu size={20} />
-          </button>
-          <p className="font-semibold text-slate-700">{activeLabel}</p>
+      <div className={`min-h-screen ${employee ? 'lg:pl-64' : 'lg:pl-72'}`}>
+        <header className={`sticky top-0 z-20 flex h-[76px] items-center gap-3 border-b px-4 backdrop-blur-xl sm:px-7 ${employee ? 'border-slate-200 bg-white/90' : 'border-slate-200 bg-white/95'}`}>
+          <button aria-label="Open navigation" onClick={() => setMobileOpen(true)} className="rounded-lg p-2 text-slate-600 lg:hidden"><Menu size={20} /></button>
+          <div className="hidden items-center gap-2 text-sm text-slate-400 sm:flex"><span>{employee ? 'Workspace' : 'Portal'}</span><span>/</span><span className="font-semibold capitalize text-slate-900">{activeLabel}</span></div>
           <div className="ml-auto flex items-center gap-2 text-sm text-slate-500">
-            <span className="hidden sm:inline">Signed in as</span>
-            <span className="max-w-48 truncate font-medium text-slate-800">
-              {user.data?.email ?? 'Loading account…'}
-            </span>
+            <span className="hidden sm:inline">{employee ? 'Signed in as' : 'Account'}</span>
+            <span className="max-w-48 truncate font-medium text-slate-800">{user.data?.displayName ?? user.data?.email ?? 'Loading account…'}</span>
           </div>
-          <Button
-            variant="ghost"
-            className="hidden sm:inline-flex"
-            onClick={() => navigate(role === 'EMPLOYEE' ? '/employee/profile' : '/portal/profile')}
-          >
-            Account
-          </Button>
+          <ThemeToggle />
+          <Button variant="ghost" className="hidden sm:inline-flex" onClick={() => navigate(employee ? '/employee/profile' : '/portal/profile')}>Account</Button>
         </header>
         <div className="mx-auto max-w-[1440px] space-y-6 px-4 py-6 sm:px-7 sm:py-8">
-          <Outlet />
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={location.pathname} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22, ease: 'easeOut' }}>
+              <Outlet />
+            </motion.div>
+          </AnimatePresence>
         </div>
       </div>
     </div>

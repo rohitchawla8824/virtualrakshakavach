@@ -31,10 +31,17 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, request, respo
   }
 
   const candidate = error as { statusCode?: number; code?: string; message?: string };
+  const emailUnavailable =
+    candidate.statusCode === 503 &&
+    ['EMAIL_NOT_CONFIGURED', 'EMAIL_DELIVERY_FAILED', 'SMTP_AUTH_FAILED'].includes(
+      candidate.code ?? '',
+    );
   const statusCode =
     candidate.statusCode && candidate.statusCode >= 400 && candidate.statusCode < 500
       ? candidate.statusCode
-      : 500;
+      : emailUnavailable
+        ? 503
+        : 500;
   const code = statusCode === 404 ? 'NOT_FOUND' : (candidate.code ?? 'INTERNAL_SERVER_ERROR');
   if (statusCode >= 500)
     logger.error(
@@ -51,9 +58,15 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, request, respo
       message:
         statusCode === 404
           ? 'The requested endpoint was not found.'
-          : statusCode >= 500
-            ? 'An unexpected server error occurred.'
-            : (candidate.message ?? 'The request could not be processed.'),
+          : emailUnavailable
+            ? candidate.code === 'EMAIL_NOT_CONFIGURED'
+              ? 'Account email delivery is not configured. Configure SMTP on the server.'
+              : candidate.code === 'SMTP_AUTH_FAILED'
+                ? 'SMTP authentication failed. Check the SMTP username and password configured on the server.'
+                : 'Email delivery failed. Verify the server SMTP settings and try again.'
+            : statusCode >= 500
+              ? 'An unexpected server error occurred.'
+              : (candidate.message ?? 'The request could not be processed.'),
     },
   });
 };

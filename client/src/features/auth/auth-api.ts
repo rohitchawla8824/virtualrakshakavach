@@ -4,6 +4,7 @@ export type AccountRole = 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER';
 export type CurrentUser = {
   id: string;
   email: string;
+  displayName?: string;
   role: AccountRole;
   status: string;
   mustChangePassword: boolean;

@@ -1,10 +1,17 @@
 import type { RequestHandler } from 'express';
 import {
+  createEmployeeAccount,
   listAssignableEmployees,
   getOwnEmployeeProfile,
   updateOwnEmployeeProfile,
 } from './employee.service.js';
 import { AuthError } from '../auth/auth.errors.js';
+
+export const createEmployeeAccountController: RequestHandler = async (request, response) => {
+  const authenticated = auth(request);
+  const employee = await createEmployeeAccount(request.body, authenticated.userId);
+  response.status(201).json({ employee });
+};
 
 export const listAssignableEmployeesController: RequestHandler = async (request, response) => {
   const { page, limit } = request.query as unknown as { page: number; limit: number };

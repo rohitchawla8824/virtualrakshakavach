@@ -3,6 +3,14 @@ import { lazy } from 'react';
 export const LoginPage = lazy(() =>
   import('@/features/auth/auth-pages').then((page) => ({ default: page.LoginPage })),
 );
+export const WelcomePage = lazy(() =>
+  import('@/features/auth/welcome-page').then((page) => ({ default: page.WelcomePage })),
+);
+export const FirstLoginPasswordPage = lazy(() =>
+  import('@/features/auth/auth-pages').then((page) => ({
+    default: page.FirstLoginPasswordPage,
+  })),
+);
 export const ForgotPasswordPage = lazy(() =>
   import('@/features/auth/auth-pages').then((page) => ({ default: page.ForgotPasswordPage })),
 );

@@ -43,3 +43,14 @@ export async function downloadReportCsv(report: ReportId, filters: ReportFilters
   anchor.remove();
   URL.revokeObjectURL(objectUrl);
 }
+export async function downloadReportPdf(report: ReportId, filters: ReportFilters) {
+  const blob = await authenticatedApiDownload(pathFor(report, filters, 'pdf'));
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = `vrk-${report}-${filters.from}-${filters.to}.pdf`;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}

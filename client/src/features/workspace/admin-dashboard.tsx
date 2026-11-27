@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BrandLogo } from '@/components/brand/brand-logo';
+import { ThemeToggle } from '@/components/theme/theme-toggle';
 import { Button, Field, Skeleton } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
 import { authenticatedApiRequest } from '@/features/auth/auth-api';
@@ -71,7 +72,6 @@ const sections = [
 ];
 const employeePermissions = [
   ['customers:read', 'View assigned customers'],
-  ['customers:create', 'Add customers'],
   ['customers:update', 'Update customer details'],
   ['subscriptions:read', 'View subscriptions'],
   ['subscriptions:assign', 'Assign subscriptions'],
@@ -163,38 +163,40 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [temporaryPassword, setTemporaryPassword] = useState('');
+  const [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [permissions, setPermissions] = useState<string[]>(['customers:read']);
   const [saving, setSaving] = useState(false);
-  const [created, setCreated] = useState<{ profileId: string; email: string; expiresAt: string }>();
+  const [created, setCreated] = useState<{ employeeId: string; email: string }>();
   const [error, setError] = useState('');
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (temporaryPassword !== passwordConfirmation) {
+      setError('Temporary passwords do not match.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
       const result = await authenticatedApiRequest<{
-        invitation: { profileId: string; email: string; invitationExpiresAt: string };
-      }>('/auth/invitations', {
+        employee: { employeeId: string; email: string };
+      }>('/employees', {
         method: 'POST',
         body: JSON.stringify({
           displayName: name,
           email,
           phone: phone || undefined,
-          role: 'EMPLOYEE',
           permissions,
+          temporaryPassword,
         }),
       });
-      setCreated({
-        profileId: result.invitation.profileId,
-        email: result.invitation.email,
-        expiresAt: result.invitation.invitationExpiresAt,
-      });
-      show('Employee invitation sent.', 'success');
+      setCreated(result.employee);
+      setTemporaryPassword('');
+      setPasswordConfirmation('');
+      show('Employee account created.', 'success');
     } catch (caught) {
-      setError(
-        caught instanceof Error ? caught.message : 'Could not send the employee invitation.',
-      );
+      setError(caught instanceof Error ? caught.message : 'Could not create the employee account.');
     } finally {
       setSaving(false);
     }
@@ -208,7 +210,7 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
       <section
         role="dialog"
         aria-modal="true"
-        aria-labelledby="employee-invite-title"
+        aria-labelledby="employee-create-title"
         className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8"
         onMouseDown={(event) => event.stopPropagation()}
       >
@@ -217,11 +219,12 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
             <p className="text-xs font-bold uppercase tracking-[.16em] text-[#C8102E]">
               Team access
             </p>
-            <h2 id="employee-invite-title" className="mt-1 text-2xl font-bold">
-              Invite an employee
+            <h2 id="employee-create-title" className="mt-1 text-2xl font-bold">
+              Add employee
             </h2>
             <p className="mt-2 text-sm text-slate-500">
-              We’ll create their employee profile and send a secure setup link.
+              Set the employee’s email login and temporary password. They must change it at first
+              sign-in.
             </p>
           </div>
           <button
@@ -238,14 +241,18 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
             role="status"
           >
             <div className="flex items-center gap-2 font-semibold text-emerald-800">
-              <Check size={18} /> Invitation sent to {created.email}
+              <Check size={18} /> Employee account created
             </div>
             <p className="mt-3 text-sm text-slate-700">Employee ID</p>
             <code className="mt-1 block break-all rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">
-              {created.profileId}
+              {created.employeeId}
+            </code>
+            <p className="mt-3 text-sm text-slate-700">Email login</p>
+            <code className="mt-1 block break-all rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">
+              {created.email}
             </code>
             <p className="mt-3 text-xs text-slate-600">
-              The employee must accept the email invitation to set a password and sign in.
+              Share the temporary password securely. The employee must change it at first sign-in.
             </p>
             <Button className="mt-5" onClick={onClose}>
               Done
@@ -262,7 +269,7 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
                 maxLength={160}
               />
               <Field
-                label="Email address"
+                label="Email address (login ID)"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -277,10 +284,36 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
               onChange={(e) => setPhone(e.target.value)}
               maxLength={32}
             />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field
+                label="Temporary password"
+                type="password"
+                autoComplete="new-password"
+                value={temporaryPassword}
+                onChange={(event) => setTemporaryPassword(event.target.value)}
+                minLength={12}
+                maxLength={72}
+                required
+              />
+              <Field
+                label="Confirm temporary password"
+                type="password"
+                autoComplete="new-password"
+                value={passwordConfirmation}
+                onChange={(event) => setPasswordConfirmation(event.target.value)}
+                minLength={12}
+                maxLength={72}
+                required
+              />
+            </div>
+            <p className="-mt-2 text-xs text-slate-500">
+              Use at least 12 characters. The employee will choose a new password after signing in.
+            </p>
             <fieldset className="rounded-2xl border border-slate-200 p-4">
               <legend className="px-1 text-sm font-semibold">Employee permissions</legend>
               <p className="mb-3 text-xs text-slate-500">
-                Choose only the work this account should access.
+                All employees can create customer accounts. Grant only the additional access this
+                account needs.
               </p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {employeePermissions.map(([permission, label]) => (
@@ -316,11 +349,11 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
               <Button type="submit" disabled={saving}>
                 {saving ? (
                   <>
-                    <LoaderCircle size={16} className="animate-spin" /> Sending…
+                    <LoaderCircle size={16} className="animate-spin" /> Creating…
                   </>
                 ) : (
                   <>
-                    <UserPlus size={16} /> Send invitation
+                    <UserPlus size={16} /> Create employee account
                   </>
                 )}
               </Button>
@@ -385,13 +418,8 @@ export function AdminDashboardPage() {
     { to: '/admin', label: 'Overview', icon: LayoutDashboard },
     ...sections.map(({ to, label, icon }) => ({ to, label, icon })),
   ];
-  const prettyDate = new Intl.DateTimeFormat('en-IN', {
-    dateStyle: 'full',
-    timeZone: 'Asia/Kolkata',
-  }).format(new Date());
-
   return (
-    <div className="min-h-screen bg-[#f4f5f7] text-slate-900 lg:flex">
+    <div className="app-surface min-h-screen bg-[#f4f5f7] text-slate-900 lg:flex">
       <aside
         style={{ backgroundColor: '#121316', color: '#FFFFFF' }}
         className="hidden w-64 shrink-0 flex-col bg-[#121316] px-5 py-6 text-white lg:flex"
@@ -425,7 +453,7 @@ export function AdminDashboardPage() {
           </div>
           <p className="mt-3 text-sm font-semibold">Secure workspace</p>
           <p className="mt-1 text-xs leading-5 text-slate-400">
-            Account access is invitation-based. Customer login setup is sent by email.
+            Customer accounts use temporary passwords and require a change at first sign-in.
           </p>
         </div>
       </aside>
@@ -443,7 +471,7 @@ export function AdminDashboardPage() {
             <h1 className="mt-1 text-2xl font-bold">Overview</h1>
           </div>
           <div className="ml-auto flex items-center gap-3">
-            <span className="hidden text-sm text-slate-500 sm:inline">{prettyDate}</span>
+            <ThemeToggle />
             <button
               aria-label="Notifications"
               className="grid size-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600"
@@ -528,8 +556,8 @@ export function AdminDashboardPage() {
           />
         </section>
 
-        <section className="mt-5 grid gap-5 xl:grid-cols-[1.6fr_1fr]">
-          <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <section className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="font-bold">Collection trend</h2>
@@ -561,11 +589,14 @@ export function AdminDashboardPage() {
                 No successful collections in this period.
               </div>
             ) : (
-              <div className="mt-6 overflow-x-auto">
-                <div className="flex h-52 min-w-[500px] items-end gap-2 border-b border-slate-100 px-2">
+              <div className="mt-6 w-full min-w-0">
+                <div className="flex h-52 w-full min-w-0 items-end gap-0.5 border-b border-slate-100 px-2 sm:gap-2">
                   {collectionItems.map((item, index) => {
                     const amount = Number(item.amountPaise ?? 0);
                     const height = Math.max(4, (amount / chartMax) * 150);
+                    const dateLabelInterval = Math.ceil(collectionItems.length / 5);
+                    const showDateLabel =
+                      index % dateLabelInterval === 0 || index === collectionItems.length - 1;
                     return (
                       <div
                         key={`${item.date}-${index}`}
@@ -579,8 +610,8 @@ export function AdminDashboardPage() {
                           className="rounded-t-md bg-[#C8102E] transition hover:bg-[#8f0b21]"
                           style={{ height }}
                         />
-                        <span className="mt-2 truncate text-center text-[9px] text-slate-400">
-                          {String(item.date ?? '').slice(5)}
+                        <span className="mt-2 min-w-0 truncate text-center text-[8px] text-slate-400 sm:text-[9px]">
+                          {showDateLabel ? String(item.date ?? '').slice(5) : ''}
                         </span>
                       </div>
                     );
@@ -589,7 +620,7 @@ export function AdminDashboardPage() {
               </div>
             )}
           </article>
-          <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="font-bold">Needs attention</h2>
@@ -639,11 +670,10 @@ export function AdminDashboardPage() {
                 </Link>
                 <button
                   onClick={() => setInviteOpen(true)}
-
                   className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-sm hover:bg-slate-50"
                 >
                   <span className="flex items-center gap-2">
-                    <UserPlus size={16} className="text-[#C8102E]" /> Invite an employee
+                    <UserPlus size={16} className="text-[#C8102E]" /> Add an employee
                   </span>
                   <ChevronRight size={16} className="text-slate-400" />
                 </button>
@@ -668,12 +698,12 @@ export function AdminDashboardPage() {
               <p className="mt-1 text-sm text-slate-500">Open a workspace to continue.</p>
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {sections.map(({ to, label, description, icon: Icon }) => (
               <Link
                 key={to}
                 to={to}
-                className="group flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-rose-200 hover:shadow-md"
+                className="group flex min-w-0 items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-rose-200 hover:shadow-md"
               >
                 <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-rose-50 text-[#C8102E]">
                   <Icon size={19} />

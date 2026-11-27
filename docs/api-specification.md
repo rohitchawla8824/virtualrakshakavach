@@ -38,15 +38,17 @@ cookies; neither token is returned in JSON. Authenticated state-changing request
 | `POST /auth/refresh`               | Refresh cookie + CSRF                       | Rotates the refresh secret and issues a new access cookie                                             |
 | `GET /auth/csrf`                   | Refresh cookie                              | Returns a session-bound CSRF token to the same-origin frontend                                        |
 | `GET /auth/me`                     | Authenticated                               | Returns the database-backed active user, role, and server-loaded employee permissions                 |
+| `POST /auth/change-password`       | Authenticated + CSRF                        | Changes the password, clears auth cookies, and revokes existing sessions                              |
 | `POST /auth/forgot-password`       | Public, rate limited                        | Sends a one-time email link when an active account exists; response does not reveal account existence |
 | `POST /auth/reset-password`        | One-time reset token                        | Sets a new password and revokes all existing sessions                                                 |
-| `POST /auth/invitations`           | Admin + CSRF                                | Creates Employee/Customer and emails approved 24-hour setup link                                      |
-| `POST /auth/invitations/accept`    | One-time invitation token                   | Sets first password, activates the account, and starts a session                                      |
+| `POST /auth/invitations/accept`    | Previously issued one-time invitation token | Accepts a legacy customer invitation that was issued before temporary-password setup                  |
 | `PATCH /auth/users/:userId/status` | Admin + CSRF                                | Activates a suspended account or suspends an account and revokes sessions                             |
+| `POST /employees`                  | Admin + `users:invite` + CSRF               | Creates an employee with email login and a hashed temporary password                                  |
 
-Customer self-registration is disabled; account creation is invite-only. Invitation links expire after
-24 hours as approved on 2026-11-15. A resend endpoint is not implemented because resend limits remain
-pending. Password-reset links expire after the technical security window configured in the auth
+Customer self-registration is disabled. New customer accounts are created by Admin or Employee with a
+temporary password, stored only as a hash, and require a first-login password change. Previously
+issued customer invitation links remain valid only until their original 24-hour expiry; no new links
+are issued. Password-reset links expire after the technical security window configured in the auth
 service (30 minutes).
 
 Session defaults are configurable: access JWT 15 minutes, refresh token 7 days, and absolute session
@@ -62,23 +64,23 @@ All customer routes require an active session and validate input with Zod. State
 require the session-bound `x-csrf-token`. Customer list and detail responses never include login
 passwords, session identifiers, or invitation/reset tokens.
 
-| Method and path                                                                       | Access                                                          | Behavior                                                                                                                              |
-| ------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /customers`                                                                      | Admin; Employee with `customers:read`                           | Search by name/email/phone; filter by active/archive status; paginate. Employees see assigned customers only.                         |
-| `POST /customers`                                                                     | Admin; Employee with `customers:create`                         | Creates customer profile and sends the 24-hour account invitation. Employee-created customer is assigned to that employee as primary. |
-| `GET /customers/:customerId`                                                          | Admin; assigned Employee with `customers:read`; owning Customer | Customer details and financial summary derived from invoice/payment/allocation records.                                               |
-| `PATCH /customers/:customerId`                                                        | Admin; assigned Employee with `customers:update`                | Updates name/phone; Admin can update employee assignments and primary assignment. Email changes use a confirmation link.              |
-| `DELETE /customers/:customerId`                                                       | Admin                                                           | Archives profile, suspends customer account and revokes active sessions. No customer history is deleted.                              |
-| `GET /customers/:customerId/subscriptions`                                            | Admin; assigned Employee with `customers:read`; owning Customer | Paginated subscription records for the customer.                                                                                      |
-| `GET /customers/:customerId/invoices`                                                 | Admin; assigned Employee with `customers:read`; owning Customer | Paginated invoice records.                                                                                                            |
-| `GET /customers/:customerId/payments`                                                 | Admin; assigned Employee with `customers:read`; owning Customer | Paginated payment records.                                                                                                            |
-| `GET /customers/me`                                                                   | Customer                                                        | Own profile and financial summary; the customer ID is derived from the session.                                                       |
-| `GET /customers/me/subscriptions`, `/customers/me/invoices`, `/customers/me/payments` | Customer                                                        | Paginated records for the authenticated customer's own account.                                                                       |
-| `PATCH /customers/me`                                                                 | Customer                                                        | Updates own display name and phone.                                                                                                   |
-| `POST /customers/me/email-change`                                                     | Customer                                                        | Sends a 24-hour confirmation link to the proposed new login address.                                                                  |
-| `POST /customers/:customerId/email-change`                                            | Admin; assigned Employee with `customers:update`                | Requests email change for the specified customer; new address remains pending until confirmed.                                        |
-| `POST /auth/email-change/confirm`                                                     | One-time token                                                  | Confirms new address, updates the customer login/profile atomically, and revokes active sessions.                                     |
-| `GET /employees/assignable`                                                           | Admin                                                           | Returns a paginated, minimal list of active employees for assignment controls.                                                        |
+| Method and path                                                                       | Access                                                          | Behavior                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /customers`                                                                      | Admin; Employee with `customers:read`                           | Search by name/email/phone; filter by active/archive status; paginate. Employees see assigned customers only.                                                                           |
+| `POST /customers`                                                                     | Admin; any Employee                                             | Creates a customer profile with a hashed temporary password. Employee-created customer is assigned to that employee as primary; all new accounts require a first-login password change. |
+| `GET /customers/:customerId`                                                          | Admin; assigned Employee with `customers:read`; owning Customer | Customer details and financial summary derived from invoice/payment/allocation records.                                                                                                 |
+| `PATCH /customers/:customerId`                                                        | Admin; assigned Employee with `customers:update`                | Updates name/phone; Admin can update employee assignments and primary assignment. Email changes use a confirmation link.                                                                |
+| `DELETE /customers/:customerId`                                                       | Admin                                                           | Archives profile, suspends customer account and revokes active sessions. No customer history is deleted.                                                                                |
+| `GET /customers/:customerId/subscriptions`                                            | Admin; assigned Employee with `customers:read`; owning Customer | Paginated subscription records for the customer.                                                                                                                                        |
+| `GET /customers/:customerId/invoices`                                                 | Admin; assigned Employee with `customers:read`; owning Customer | Paginated invoice records.                                                                                                                                                              |
+| `GET /customers/:customerId/payments`                                                 | Admin; assigned Employee with `customers:read`; owning Customer | Paginated payment records.                                                                                                                                                              |
+| `GET /customers/me`                                                                   | Customer                                                        | Own profile and financial summary; the customer ID is derived from the session.                                                                                                         |
+| `GET /customers/me/subscriptions`, `/customers/me/invoices`, `/customers/me/payments` | Customer                                                        | Paginated records for the authenticated customer's own account.                                                                                                                         |
+| `PATCH /customers/me`                                                                 | Customer                                                        | Updates own display name and phone.                                                                                                                                                     |
+| `POST /customers/me/email-change`                                                     | Customer                                                        | Sends a 24-hour confirmation link to the proposed new login address.                                                                                                                    |
+| `POST /customers/:customerId/email-change`                                            | Admin; assigned Employee with `customers:update`                | Requests email change for the specified customer; new address remains pending until confirmed.                                                                                          |
+| `POST /auth/email-change/confirm`                                                     | One-time token                                                  | Confirms new address, updates the customer login/profile atomically, and revokes active sessions.                                                                                       |
+| `GET /employees/assignable`                                                           | Admin                                                           | Returns a paginated, minimal list of active employees for assignment controls.                                                                                                          |
 
 Employees and customer self-service may directly edit only display name and phone. Email remains the
 login identifier and is never directly overwritten: an authorized email-change request sends a
@@ -169,19 +171,19 @@ accountant/client decisions in the Business Decision Log. Live payment processin
 The paths below define module ownership and intended capability only. Detailed methods, payloads,
 authorization matrices, pagination, and status transitions will be specified with each feature.
 
-| Area                                              | Planned responsibility                                                             |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `/auth`, `/users`                                 | Login/session lifecycle, invitations, first-login password setup, current identity |
-| `/customers`                                      | Customer records, assigned employees, profile and ledger views                     |
-| `/employees`                                      | Employee records, permissions, primary/additional customer assignments             |
-| `/categories`, `/products`, `/services`, `/plans` | Catalogue and subscription plan administration                                     |
-| `/subscriptions`                                  | Assignment, period history, renewal, cancellation and expiry views                 |
-| `/invoices`                                       | Invoice lifecycle, line-item snapshots, PDF/receipt access                         |
-| `/payments`, `/payment-allocations`, `/refunds`   | Manual/sandbox payments, allocations, advances, reversals/refunds                  |
-| `/notifications`                                  | In-app/email reminder preferences and delivery status                              |
-| `/reports`                                        | Collection, outstanding, sales and subscription summaries                          |
-| `/settings`, `/audit-logs`                        | Approved business settings and sensitive-action traceability                       |
-| `/webhooks/razorpay`                              | Signed provider events with idempotent server-side processing                      |
+| Area                                              | Planned responsibility                                                                              |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `/auth`, `/users`                                 | Login/session lifecycle, legacy invitation acceptance, first-login password setup, current identity |
+| `/customers`                                      | Customer records, assigned employees, profile and ledger views                                      |
+| `/employees`                                      | Employee records, permissions, primary/additional customer assignments                              |
+| `/categories`, `/products`, `/services`, `/plans` | Catalogue and subscription plan administration                                                      |
+| `/subscriptions`                                  | Assignment, period history, renewal, cancellation and expiry views                                  |
+| `/invoices`                                       | Invoice lifecycle, line-item snapshots, PDF/receipt access                                          |
+| `/payments`, `/payment-allocations`, `/refunds`   | Manual/sandbox payments, allocations, advances, reversals/refunds                                   |
+| `/notifications`                                  | In-app/email reminder preferences and delivery status                                               |
+| `/reports`                                        | Collection, outstanding, sales and subscription summaries                                           |
+| `/settings`, `/audit-logs`                        | Approved business settings and sensitive-action traceability                                        |
+| `/webhooks/razorpay`                              | Signed provider events with idempotent server-side processing                                       |
 
 ## Cross-cutting API rules
 
@@ -204,8 +206,9 @@ authorization matrices, pagination, and status transitions will be specified wit
 - Passwords are validated and bcrypt-hashed. Password hashes are selected explicitly only for
   credential verification and are never serialized to API responses. Authentication role is loaded
   from MongoDB for every request; role values supplied by a client are ignored.
-- Employees require both a permission grant and an active customer assignment for protected
-  customer-scoped records. Customer record access is limited to the authenticated customer's own
+- Employees require the relevant permission and an active customer assignment for protected
+  customer-scoped records. Any Employee may create a customer account; only Admin may archive one.
+  Customer record access is limited to the authenticated customer's own
   account. Admin access still passes authentication and account status checks.
 
 See [Database and Environment Guide](database-and-environment.md) for MongoDB setup and exact

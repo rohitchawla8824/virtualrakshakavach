@@ -26,12 +26,12 @@ import type { UserRole } from './auth.types.js';
 
 const dummyPasswordHash = bcrypt.hash(randomBytes(32).toString('hex'), env.BCRYPT_ROUNDS);
 const TOKEN_RESET_TTL_MS = 30 * 60 * 1000;
-const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
 const EMAIL_CHANGE_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type PublicUser = {
   id: string;
   email: string;
+  displayName?: string;
   role: UserRole;
   status: string;
   mustChangePassword: boolean;
@@ -124,7 +124,22 @@ export async function login(email: string, password: string, userAgent?: string)
     entityType: 'User',
     entityId: user._id,
   });
-  return { ...session, user: publicUser(user) };
+  return { ...session, user: await publicUserWithName(user) };
+}
+
+async function publicUserWithName(user: {
+  id: string;
+  email: string;
+  role: UserRole;
+  status: string;
+  mustChangePassword: boolean;
+}) {
+  const displayName = user.role === 'EMPLOYEE'
+    ? (await EmployeeModel.findOne({ userId: user.id }).select('displayName').lean())?.displayName
+    : user.role === 'CUSTOMER'
+      ? (await CustomerModel.findOne({ userId: user.id }).select('displayName').lean())?.displayName
+      : undefined;
+  return { ...publicUser(user), ...(displayName ? { displayName } : {}) };
 }
 
 export async function changePassword(
@@ -234,7 +249,7 @@ export async function getActiveSession(sessionId: string, userId: string) {
 export async function loadPublicUser(userId: string) {
   const user = await UserModel.findById(userId);
   if (!user || user.status !== 'ACTIVE') return null;
-  return publicUser(user);
+  return publicUserWithName(user);
 }
 
 export async function issuePasswordReset(email: string) {
@@ -463,84 +478,6 @@ export async function acceptInvitation(token: string, password: string, userAgen
     undefined,
     userAgent,
   );
-}
-
-export async function createInvitation(
-  input: {
-    email: string;
-    displayName: string;
-    role: 'EMPLOYEE' | 'CUSTOMER';
-    phone?: string;
-    permissions?: string[];
-    assignedEmployeeIds?: string[];
-    primaryEmployeeId?: string;
-  },
-  actorUserId: string,
-) {
-  if (!emailDeliveryConfigured())
-    throw new AuthError(503, 'EMAIL_NOT_CONFIGURED', 'Account email delivery is not configured.');
-  const email = input.email.trim().toLowerCase();
-  if (await UserModel.exists({ email }))
-    throw new AuthError(409, 'ACCOUNT_EXISTS', 'An account already exists for this email address.');
-  const passwordHash = await hashPassword(randomBytes(32).toString('base64url'));
-  const user = await UserModel.create({
-    email,
-    passwordHash,
-    role: input.role,
-    status: 'INVITED',
-    mustChangePassword: true,
-  });
-  try {
-    let profileId: string;
-    if (input.role === 'EMPLOYEE') {
-      const employee = await EmployeeModel.create({
-        userId: user._id,
-        displayName: input.displayName,
-        phone: input.phone,
-        permissions: input.permissions ?? [],
-      });
-      profileId = employee.id;
-    } else {
-      const customer = await CustomerModel.create({
-        userId: user._id,
-        displayName: input.displayName,
-        email,
-        phone: input.phone,
-        assignedEmployeeIds: input.assignedEmployeeIds,
-        primaryEmployeeId: input.primaryEmployeeId,
-      });
-      profileId = customer.id;
-    }
-    const token = createOpaqueToken();
-    await OneTimeTokenModel.create({
-      userId: user._id,
-      tokenHash: hashOpaqueToken(token),
-      purpose: 'INVITATION',
-      expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
-    });
-    await sendAccountLink(email, 'invitation', token);
-    await AuditLogModel.create({
-      actorUserId: actorUserId,
-      action: 'AUTH_INVITATION_SENT',
-      entityType: input.role === 'EMPLOYEE' ? 'Employee' : 'Customer',
-      entityId: profileId,
-    });
-    return {
-      id: user.id,
-      profileId,
-      email: user.email,
-      role: user.role,
-      invitationExpiresAt: new Date(Date.now() + INVITATION_TTL_MS),
-    };
-  } catch (error) {
-    await Promise.all([
-      UserModel.deleteOne({ _id: user._id, status: 'INVITED' }),
-      EmployeeModel.deleteOne({ userId: user._id }),
-      CustomerModel.deleteOne({ userId: user._id }),
-      OneTimeTokenModel.deleteMany({ userId: user._id, purpose: 'INVITATION' }),
-    ]);
-    throw error;
-  }
 }
 
 export async function setAccountStatus(

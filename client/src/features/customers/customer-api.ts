@@ -88,12 +88,13 @@ export function createCustomer(input: {
   displayName: string;
   email: string;
   phone?: string;
+  temporaryPassword: string;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
 }) {
   return authenticatedApiRequest<{
     customerId: string;
-    invitation: { email: string; expiresAt: string };
+    email: string;
   }>('/customers', { method: 'POST', body: JSON.stringify(input) });
 }
 

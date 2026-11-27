@@ -14,45 +14,56 @@ function unauthorized() {
   return new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
 }
 
-export const authenticateUser: RequestHandler = async (request, _response, next) => {
-  try {
-    const token = request.cookies?.[ACCESS_COOKIE];
-    if (typeof token !== 'string') throw unauthorized();
-    const claims = await verifyAccessToken(token);
-    const [session, user] = await Promise.all([
-      AuthSessionModel.findOne({
-        _id: claims.sessionId,
-        userId: claims.userId,
-        revokedAt: null,
-        expiresAt: { $gt: new Date() },
-        familyExpiresAt: { $gt: new Date() },
-      }),
-      UserModel.findById(claims.userId),
-    ]);
-    if (!session || !user || user.status !== 'ACTIVE') throw unauthorized();
+function createAuthenticateUser(allowPasswordChange: boolean): RequestHandler {
+  return async (request, _response, next) => {
+    try {
+      const token = request.cookies?.[ACCESS_COOKIE];
+      if (typeof token !== 'string') throw unauthorized();
+      const claims = await verifyAccessToken(token);
+      const [session, user] = await Promise.all([
+        AuthSessionModel.findOne({
+          _id: claims.sessionId,
+          userId: claims.userId,
+          revokedAt: null,
+          expiresAt: { $gt: new Date() },
+          familyExpiresAt: { $gt: new Date() },
+        }),
+        UserModel.findById(claims.userId),
+      ]);
+      if (!session || !user || user.status !== 'ACTIVE') throw unauthorized();
+      if (user.mustChangePassword && !allowPasswordChange)
+        throw new AuthError(
+          403,
+          'PASSWORD_CHANGE_REQUIRED',
+          'Change your temporary password before continuing.',
+        );
 
-    const auth: AuthContext = {
-      userId: user.id,
-      role: user.role as UserRole,
-      sessionId: session.id,
-      permissions: [],
-    };
-    if (auth.role === 'EMPLOYEE') {
-      const employee = await EmployeeModel.findOne({ userId: user._id, status: 'ACTIVE' });
-      if (!employee) throw unauthorized();
-      auth.employeeId = employee.id;
-      auth.permissions = employee.permissions;
-    } else if (auth.role === 'CUSTOMER') {
-      const customer = await CustomerModel.findOne({ userId: user._id, status: 'ACTIVE' });
-      if (!customer) throw unauthorized();
-      auth.customerId = customer.id;
+      const auth: AuthContext = {
+        userId: user.id,
+        role: user.role as UserRole,
+        sessionId: session.id,
+        permissions: [],
+      };
+      if (auth.role === 'EMPLOYEE') {
+        const employee = await EmployeeModel.findOne({ userId: user._id, status: 'ACTIVE' });
+        if (!employee) throw unauthorized();
+        auth.employeeId = employee.id;
+        auth.permissions = employee.permissions;
+      } else if (auth.role === 'CUSTOMER') {
+        const customer = await CustomerModel.findOne({ userId: user._id, status: 'ACTIVE' });
+        if (!customer) throw unauthorized();
+        auth.customerId = customer.id;
+      }
+      request.auth = auth;
+      next();
+    } catch (error) {
+      next(error instanceof AuthError ? error : unauthorized());
     }
-    request.auth = auth;
-    next();
-  } catch (error) {
-    next(error instanceof AuthError ? error : unauthorized());
-  }
-};
+  };
+}
+
+export const authenticateUser = createAuthenticateUser(false);
+export const authenticateUserForPasswordChange = createAuthenticateUser(true);
 
 export function requireRole(...roles: UserRole[]): RequestHandler {
   return (request, _response, next) => {
@@ -158,7 +169,7 @@ export const requireRefreshCsrf: RequestHandler = async (request, _response, nex
 export const requireRefreshCsrfWhenPresent: RequestHandler = (request, response, next) => {
   if (request.cookies?.[REFRESH_COOKIE]) return requireRefreshCsrf(request, response, next);
   if (request.cookies?.[ACCESS_COOKIE]) {
-    return authenticateUser(request, response, (error) => {
+    return authenticateUserForPasswordChange(request, response, (error) => {
       if (error) return next(error);
       return requireCsrf(request, response, next);
     });
@@ -168,5 +179,5 @@ export const requireRefreshCsrfWhenPresent: RequestHandler = (request, response,
 
 export const authenticateCsrfSource: RequestHandler = (request, response, next) => {
   if (request.cookies?.[REFRESH_COOKIE]) return next();
-  return authenticateUser(request, response, next);
+  return authenticateUserForPasswordChange(request, response, next);
 };

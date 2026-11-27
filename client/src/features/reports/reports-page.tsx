@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, CalendarDays, Download, RefreshCw, TrendingUp } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Download, FileText, RefreshCw, TrendingUp } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge, Button, EmptyState, ErrorState, Panel, Skeleton } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
-import { downloadReportCsv, fetchReport, type ReportFilters, type ReportId } from './report-api';
+import { downloadReportCsv, downloadReportPdf, fetchReport, type ReportFilters, type ReportId } from './report-api';
 
 const choices: Array<{ id: ReportId; title: string; description: string }> = [
   {
@@ -201,6 +201,14 @@ export function ReportsPage() {
       show(error instanceof Error ? error.message : 'Report export failed.', 'error');
     }
   }
+  async function exportPdf() {
+    try {
+      await downloadReportPdf(report, filters);
+      show('Branded PDF report downloaded.', 'success');
+    } catch (error) {
+      show(error instanceof Error ? error.message : 'PDF report export failed.', 'error');
+    }
+  }
   const items = result.data?.items ?? [];
   const headers = items.length
     ? Object.keys(items[0]).filter(
@@ -227,9 +235,14 @@ export function ReportsPage() {
             follow India Standard Time.
           </p>
         </div>
-        <Button onClick={() => void exportCsv()} disabled={result.isLoading}>
-          <Download size={16} /> Export CSV
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => void exportPdf()} disabled={result.isLoading}>
+            <FileText size={16} /> Export PDF
+          </Button>
+          <Button onClick={() => void exportCsv()} disabled={result.isLoading}>
+            <Download size={16} /> Export CSV
+          </Button>
+        </div>
       </header>
       <Panel className="p-4 sm:p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

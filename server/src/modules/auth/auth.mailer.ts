@@ -22,22 +22,16 @@ export async function sendOperationalNotification(email: string, subject: string
 
 export async function sendAccountLink(
   email: string,
-  purpose: 'invitation' | 'password reset' | 'email change',
+  purpose: 'password reset' | 'email change',
   token: string,
 ) {
   if (!transporter || !env.SMTP_FROM) {
     throw new AuthError(503, 'EMAIL_NOT_CONFIGURED', 'Account email delivery is not configured.');
   }
-  const path =
-    purpose === 'invitation'
-      ? '/invite/accept'
-      : purpose === 'password reset'
-        ? '/reset-password'
-        : '/verify-email-change';
+  const path = purpose === 'password reset' ? '/reset-password' : '/verify-email-change';
   const link = new URL(path, env.FRONTEND_URL);
   link.searchParams.set('token', token);
   const subject = {
-    invitation: 'Set up your Virtual Raksha Kavach account',
     'password reset': 'Reset your Virtual Raksha Kavach password',
     'email change': 'Confirm your Virtual Raksha Kavach email address',
   }[purpose];
@@ -45,6 +39,6 @@ export async function sendAccountLink(
     from: env.SMTP_FROM,
     to: email,
     subject,
-    text: `Use this one-time link to ${purpose === 'invitation' ? 'set up your account' : purpose === 'password reset' ? 'reset your password' : 'confirm your new email address'}: ${link.toString()}\n\nIf you did not request this, you can ignore this email.`,
+    text: `Use this one-time link to ${purpose === 'password reset' ? 'reset your password' : 'confirm your new email address'}: ${link.toString()}\n\nIf you did not request this, you can ignore this email.`,
   });
 }

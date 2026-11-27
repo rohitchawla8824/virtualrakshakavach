@@ -66,13 +66,10 @@ export const getOwnCustomerController: RequestHandler = async (request, response
 };
 
 export const createCustomerController: RequestHandler = async (request, response) => {
-  const invitation = await createCustomer(request.body, customerAuth(request));
+  const customer = await createCustomer(request.body, customerAuth(request));
   response.status(201).json({
-    customerId: invitation.profileId,
-    invitation: {
-      email: invitation.email,
-      expiresAt: invitation.invitationExpiresAt,
-    },
+    customerId: customer.customerId,
+    email: customer.email,
   });
 };
 

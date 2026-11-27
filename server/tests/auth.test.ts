@@ -17,11 +17,13 @@ import {
 import { changePassword, login } from '../src/modules/auth/auth.service.js';
 import {
   authenticateUser,
+  authenticateUserForPasswordChange,
   requirePermission,
   requireRecordOwnership,
   requireRole,
 } from '../src/modules/auth/auth.middleware.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
+import { ACCESS_COOKIE } from '../src/modules/auth/auth.cookies.js';
 
 const activeAdmin = {
   id: '665f00000000000000000001',
@@ -153,6 +155,54 @@ describe('authentication primitives', () => {
 });
 
 describe('authorization middleware', () => {
+  it('blocks protected requests for an account that must change its temporary password', async () => {
+    const sessionId = 'forced-password-session';
+    const token = await signAccessToken(activeAdmin.id, sessionId);
+    vi.spyOn(AuthSessionModel, 'findOne').mockResolvedValue({ id: sessionId } as never);
+    vi.spyOn(UserModel, 'findById').mockResolvedValue({
+      ...activeAdmin,
+      mustChangePassword: true,
+    } as never);
+    const request = { cookies: { [ACCESS_COOKIE]: token } } as Request;
+    const next = vi.fn();
+
+    await (
+      authenticateUser as (
+        request: Request,
+        response: Response,
+        next: NextFunction,
+      ) => Promise<void>
+    )(request, {} as Response, next);
+
+    expect(next).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 403, code: 'PASSWORD_CHANGE_REQUIRED' }),
+    );
+  });
+
+  it('allows the password setup route to authenticate a forced-change account', async () => {
+    const sessionId = 'forced-password-session';
+    const token = await signAccessToken(activeAdmin.id, sessionId);
+    vi.spyOn(AuthSessionModel, 'findOne').mockResolvedValue({ id: sessionId } as never);
+    vi.spyOn(UserModel, 'findById').mockResolvedValue({
+      ...activeAdmin,
+      mustChangePassword: true,
+    } as never);
+    const request = { cookies: { [ACCESS_COOKIE]: token } } as Request;
+    const next = vi.fn();
+
+    await (
+      authenticateUserForPasswordChange as (
+        request: Request,
+        response: Response,
+        next: NextFunction,
+      ) => Promise<void>
+    )(request, {} as Response, next);
+
+    expect(next).toHaveBeenCalledOnce();
+    expect(next).toHaveBeenCalledWith();
+    expect(request.auth?.userId).toBe(activeAdmin.id);
+  });
+
   it('does not accept a frontend role in place of an authenticated session', async () => {
     const handler = authenticateUser as unknown as (
       request: Request,

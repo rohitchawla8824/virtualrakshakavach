@@ -21,6 +21,6 @@ export const reportQuerySchema = z
     status: z.enum(['ACTIVE', 'EXPIRED', 'UPCOMING']).optional(),
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(20),
-    format: z.enum(['json', 'csv']).default('json'),
+    format: z.enum(['json', 'csv', 'pdf']).default('json'),
   })
   .strict();
