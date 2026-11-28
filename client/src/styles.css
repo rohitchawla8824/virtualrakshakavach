@@ -86,6 +86,17 @@ body {
   overflow: hidden;
   pointer-events: none;
 }
+.auth-backdrop::before {
+  position: absolute;
+  top: 52%;
+  left: 47%;
+  width: clamp(250px, 30vw, 480px);
+  aspect-ratio: 584 / 765;
+  transform: translate(-50%, -50%);
+  background: url('/virtuallogo-transparent.png') center / contain no-repeat;
+  content: '';
+  opacity: 0.14;
+}
 .auth-grid {
   position: absolute;
   inset: 0;
@@ -138,6 +149,14 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .auth-glow {
     animation: none;
+  }
+}
+@media (max-width: 639px) {
+  .auth-backdrop::before {
+    top: 23%;
+    left: 50%;
+    width: clamp(180px, 48vw, 260px);
+    opacity: 0.1;
   }
 }
 button,
