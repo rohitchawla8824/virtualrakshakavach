@@ -35,18 +35,8 @@ const environmentSchema = z
     RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1_000).default(60_000),
     RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
     ENABLE_DEV_SEED: z.enum(['true', 'false']).default('false'),
-    RAZORPAY_TEST_KEY_ID: optionalEnvString(z.string().regex(/^rzp_test_[A-Za-z0-9]+$/)),
-    RAZORPAY_TEST_KEY_SECRET: optionalEnvString(z.string().min(1)),
-    RAZORPAY_TEST_WEBHOOK_SECRET: optionalEnvString(z.string().min(1)),
   })
   .superRefine((values, context) => {
-    if (values.RAZORPAY_TEST_KEY_ID && !values.RAZORPAY_TEST_KEY_SECRET) {
-      context.addIssue({
-        code: 'custom',
-        path: ['RAZORPAY_TEST_KEY_SECRET'],
-        message: 'RAZORPAY_TEST_KEY_SECRET is required when the test key ID is configured.',
-      });
-    }
     if (values.NODE_ENV === 'production' && !values.MONGODB_URI) {
       context.addIssue({
         code: 'custom',

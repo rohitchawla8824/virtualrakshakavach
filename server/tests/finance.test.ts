@@ -22,8 +22,10 @@ import {
 import { paymentFingerprint } from '../src/modules/finance/finance.service.js';
 import {
   createInvoice,
+  getInvoice,
   issueInvoice,
   listInvoices,
+  listPayments,
   recordPayment,
   voidInvoice,
 } from '../src/modules/finance/finance.service.js';
@@ -43,6 +45,23 @@ const employeeWithoutFinance: AuthContext = {
   role: 'EMPLOYEE',
   permissions: [],
 };
+const customerProfileId = '665f00000000000000000031';
+const customerSession: AuthContext = {
+  userId: '665f00000000000000000030',
+  customerId: customerProfileId,
+  sessionId: 'customer-finance-test',
+  role: 'CUSTOMER',
+  permissions: [],
+};
+function queryChain(value: unknown) {
+  const query = {
+    sort: vi.fn(() => query),
+    skip: vi.fn(() => query),
+    limit: vi.fn(() => query),
+    lean: vi.fn().mockResolvedValue(value),
+  };
+  return query;
+}
 describe('financial calculations and safeguards', () => {
   it('uses the customer shop address by default in the immutable invoice snapshot', async () => {
     const customerId = '665f00000000000000000021';
@@ -115,7 +134,7 @@ describe('financial calculations and safeguards', () => {
       [
         expect.objectContaining({
           customerSnapshot: expect.objectContaining({
-            displayName: 'Synthetic Customer',
+            displayName: 'SYNTHETIC CUSTOMER',
             shopName: 'Synthetic Shop',
             address: '12 Sample Road',
           }),
@@ -201,7 +220,7 @@ describe('financial calculations and safeguards', () => {
       outstandingPaise: 7_000,
       paymentStatus: 'PARTIALLY_PAID',
       customerSnapshot: {
-        customerNumber: 'VRK000001',
+        customerNumber: 'VRK-000001',
         displayName: 'Synthetic Invoice Customer',
         shopName: 'Synthetic Safety Shop',
       },
@@ -217,7 +236,7 @@ describe('financial calculations and safeguards', () => {
     expect(pdf).toMatch(/\/Count [3-9]/);
     expect(pdf.match(/\(Description\) Tj/g)?.length).toBeGreaterThan(1);
     expect(pdf).toContain('(PAYMENT STATUS: PARTIALLY PAID)');
-    expect(pdf).toContain('(Customer ID: VRK000001)');
+    expect(pdf).toContain('(Customer ID: VRK-000001)');
     expect(pdf).toContain('(Shop: Synthetic Safety Shop)');
     expect(pdf).toContain('(Authorized signature)');
   });
@@ -258,7 +277,7 @@ describe('financial calculations and safeguards', () => {
         method: 'UPI',
         idempotencyKey: 'unique-key-123',
       }).success,
-    ).toBe(true);
+    ).toBe(false);
     expect(
       recordPaymentSchema.safeParse({
         customerId: '665f00000000000000000001',
@@ -373,5 +392,77 @@ describe('financial calculations and safeguards', () => {
     invoiceFind.mockRestore();
     invoiceFindById.mockRestore();
     paymentCreate.mockRestore();
+  });
+
+  it('scopes customer invoice and payment lists to the authenticated customer', async () => {
+    const invoiceFind = vi.spyOn(InvoiceModel, 'find').mockReturnValue(queryChain([]) as never);
+    vi.spyOn(InvoiceModel, 'countDocuments').mockResolvedValue(0);
+    const paymentFind = vi.spyOn(PaymentModel, 'find').mockReturnValue(queryChain([]) as never);
+    vi.spyOn(PaymentModel, 'countDocuments').mockResolvedValue(0);
+
+    await listInvoices(customerSession, {
+      page: 1,
+      limit: 20,
+      customerId: '665f00000000000000000099',
+    });
+    await listPayments(customerSession, {
+      page: 1,
+      limit: 20,
+      customerId: '665f00000000000000000099',
+    });
+
+    expect(invoiceFind).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customerId: customerSession.customerId,
+        status: { $ne: 'DRAFT' },
+      }),
+    );
+    expect(paymentFind).toHaveBeenCalledWith({ customerId: customerSession.customerId });
+  });
+
+  it('does not resolve another customer invoice by changing its URL identifier', async () => {
+    const invoiceId = '665f00000000000000000032';
+    const invoiceFind = vi.spyOn(InvoiceModel, 'findById').mockReturnValue({
+      lean: vi.fn().mockResolvedValue({
+        _id: invoiceId,
+        customerId: '665f00000000000000000099',
+        status: 'ISSUED',
+      }),
+    } as never);
+    const customerFind = vi.spyOn(CustomerModel, 'findOne');
+
+    await expect(getInvoice(invoiceId, customerSession)).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'FINANCIAL_RECORD_NOT_FOUND',
+    });
+    expect(invoiceFind).toHaveBeenCalledWith(invoiceId);
+    expect(customerFind).not.toHaveBeenCalled();
+  });
+
+  it('denies customer invoice creation and payment recording', async () => {
+    await expect(
+      createInvoice(
+        {
+          customerId: customerProfileId,
+          dueAt: '2026-12-10T00:00:00.000Z',
+          lines: [{ productId: '665f00000000000000000033', quantity: 1 }],
+          discountPaise: 0,
+          action: 'DRAFT',
+        },
+        customerSession,
+      ),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+    await expect(
+      recordPayment(
+        {
+          customerId: customerProfileId,
+          amountPaise: 100,
+          method: 'CASH',
+          status: 'SUCCEEDED',
+          idempotencyKey: 'customer-cannot-record',
+        },
+        customerSession,
+      ),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
   });
 });

@@ -3,7 +3,7 @@ const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 export type AccountRole = 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER';
 export type CurrentUser = {
   id: string;
-  email: string;
+  email?: string;
   displayName?: string;
   role: AccountRole;
   status: string;
@@ -24,12 +24,13 @@ export class AuthApiError extends Error {
 }
 
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
     credentials: 'include',
     headers: {
       Accept: 'application/json',
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...init.headers,
     },
   });
@@ -85,6 +86,18 @@ export async function signIn(email: string, password: string) {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
+  csrfToken = session.csrfToken;
+  return session.user;
+}
+
+export async function signInCustomer(customerNumber: string, password: string) {
+  const session = await apiRequest<{ user: CurrentUser; csrfToken: string }>(
+    '/auth/customer/login',
+    {
+      method: 'POST',
+      body: JSON.stringify({ customerNumber, password }),
+    },
+  );
   csrfToken = session.csrfToken;
   return session.user;
 }

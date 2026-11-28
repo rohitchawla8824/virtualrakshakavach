@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Types } from 'mongoose';
+import { UserModel } from '../src/modules/identity/identity.model.js';
 import { NotificationModel } from '../src/modules/operations/operations.model.js';
 import {
   enqueueNotification,
@@ -39,6 +40,11 @@ describe('notification delivery', () => {
   it('uses a stable event and recipient key for idempotent scheduled notifications', async () => {
     const userId = new Types.ObjectId();
     const update = vi.spyOn(NotificationModel, 'updateOne').mockResolvedValue({} as never);
+    vi.spyOn(UserModel, 'findById').mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      session: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue(null),
+    } as never);
     const input = {
       userId,
       type: 'SUBSCRIPTION_EXPIRING',

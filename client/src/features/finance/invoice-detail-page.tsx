@@ -1,18 +1,21 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Download, Printer } from 'lucide-react';
+import { ArrowLeft, Copy, Download, Printer } from 'lucide-react';
 import { Badge, Button, ErrorState, Panel, Skeleton } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
 import { getCurrentUser } from '@/features/auth/auth-api';
 import {
   fetchInvoice,
+  fetchPaymentSubmissions,
   issueInvoice,
   recordPayment,
+  submitUpiPayment,
   voidInvoice,
   type Invoice,
 } from './finance-api';
 
+const UPI_ID = 'virtualrakshakavach@aubank';
 const money = (paise: number) => {
   const value = BigInt(paise);
   return `₹${new Intl.NumberFormat('en-IN').format(value / 100n)}.${String(value % 100n).padStart(2, '0')}`;
@@ -31,6 +34,17 @@ function rupeesToPaise(value: string) {
     throw new Error('Enter a positive amount within the supported range.');
   return Number(amount);
 }
+const moneyInput = (paise: number) => {
+  const amount = BigInt(paise);
+  return `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`;
+};
+const todayInIndia = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 const statusLabel = (invoice: Invoice) =>
   invoice.paymentStatus ?? (invoice.status === 'DRAFT' ? 'DRAFT' : invoice.status);
 
@@ -40,12 +54,22 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
   const qc = useQueryClient();
   const { show, view } = useToasts();
   const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'UPI' | 'BANK_TRANSFER'>('CASH');
+  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'BANK_TRANSFER'>('CASH');
+  const [upiAmount, setUpiAmount] = useState('');
+  const [upiReference, setUpiReference] = useState('');
+  const [upiDate, setUpiDate] = useState(todayInIndia);
+  const [upiProof, setUpiProof] = useState<File | null>(null);
+  const [qrAvailable, setQrAvailable] = useState(true);
   const user = useQuery({ queryKey: ['current-user'], queryFn: getCurrentUser });
   const invoiceQuery = useQuery({
     queryKey: ['invoice', invoiceId],
     queryFn: () => fetchInvoice(invoiceId),
     enabled: Boolean(invoiceId),
+  });
+  const paymentSubmissions = useQuery({
+    queryKey: ['payment-submissions', 'customer', invoiceId],
+    queryFn: () => fetchPaymentSubmissions(),
+    enabled: role === 'CUSTOMER' && Boolean(invoiceId),
   });
   const invoice = invoiceQuery.data?.invoice;
   const canManage =
@@ -95,6 +119,30 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     },
     onError: (error) =>
       show(error instanceof Error ? error.message : 'Could not record payment.', 'error'),
+  });
+  const upiSubmissionMutation = useMutation({
+    mutationFn: (data: {
+      amountPaise: number;
+      transactionReference: string;
+      receivedAt: string;
+      proof?: File;
+    }) => submitUpiPayment({ ...data, invoiceId }),
+    onSuccess: async () => {
+      setUpiAmount('');
+      setUpiReference('');
+      setUpiDate(todayInIndia());
+      setUpiProof(null);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['payment-submissions'] }),
+        qc.invalidateQueries({ queryKey: ['invoice', invoiceId] }),
+      ]);
+      show(
+        'Payment submission received. The invoice balance changes only after staff verification.',
+        'success',
+      );
+    },
+    onError: (error) =>
+      show(error instanceof Error ? error.message : 'Could not submit the UPI payment.', 'error'),
   });
   const backPath =
     role === 'ADMIN'
@@ -365,6 +413,194 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
         </footer>
       </article>
 
+      {role === 'CUSTOMER' &&
+        invoice.status !== 'DRAFT' &&
+        invoice.status !== 'VOID' &&
+        (invoice.outstandingPaise ?? 0) > 0 && (
+          <Panel className="invoice-actions mx-auto max-w-5xl space-y-5 p-5 sm:p-7">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-widest text-red-700">Pay by UPI</p>
+              <h2 className="mt-1 text-xl font-bold">Invoice {invoice.invoiceNumber}</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Amount due <strong>{money(invoice.outstandingPaise ?? 0)}</strong>
+              </p>
+            </div>
+            <div className="grid gap-5 md:grid-cols-[minmax(220px,280px)_1fr]">
+              <div className="flex min-h-60 flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-4">
+                {qrAvailable ? (
+                  <img
+                    className="max-h-64 w-full max-w-64 object-contain"
+                    src="/upi-qr.png"
+                    alt="Virtual Raksha Kavach UPI payment QR code"
+                    onError={() => setQrAvailable(false)}
+                  />
+                ) : (
+                  <p role="status" className="max-w-52 text-center text-sm text-slate-600">
+                    The business UPI QR image is not available. You can still pay using the UPI ID.
+                  </p>
+                )}
+              </div>
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      UPI ID
+                    </p>
+                    <p className="mt-1 break-all font-bold">{UPI_ID}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(UPI_ID);
+                        show('UPI ID copied.', 'success');
+                      } catch {
+                        show(
+                          'Could not copy automatically. Please copy the UPI ID manually.',
+                          'error',
+                        );
+                      }
+                    }}
+                  >
+                    <Copy size={16} /> Copy UPI ID
+                  </Button>
+                </div>
+                <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600">
+                  <li>Pay the amount due using your preferred UPI app.</li>
+                  <li>Keep the UPI transaction ID / UTR from your payment receipt.</li>
+                  <li>Submit the details below. Your balance updates after staff verification.</li>
+                </ol>
+              </div>
+            </div>
+            <form
+              className="grid gap-4 border-t border-slate-200 pt-5 sm:grid-cols-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                try {
+                  const amountPaise = rupeesToPaise(
+                    upiAmount || moneyInput(invoice.outstandingPaise ?? 0),
+                  );
+                  if (amountPaise > (invoice.outstandingPaise ?? 0))
+                    throw new Error('Submitted amount cannot exceed the invoice balance due.');
+                  upiSubmissionMutation.mutate({
+                    amountPaise,
+                    transactionReference: upiReference.trim(),
+                    receivedAt: new Date(`${upiDate}T12:00:00+05:30`).toISOString(),
+                    ...(upiProof ? { proof: upiProof } : {}),
+                  });
+                } catch (error) {
+                  show(
+                    error instanceof Error ? error.message : 'Enter valid payment details.',
+                    'error',
+                  );
+                }
+              }}
+            >
+              <label className="block text-sm">
+                Amount paid (INR)
+                <input
+                  className="field mt-1 w-full rounded-xl border p-2.5"
+                  inputMode="decimal"
+                  value={upiAmount || moneyInput(invoice.outstandingPaise ?? 0)}
+                  onChange={(event) => setUpiAmount(event.target.value)}
+                  required
+                />
+              </label>
+              <label className="block text-sm">
+                UPI transaction ID / UTR
+                <input
+                  className="field mt-1 w-full rounded-xl border p-2.5"
+                  value={upiReference}
+                  onChange={(event) => setUpiReference(event.target.value)}
+                  minLength={6}
+                  maxLength={80}
+                  pattern="[A-Za-z0-9][A-Za-z0-9./_-]*"
+                  required
+                />
+              </label>
+              <label className="block text-sm">
+                Payment date
+                <input
+                  className="field mt-1 w-full rounded-xl border p-2.5"
+                  type="date"
+                  value={upiDate}
+                  onChange={(event) => setUpiDate(event.target.value)}
+                  required
+                />
+              </label>
+              <label className="block text-sm">
+                Payment screenshot (optional, max 2 MB)
+                <input
+                  className="field mt-1 w-full rounded-xl border p-2"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] ?? null;
+                    if (file && file.size > 2 * 1024 * 1024) {
+                      event.currentTarget.value = '';
+                      setUpiProof(null);
+                      show('Payment screenshot must not exceed 2 MB.', 'error');
+                      return;
+                    }
+                    setUpiProof(file);
+                  }}
+                />
+              </label>
+              <div className="sm:col-span-2">
+                <Button disabled={upiSubmissionMutation.isPending}>
+                  {upiSubmissionMutation.isPending
+                    ? 'Submitting…'
+                    : 'Submit payment for verification'}
+                </Button>
+              </div>
+            </form>
+            {paymentSubmissions.data?.items.some((entry) => {
+              const entryInvoiceId =
+                typeof entry.invoiceId === 'string' ? entry.invoiceId : entry.invoiceId.id;
+              return entryInvoiceId === invoiceId;
+            }) && (
+              <div className="space-y-2 border-t border-slate-200 pt-4">
+                <h3 className="font-semibold">UPI submission history</h3>
+                {paymentSubmissions.data.items
+                  .filter((entry) => {
+                    const entryInvoiceId =
+                      typeof entry.invoiceId === 'string' ? entry.invoiceId : entry.invoiceId.id;
+                    return entryInvoiceId === invoiceId;
+                  })
+                  .map((entry) => (
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 text-sm"
+                      key={entry.id}
+                    >
+                      <div>
+                        <p className="font-semibold">
+                          {money(entry.verifiedAmountPaise ?? entry.amountPaise)} · UTR{' '}
+                          {entry.transactionReference}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          Submitted {day(entry.createdAt)}
+                          {entry.verifiedAt ? ` · reviewed ${day(entry.verifiedAt)}` : ''}
+                        </p>
+                      </div>
+                      <Badge
+                        tone={
+                          entry.status === 'APPROVED'
+                            ? 'green'
+                            : entry.status === 'REJECTED'
+                              ? 'red'
+                              : 'amber'
+                        }
+                      >
+                        {entry.status.replaceAll('_', ' ')}
+                      </Badge>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </Panel>
+        )}
+
       {canRecordPayment &&
         invoice.status !== 'DRAFT' &&
         invoice.status !== 'VOID' &&
@@ -401,11 +637,10 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                   className="field mt-1 w-full rounded-xl border p-2.5"
                   value={paymentMethod}
                   onChange={(event) =>
-                    setPaymentMethod(event.target.value as 'CASH' | 'UPI' | 'BANK_TRANSFER')
+                    setPaymentMethod(event.target.value as 'CASH' | 'BANK_TRANSFER')
                   }
                 >
                   <option value="CASH">Cash</option>
-                  <option value="UPI">UPI</option>
                   <option value="BANK_TRANSFER">Bank transfer</option>
                 </select>
               </label>

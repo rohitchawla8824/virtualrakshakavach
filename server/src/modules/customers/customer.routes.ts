@@ -2,6 +2,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { validateRequest } from '../../middleware/validate-request.js';
 import {
+  activateExistingCustomerAccountController,
   archiveCustomerController,
   createCustomerController,
   getCustomerController,
@@ -46,6 +47,12 @@ customerRouter.post(
   requireCsrf,
   validateRequest({ body: createCustomerSchema }),
   createCustomerController,
+);
+customerRouter.post(
+  '/:customerId/activation',
+  requireCsrf,
+  validateRequest({ params: customerIdParamsSchema }),
+  activateExistingCustomerAccountController,
 );
 
 customerRouter.get('/me', getOwnCustomerController);

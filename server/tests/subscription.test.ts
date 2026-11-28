@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { app } from '../src/app.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
+import { CustomerModel, UserModel } from '../src/modules/identity/identity.model.js';
 import { PlanModel } from '../src/modules/catalogue/catalogue.model.js';
 import { NotificationModel } from '../src/modules/operations/operations.model.js';
 import {
@@ -9,6 +10,7 @@ import {
   SubscriptionModel,
 } from '../src/modules/subscriptions/subscription.model.js';
 import {
+  assignSubscription,
   calculatePeriod,
   listPlans,
   listSubscriptions,
@@ -26,9 +28,18 @@ const employee: AuthContext = {
   employeeId: '665f00000000000000000002',
   permissions: [],
 };
+const customerProfileId = '665f00000000000000000011';
+const customerSession: AuthContext = {
+  userId: '665f00000000000000000010',
+  customerId: customerProfileId,
+  sessionId: 'customer-subscription-test',
+  role: 'CUSTOMER',
+  permissions: [],
+};
 function chain(value: unknown) {
   const q = {
     select: vi.fn(() => q),
+    populate: vi.fn(() => q),
     sort: vi.fn(() => q),
     skip: vi.fn(() => q),
     limit: vi.fn(() => q),
@@ -53,6 +64,34 @@ describe('subscription rules', () => {
     expect(calculatePeriod(new Date('2025-02-28T10:00:00Z'), 'YEARLY').endsAt.toISOString()).toBe(
       '2026-02-28T10:00:00.000Z',
     );
+  });
+
+  it('scopes customer subscription reads to the authenticated customer', async () => {
+    const find = vi.spyOn(SubscriptionModel, 'find').mockReturnValue(chain([]) as never);
+    vi.spyOn(SubscriptionModel, 'countDocuments').mockResolvedValue(0);
+
+    await listSubscriptions(customerSession, {
+      page: 1,
+      limit: 20,
+      customerId: '665f00000000000000000099',
+    });
+
+    expect(find).toHaveBeenCalledWith({ customerId: customerSession.customerId });
+  });
+
+  it('denies customers from assigning subscriptions', async () => {
+    const find = vi.spyOn(SubscriptionModel, 'find');
+    await expect(
+      assignSubscription(
+        {
+          customerId: customerProfileId,
+          planId: '665f00000000000000000012',
+          startsAt: '2026-12-10T00:00:00.000Z',
+        },
+        customerSession,
+      ),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+    expect(find).not.toHaveBeenCalled();
   });
 
   it('adds exact custom days and rejects invalid durations', () => {
@@ -130,8 +169,12 @@ describe('subscription rules', () => {
       session: vi.fn().mockReturnThis(),
       lean: vi.fn().mockResolvedValue({ userId: '665f00000000000000000005' }),
     };
-    const { CustomerModel } = await import('../src/modules/identity/identity.model.js');
     vi.spyOn(CustomerModel, 'findById').mockReturnValue(customerQuery as never);
+    vi.spyOn(UserModel, 'findById').mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      session: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue(null),
+    } as never);
     vi.spyOn(NotificationModel, 'updateOne').mockResolvedValue({ upsertedCount: 1 } as never);
     vi.spyOn(SubscriptionEventModel, 'create').mockResolvedValue({} as never);
     vi.spyOn(SubscriptionEventModel, 'updateOne').mockResolvedValue({ upsertedCount: 1 } as never);

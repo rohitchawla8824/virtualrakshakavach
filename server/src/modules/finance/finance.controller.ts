@@ -2,16 +2,21 @@ import type { RequestHandler } from 'express';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { AuthError } from '../auth/auth.errors.js';
+import { CustomerModel } from '../identity/identity.model.js';
 import {
   createInvoice,
+  createPaymentSubmission,
   createRefund,
+  decidePaymentSubmission,
   decideRefund,
+  getPaymentSubmissionProof,
   getInvoice,
   getPayment,
   issueInvoice,
   ledger,
   listInvoices,
   listPayments,
+  listPaymentSubmissions,
   listRefunds,
   listTaxConfigurations,
   recordPayment,
@@ -84,6 +89,32 @@ export const invoicePdfController: RequestHandler = async (req, res) => {
 };
 export const listPaymentsController: RequestHandler = async (req, res) =>
   res.json(json(await listPayments(auth(req), req.query as never)));
+export const createPaymentSubmissionController: RequestHandler = async (req, res) =>
+  res.status(201).json({
+    submission: json(await createPaymentSubmission(req.body, req.file?.buffer, auth(req))),
+  });
+export const listPaymentSubmissionsController: RequestHandler = async (req, res) =>
+  res.json(
+    json(
+      await listPaymentSubmissions(
+        auth(req),
+        req.query.status as 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED' | undefined,
+      ),
+    ),
+  );
+export const decidePaymentSubmissionController: RequestHandler = async (req, res) =>
+  res.json(
+    json(await decidePaymentSubmission(String(req.params.submissionId), req.body, auth(req))),
+  );
+export const paymentSubmissionProofController: RequestHandler = async (req, res) => {
+  const proof = await getPaymentSubmissionProof(String(req.params.submissionId), auth(req));
+  res
+    .type(proof.contentType)
+    .setHeader('Content-Disposition', `inline; filename="payment-proof-${req.params.submissionId}"`)
+    .setHeader('Cache-Control', 'private, no-store')
+    .setHeader('X-Content-Type-Options', 'nosniff')
+    .send(proof.data);
+};
 export const getPaymentController: RequestHandler = async (req, res) => {
   const payment = await getPayment(String(req.params.paymentId), auth(req));
   const allocations = await (
@@ -97,6 +128,9 @@ export const recordPaymentController: RequestHandler = async (req, res) =>
   res.status(201).json({ payment: json(await recordPayment(req.body, auth(req))) });
 export const receiptPdfController: RequestHandler = async (req, res) => {
   const p = await getPayment(String(req.params.paymentId), auth(req));
+  const customer = await CustomerModel.findById(p.customerId)
+    .select('customerNumber displayName')
+    .lean();
   const allocations = await (
     await import('./finance.model.js')
   ).PaymentAllocationModel.find({ paymentId: p._id })
@@ -106,6 +140,8 @@ export const receiptPdfController: RequestHandler = async (req, res) => {
     `PAYMENT RECEIPT`,
     `Receipt reference: ${p._id}`,
     `Date: ${date(p.receivedAt ?? p.createdAt)}`,
+    `Customer: ${customer?.displayName?.toUpperCase() ?? 'Customer'}`,
+    `Customer ID: ${customer?.customerNumber ?? '—'}`,
     '',
     'PAYMENT DETAILS',
     `Method: ${p.method}`,

@@ -3,6 +3,7 @@ import type { ClientSession } from 'mongoose';
 import { emailDeliveryConfigured, sendOperationalNotification } from '../auth/auth.mailer.js';
 import { CustomerModel, UserModel } from '../identity/identity.model.js';
 import { NotificationModel } from './operations.model.js';
+import type { AuthContext } from '../auth/auth.types.js';
 
 export async function enqueueNotification(input: {
   userId: Types.ObjectId | string;
@@ -14,7 +15,13 @@ export async function enqueueNotification(input: {
   session?: ClientSession;
 }) {
   const channels: Array<'IN_APP' | 'EMAIL'> = ['IN_APP'];
-  if (emailDeliveryConfigured()) channels.push('EMAIL');
+  if (emailDeliveryConfigured()) {
+    const recipient = await UserModel.findById(input.userId)
+      .select('email')
+      .session(input.session ?? null)
+      .lean();
+    if (recipient?.email) channels.push('EMAIL');
+  }
   await Promise.all(
     channels.map((channel) =>
       NotificationModel.updateOne(
@@ -71,6 +78,13 @@ export async function enqueueForActiveAdmins(input: {
   await Promise.all(admins.map((admin) => enqueueNotification({ ...input, userId: admin._id })));
 }
 
+export async function listMyNotifications(auth: AuthContext) {
+  return NotificationModel.find({ userId: auth.userId, channel: 'IN_APP' })
+    .sort({ createdAt: -1 })
+    .limit(50)
+    .lean();
+}
+
 const maxAttempts = 5;
 
 export async function runNotificationDeliveryJob(now = new Date(), batchSize = 100) {
@@ -95,7 +109,7 @@ export async function runNotificationDeliveryJob(now = new Date(), batchSize = 1
         const recipient = await UserModel.findOne({ _id: notification.userId, status: 'ACTIVE' })
           .select('email')
           .lean();
-        if (!recipient) throw new Error('RECIPIENT_NOT_FOUND');
+        if (!recipient?.email) throw new Error('RECIPIENT_EMAIL_NOT_CONFIGURED');
         await sendOperationalNotification(
           recipient.email,
           notification.type.replaceAll('_', ' '),

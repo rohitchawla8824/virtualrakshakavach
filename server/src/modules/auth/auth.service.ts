@@ -27,10 +27,11 @@ import type { UserRole } from './auth.types.js';
 const dummyPasswordHash = bcrypt.hash(randomBytes(32).toString('hex'), env.BCRYPT_ROUNDS);
 const TOKEN_RESET_TTL_MS = 30 * 60 * 1000;
 const EMAIL_CHANGE_TTL_MS = 24 * 60 * 60 * 1000;
+const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type PublicUser = {
   id: string;
-  email: string;
+  email?: string;
   displayName?: string;
   role: UserRole;
   status: string;
@@ -47,14 +48,14 @@ export type IssuedSession = {
 
 function publicUser(user: {
   id: string;
-  email: string;
+  email?: string | null;
   role: UserRole;
   status: string;
   mustChangePassword: boolean;
 }): PublicUser {
   return {
     id: user.id,
-    email: user.email,
+    email: user.email ?? undefined,
     role: user.role,
     status: user.status,
     mustChangePassword: user.mustChangePassword,
@@ -62,7 +63,7 @@ function publicUser(user: {
 }
 
 async function createSession(
-  user: { id: string; role: UserRole; email: string },
+  user: { id: string; role: UserRole; email?: string | null },
   familyId: string = randomUUID(),
   familyExpiresAt?: Date,
   userAgent?: string,
@@ -91,7 +92,7 @@ async function createSession(
   return {
     user: {
       id: user.id,
-      email: user.email,
+      email: user.email ?? undefined,
       role: user.role,
       status: 'ACTIVE',
       mustChangePassword: false,
@@ -111,7 +112,13 @@ export async function login(email: string, password: string, userAgent?: string)
   );
   const hash = user?.passwordHash ?? (await dummyPasswordHash);
   const passwordMatches = await verifyPassword(password, hash).catch(() => false);
-  if (!user || !passwordMatches || user.status !== 'ACTIVE') throw invalidCredentials();
+  if (
+    !user ||
+    !passwordMatches ||
+    user.status !== 'ACTIVE' ||
+    !['ADMIN', 'EMPLOYEE'].includes(user.role)
+  )
+    throw invalidCredentials();
   const session = await createSession(
     { id: user.id, role: user.role as UserRole, email: user.email },
     randomUUID(),
@@ -127,18 +134,57 @@ export async function login(email: string, password: string, userAgent?: string)
   return { ...session, user: await publicUserWithName(user) };
 }
 
+export async function customerLogin(customerNumber: string, password: string, userAgent?: string) {
+  assertAuthConfiguration();
+  const customer = await CustomerModel.findOne({
+    customerNumber: customerNumber.trim().toUpperCase(),
+    status: 'ACTIVE',
+  })
+    .select('userId')
+    .lean();
+  const user = customer?.userId
+    ? await UserModel.findById(customer.userId).select('+passwordHash')
+    : null;
+  const hash = user?.passwordHash ?? (await dummyPasswordHash);
+  const passwordMatches = await verifyPassword(password, hash).catch(() => false);
+  if (
+    !customer ||
+    !user ||
+    !passwordMatches ||
+    user.status !== 'ACTIVE' ||
+    user.role !== 'CUSTOMER'
+  )
+    throw invalidCredentials();
+
+  const session = await createSession(
+    { id: user.id, role: 'CUSTOMER', email: user.email },
+    randomUUID(),
+    undefined,
+    userAgent,
+  );
+  await AuditLogModel.create({
+    actorUserId: user._id,
+    action: 'AUTH_LOGIN',
+    entityType: 'User',
+    entityId: user._id,
+  });
+  return { ...session, user: await publicUserWithName(user) };
+}
+
 async function publicUserWithName(user: {
   id: string;
-  email: string;
+  email?: string | null;
   role: UserRole;
   status: string;
   mustChangePassword: boolean;
 }) {
-  const displayName = user.role === 'EMPLOYEE'
-    ? (await EmployeeModel.findOne({ userId: user.id }).select('displayName').lean())?.displayName
-    : user.role === 'CUSTOMER'
-      ? (await CustomerModel.findOne({ userId: user.id }).select('displayName').lean())?.displayName
-      : undefined;
+  const displayName =
+    user.role === 'EMPLOYEE'
+      ? (await EmployeeModel.findOne({ userId: user.id }).select('displayName').lean())?.displayName
+      : user.role === 'CUSTOMER'
+        ? (await CustomerModel.findOne({ userId: user.id }).select('displayName').lean())
+            ?.displayName
+        : undefined;
   return { ...publicUser(user), ...(displayName ? { displayName } : {}) };
 }
 
@@ -267,13 +313,38 @@ export async function issuePasswordReset(email: string) {
     expiresAt: new Date(Date.now() + TOKEN_RESET_TTL_MS),
   });
   try {
-    await sendAccountLink(user.email, 'password reset', token);
+    await sendAccountLink(email.trim().toLowerCase(), 'password reset', token);
   } catch (error) {
     logger.warn(
       { errorName: error instanceof Error ? error.name : 'UnknownError' },
       'Password reset delivery failed',
     );
   }
+}
+
+export async function createCustomerInvitation(userId: string, email?: string) {
+  const token = createOpaqueToken();
+  await OneTimeTokenModel.create({
+    userId,
+    tokenHash: hashOpaqueToken(token),
+    purpose: 'INVITATION',
+    expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
+  });
+  const activationUrl = new URL('/invite/accept', env.FRONTEND_URL);
+  activationUrl.searchParams.set('token', token);
+
+  if (email && emailDeliveryConfigured()) {
+    try {
+      await sendAccountLink(email, 'account activation', token);
+      return { delivery: 'EMAIL' as const };
+    } catch (error) {
+      logger.warn(
+        { errorName: error instanceof Error ? error.name : 'UnknownError' },
+        'Customer activation email delivery failed; secure staff handoff is required.',
+      );
+    }
+  }
+  return { delivery: 'STAFF_HANDOFF' as const, activationUrl: activationUrl.toString() };
 }
 
 export async function requestEmailChange(
@@ -460,7 +531,7 @@ export async function acceptInvitation(token: string, password: string, userAgen
     throw new AuthError(400, 'INVALID_INVITATION', 'This invitation link is invalid or expired.');
   const passwordHash = await hashPassword(password);
   const user = await UserModel.findOneAndUpdate(
-    { _id: consumed.userId, status: 'INVITED' },
+    { _id: consumed.userId, role: 'CUSTOMER', status: 'INVITED' },
     { $set: { passwordHash, status: 'ACTIVE', mustChangePassword: false } },
     { returnDocument: 'after' },
   );
@@ -472,12 +543,13 @@ export async function acceptInvitation(token: string, password: string, userAgen
     entityType: 'User',
     entityId: user._id,
   });
-  return createSession(
+  const session = await createSession(
     { id: user.id, role: user.role as UserRole, email: user.email },
     randomUUID(),
     undefined,
     userAgent,
   );
+  return { ...session, user: await publicUserWithName(user) };
 }
 
 export async function setAccountStatus(

@@ -68,6 +68,14 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: 'payment-verification',
+        element: (
+          <PermissionGuard anyOf={['payments:verify']}>
+            <FinancePage role="EMPLOYEE" />
+          </PermissionGuard>
+        ),
+      },
+      {
         path: 'invoices',
         element: (
           <PermissionGuard anyOf={['finance:read', 'invoices:create']}>

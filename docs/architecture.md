@@ -24,8 +24,8 @@ flowchart LR
   Browser[React + TypeScript client] -->|HTTPS REST /api/v1| API[Express modular monolith]
   API --> Services[Validation and business services]
 Services --> DB[(MongoDB Atlas via Mongoose)]
-  Services --> Gateway[Razorpay TEST mode only]
-  Gateway -->|signed webhook| API
+  Browser -->|UTR and proof submission| API
+  Customer[Customer] --> UPI[Customer UPI app]
 ```
 
 ## Repository boundaries
@@ -70,9 +70,8 @@ erDiagram
 Relationships are initial schema definitions and indexes, not finalized business workflows. Important invariants:
 
 - `User` holds login identity and status; Customer and Employee hold role-specific profiles.
-- Customer profiles use an immutable, globally unique `VRK` customer number. Email is optional
-  contact information for new records without login; it remains the login identifier for existing
-  linked customer accounts and other user accounts.
+- Customer profiles use an immutable, globally unique `VRK-000001` customer number. Email is
+  optional contact information; customer login uses the Customer ID and password.
 - Catalogue products use PHYSICAL/SERVICE types, INR integer-paise purchase/selling prices,
   non-negative physical stock, optional HTTPS image URLs, and active/inactive/archived states.
 - Product and category changes are recorded in audit history. Invoice line item name/price fields
@@ -95,13 +94,17 @@ Relationships are initial schema definitions and indexes, not finalized business
   or refund entries. Refunds require admin approval.
 - Invoice numbers use an atomic monthly counter in Asia/Kolkata. Invoice lines preserve name and
   unit-price snapshots; invoice totals are recalculated from current server catalogue values.
-- Manual CASH, UPI, and bank-transfer payments use a unique idempotency key. Payment, allocation,
+- Manual CASH and bank-transfer payments use a unique idempotency key. Payment, allocation,
   stock, invoice-status, and audit mutations are committed together in a MongoDB transaction.
+- Customer UPI submissions remain pending until an authorized Admin or assigned Employee verifies
+  the received amount. Only approved submissions create a UPI ledger entry and invoice allocation.
+  Transaction references are unique; screenshots are private, optional, and size-limited.
 - Refund requests reserve both payment and invoice allocation capacity. Rejection releases the
   reservation; approval records a processed refund without mutating the original payment row.
 - PDF invoices and receipts are generated from persisted snapshots and payment allocations.
-- Payment creation and webhook processing must be idempotent. Frontend success indicators are not
-  proof of payment; server-side provider verification is required.
+- Payment recording and verification are idempotent. Customer-submitted amounts and screenshots are
+  claims only; staff-confirmed amounts determine ledger entries. Legacy provider transaction
+  records and webhook history remain preserved without active gateway endpoints.
 - Renewal before expiry extends from the current expiry. Renewal after expiry starts from the new
   payment/activation date. Grace period is configurable. Cancellation does not automatically refund.
 - GST/tax calculation supports future inclusive/exclusive pricing configuration, but actual rates,
@@ -118,11 +121,12 @@ Relationships are initial schema definitions and indexes, not finalized business
   are HttpOnly, SameSite Strict, and Secure in production. Refresh secrets and one-time links are
   stored only as hashes. A server-validated HMAC-bound CSRF token is required for cookie-authenticated
   state changes. Sessions expire and are revocable server-side.
-- Email is the primary login identifier for user accounts and phone is optional. Admin creates
-  Employee accounts. Admin or any Employee can create customer records with generated Customer IDs
-  and optional contact emails; new customer records do not receive login accounts. Existing linked
-  customer accounts remain active. Employee-created customers are assigned to that Employee as
-  primary.
+- Email is the login identifier for Admin and Employee accounts; Customer accounts use Customer ID
+  and password. Admin or an Employee with `customers:create` can create Customer profiles and
+  invited login accounts. Customers set their password through a single-use activation link valid
+  for 24 hours; no public signup is available. If no email delivery is possible, an authorized staff
+  member receives the one-time link for secure handoff. Customer email remains optional. Employee-
+  created customers are assigned to that Employee as primary.
 - Cookie-based state changes require CSRF protection; production requires HTTPS, strict CORS,
   security headers, input validation, rate limits, secret management, and least-privilege database
   access.
@@ -135,15 +139,18 @@ Relationships are initial schema definitions and indexes, not finalized business
   `GET /api/v1/health/ready` (database readiness).
 - Module groups: auth/users, customers, employees, products/services/categories, plans,
   subscriptions, invoices, payments/allocations/refunds, ledger, notifications, reports, settings,
-  audit logs, and payment webhooks.
-- Razorpay is planned in sandbox/test mode first. Live credentials and activation require client
-  approval. Email and in-app reminders are initial channels; SMS/WhatsApp depend on later provider
-  and consent decisions.
-- Customer records are staff-provisioned, soft-archived, employee-assignment scoped, and only
-  exposed to customers through an already-linked authenticated profile. Previously issued
-  invitation tokens remain redeemable only until expiry. Email changes for linked customer login
+  audit logs, and retained historical webhook events.
+- Customer UPI payments use the client-provided static QR and `virtualrakshakavach@aubank`, with
+  staff verification before ledger allocation. The actual QR asset must be supplied at
+  `client/public/upi-qr.png`; no generated substitute is permitted. Legacy Razorpay transaction
+  data remains historical only. Email and in-app reminders are initial channels; SMS/WhatsApp depend
+  on later provider and consent decisions.
+- Customer records are staff-provisioned, soft-archived, employee-assignment scoped, and exposed to
+  customers only through an authenticated profile linked to their session. Invitation tokens are
+  stored hashed, single-use, and expire after 24 hours. Email changes for linked customer login
   accounts require a 24-hour confirmation link and revoke existing sessions after confirmation;
-  contact emails on records without login can be edited directly by authorized staff.
+  contact emails on records without login can be edited directly by authorized staff. Email remains
+  optional for Customer ID/password login.
 - Full route scope is in [API Specification](api-specification.md); unapproved request payloads and
   tax behavior are intentionally not invented here.
 
@@ -152,8 +159,8 @@ Relationships are initial schema definitions and indexes, not finalized business
 - Frontend: Vitest and React Testing Library for components and user flows.
 - Backend: Jest or Vitest with Supertest for APIs and business rules; use an isolated test database
   when persistence is introduced.
-- Cover role/ownership boundaries, FIFO/partial/advance allocations, idempotency, subscription date
-  boundaries, webhook verification, refund approvals, reconciliation, report totals, and notification
+- Cover role/ownership boundaries, FIFO/partial/advance allocations, payment submission review and
+  idempotency, subscription date boundaries, refund approvals, reconciliation, report totals, and notification
   deduplication/delivery retries.
 - Keep local, staging/demo, and production configuration separate. Free-tier services may have
   limits and are for public demonstration only unless suitability is reviewed.

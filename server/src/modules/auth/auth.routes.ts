@@ -5,6 +5,7 @@ import {
   acceptInvitationController,
   changePasswordController,
   confirmEmailChangeController,
+  customerLoginController,
   csrfController,
   currentUserController,
   forgotPasswordController,
@@ -28,6 +29,16 @@ import { z } from 'zod';
 
 const loginSchema = z
   .object({ email: z.string().trim().email().max(254), password: z.string().min(1).max(128) })
+  .strict();
+const customerLoginSchema = z
+  .object({
+    customerNumber: z
+      .string()
+      .trim()
+      .regex(/^VRK-?\d{6,}$/i)
+      .max(32),
+    password: z.string().min(1).max(128),
+  })
   .strict();
 const emailSchema = z.object({ email: z.string().trim().email().max(254) }).strict();
 const resetSchema = z
@@ -62,6 +73,12 @@ const recoveryLimiter = rateLimit({
 
 export const authRouter = Router();
 authRouter.post('/login', loginLimiter, validateRequest({ body: loginSchema }), loginController);
+authRouter.post(
+  '/customer/login',
+  loginLimiter,
+  validateRequest({ body: customerLoginSchema }),
+  customerLoginController,
+);
 authRouter.post(
   '/change-password',
   authenticateUserForPasswordChange,

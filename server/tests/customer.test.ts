@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import { Types } from 'mongoose';
 import { app } from '../src/app.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
 import {
@@ -16,6 +17,7 @@ import {
   listCustomers,
   updateCustomer,
 } from '../src/modules/customers/customer.service.js';
+import { createCustomerInvitation } from '../src/modules/auth/auth.service.js';
 import {
   createCustomerSchema,
   customerListQuerySchema,
@@ -25,7 +27,14 @@ import {
 
 vi.mock('../src/modules/auth/auth.service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/modules/auth/auth.service.js')>();
-  return { ...actual, requestEmailChange: vi.fn() };
+  return {
+    ...actual,
+    createCustomerInvitation: vi.fn().mockResolvedValue({
+      delivery: 'STAFF_HANDOFF',
+      activationUrl: 'https://example.test/invite/accept?token=one-time',
+    }),
+    requestEmailChange: vi.fn(),
+  };
 });
 
 const admin: AuthContext = {
@@ -39,7 +48,7 @@ const employee: AuthContext = {
   employeeId: '665f00000000000000000003',
   sessionId: 'session-employee',
   role: 'EMPLOYEE',
-  permissions: ['customers:read', 'customers:update'],
+  permissions: ['customers:create', 'customers:read', 'customers:update'],
 };
 
 function chain(value: unknown) {
@@ -119,7 +128,7 @@ describe('customer management service', () => {
     expect(findSpy).not.toHaveBeenCalled();
   });
 
-  it('creates profiles with concurrent unique IDs, optional email, and no new login account', async () => {
+  it('creates accounts with concurrent unique IDs, optional email, and activation links', async () => {
     const ensureCounter = vi
       .spyOn(CustomerCounterModel, 'updateOne')
       .mockResolvedValue({} as never);
@@ -127,20 +136,17 @@ describe('customer management service', () => {
       .spyOn(CustomerCounterModel, 'findOneAndUpdate')
       .mockResolvedValueOnce({ value: 1 } as never)
       .mockResolvedValueOnce({ value: 2 } as never);
-    const createProfile = vi
-      .spyOn(CustomerModel, 'create')
-      .mockResolvedValueOnce({
-        _id: '665f00000000000000000004',
-        id: '665f00000000000000000004',
-        customerNumber: 'VRK000001',
-      } as never)
-      .mockResolvedValueOnce({
-        _id: '665f00000000000000000005',
-        id: '665f00000000000000000005',
-        customerNumber: 'VRK000002',
-        email: 'asha@example.test',
-      } as never);
-    const createUser = vi.spyOn(UserModel, 'create');
+    vi.spyOn(UserModel, 'exists').mockResolvedValue(null);
+    const createUser = vi
+      .spyOn(UserModel, 'create')
+      .mockResolvedValue({ _id: '665f00000000000000000020' } as never);
+    const createProfile = vi.spyOn(CustomerModel, 'create').mockImplementation(
+      async (document) =>
+        ({
+          ...document,
+          _id: new Types.ObjectId(),
+        }) as never,
+    );
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
     const [withoutEmail, withEmail] = await Promise.all([
@@ -149,10 +155,12 @@ describe('customer management service', () => {
     ]);
 
     expect([withoutEmail.customerId, withEmail.customerId].sort()).toEqual([
-      'VRK000001',
-      'VRK000002',
+      'VRK-000001',
+      'VRK-000002',
     ]);
     expect(withEmail.email).toBe('asha@example.test');
+    expect(withoutEmail.activationUrl).toContain('/invite/accept');
+    expect(withEmail.activationUrl).toContain('/invite/accept');
     expect(ensureCounter).toHaveBeenCalledTimes(2);
     expect(allocateNumber).toHaveBeenCalledTimes(2);
     expect(allocateNumber).toHaveBeenCalledWith(
@@ -160,23 +168,33 @@ describe('customer management service', () => {
       { $inc: { value: 1 } },
       { returnDocument: 'after' },
     );
-    expect(createProfile).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({
-        customerNumber: 'VRK000001',
-        displayName: 'Asha Rao',
-        email: undefined,
-      }),
+    const createdProfiles = createProfile.mock.calls.map(([profile]) => profile);
+    expect(createdProfiles.map((profile) => profile.customerNumber).sort()).toEqual([
+      'VRK-000001',
+      'VRK-000002',
+    ]);
+    expect(createdProfiles.map((profile) => profile.displayName).sort()).toEqual([
+      'ASHA RAO',
+      'ASHA STORES',
+    ]);
+    expect(createdProfiles.find((profile) => profile.displayName === 'ASHA RAO')?.email).toBe(
+      undefined,
     );
-    expect(createProfile).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        customerNumber: 'VRK000002',
-        displayName: 'Asha Stores',
-        email: 'asha@example.test',
-      }),
+    expect(createdProfiles.find((profile) => profile.displayName === 'ASHA STORES')?.email).toBe(
+      'asha@example.test',
     );
-    expect(createUser).not.toHaveBeenCalled();
+    expect(createUser).toHaveBeenCalledTimes(2);
+    expect(createCustomerInvitation).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires explicit customer creation permission for employees', async () => {
+    const restricted = { ...employee, permissions: ['customers:read'] };
+    const createSpy = vi.spyOn(CustomerModel, 'create');
+    await expect(createCustomer({ displayName: 'Asha Rao' }, restricted)).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'FORBIDDEN',
+    });
+    expect(createSpy).not.toHaveBeenCalled();
   });
 
   it('prevents employees from archiving customer accounts', async () => {
@@ -209,7 +227,7 @@ describe('customer management service', () => {
     });
     const resultQuery = chain({
       _id: '665f00000000000000000008',
-      displayName: 'Updated customer',
+      displayName: 'UPDATED CUSTOMER',
       assignedEmployeeIds: [{ _id: employeeId, displayName: 'Employee One', status: 'ACTIVE' }],
       primaryEmployeeId: { _id: employeeId, displayName: 'Employee One', status: 'ACTIVE' },
     });
@@ -232,12 +250,12 @@ describe('customer management service', () => {
       admin,
     );
 
-    expect(result.displayName).toBe('Updated customer');
+    expect(result.displayName).toBe('UPDATED CUSTOMER');
     expect(updateSpy).toHaveBeenCalledWith(
       '665f00000000000000000008',
       {
         $set: {
-          displayName: 'Updated customer',
+          displayName: 'UPDATED CUSTOMER',
           shopName: 'Updated Store',
           shopAddress: 'New Sample Address',
           assignedEmployeeIds: [employeeId],
@@ -295,7 +313,7 @@ describe('customer API access boundaries', () => {
     expect(response.body.error.code).toBe('UNAUTHENTICATED');
   });
 
-  it('rejects invalid search, pagination and customer input', () => {
+  it('rejects invalid search, pagination and customer input', async () => {
     expect(
       customerListQuerySchema.safeParse({ page: '0', limit: '500', unexpected: 'x' }).success,
     ).toBe(false);
@@ -342,6 +360,23 @@ describe('customer API access boundaries', () => {
       }).success,
     ).toBe(false);
     expect(CustomerModel.schema.path('customerNumber').options.immutable).toBe(true);
+    expect(new CustomerModel({ displayName: 'Shree Balaji Traders' }).displayName).toBe(
+      'SHREE BALAJI TRADERS',
+    );
+    expect(
+      new CustomerModel({ displayName: 'Customer', shopName: 'Shree Balaji Traders' }).shopName,
+    ).toBe('Shree Balaji Traders');
+    await expect(
+      new UserModel({ role: 'CUSTOMER', passwordHash: 'hashed', status: 'INVITED' }).validate(),
+    ).resolves.toBeUndefined();
+    await expect(
+      new UserModel({ role: 'EMPLOYEE', passwordHash: 'hashed', status: 'INVITED' }).validate(),
+    ).rejects.toMatchObject({ errors: { email: expect.anything() } });
+    expect(UserModel.schema.indexes().find(([fields]) => 'email' in fields)?.[1]).toMatchObject({
+      unique: true,
+      sparse: true,
+      name: 'users_email_unique',
+    });
     expect(
       CustomerModel.schema.indexes().find(([fields]) => 'customerNumber' in fields)?.[1],
     ).toMatchObject({ unique: true, sparse: true, name: 'customers_number_unique' });

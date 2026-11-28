@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/brand-logo';
 import { Button, Field } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
@@ -13,6 +13,7 @@ import {
   requestPasswordReset,
   resetPassword,
   signIn,
+  signInCustomer,
   updatePassword,
   type AccountRole,
 } from './auth-api';
@@ -59,6 +60,8 @@ function BrandPanel() {
 export function LoginPage() {
   const [visible, setVisible] = useState(false);
   const [email, setEmail] = useState('');
+  const [customerNumber, setCustomerNumber] = useState('');
+  const [customerLogin, setCustomerLogin] = useState(false);
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const { show, view } = useToasts();
@@ -68,12 +71,17 @@ export function LoginPage() {
     event.preventDefault();
     setSubmitting(true);
     try {
-      const user = await signIn(email, password);
+      const user = customerLogin
+        ? await signInCustomer(customerNumber, password)
+        : await signIn(email, password);
       queryClient.setQueryData(['auth', 'session'], user);
-      navigate(user.mustChangePassword ? '/first-login-password' : '/welcome', {
-        replace: true,
-        state: { user },
-      });
+      navigate(
+        user.mustChangePassword ? '/first-login-password' : customerLogin ? '/portal' : '/welcome',
+        {
+          replace: true,
+          state: { user },
+        },
+      );
     } catch (error) {
       show(error instanceof Error ? error.message : 'Sign-in failed. Please try again.', 'error');
     } finally {
@@ -109,21 +117,52 @@ export function LoginPage() {
               Enter your details to access your workspace.
             </p>
           </div>
-          <form className="mt-5 space-y-3 sm:mt-8 sm:space-y-5" onSubmit={submit}>
+          <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/30 p-1 sm:mt-7">
+            {[
+              { label: 'Admin & Employee', customer: false },
+              { label: 'Customer', customer: true },
+            ].map((option) => (
+              <button
+                key={option.label}
+                type="button"
+                aria-pressed={customerLogin === option.customer}
+                onClick={() => setCustomerLogin(option.customer)}
+                className={`min-h-10 rounded-lg px-2 text-sm font-semibold transition ${
+                  customerLogin === option.customer
+                    ? 'bg-[#C8102E] text-white shadow-sm'
+                    : 'text-white/60 hover:bg-white/5 hover:text-white'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <form className="mt-4 space-y-3 sm:mt-5 sm:space-y-5" onSubmit={submit}>
             <label className="block space-y-1 text-sm font-medium text-white/80 sm:space-y-1.5">
-              <span>Email address</span>
+              <span>{customerLogin ? 'Customer ID' : 'Email address'}</span>
               <span className="relative block">
-                <Mail
-                  size={17}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/35"
-                />
+                {customerLogin ? (
+                  <UserRound
+                    size={17}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/35"
+                  />
+                ) : (
+                  <Mail
+                    size={17}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/35"
+                  />
+                )}
                 <input
                   required
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@company.com"
+                  type={customerLogin ? 'text' : 'email'}
+                  autoComplete={customerLogin ? 'username' : 'email'}
+                  value={customerLogin ? customerNumber : email}
+                  onChange={(event) =>
+                    customerLogin
+                      ? setCustomerNumber(event.target.value.toUpperCase())
+                      : setEmail(event.target.value)
+                  }
+                  placeholder={customerLogin ? 'VRK-000001' : 'you@company.com'}
                   className="auth-input w-full rounded-xl border border-white/10 bg-black/35 py-3 pl-10 pr-3 text-sm text-white placeholder:text-white/30"
                 />
               </span>
@@ -154,13 +193,19 @@ export function LoginPage() {
                 </button>
               </span>
             </label>
-            <div className="flex justify-end">
+            <div className="flex flex-col items-end gap-1">
               <Link
                 to="/forgot-password"
                 className="text-sm font-semibold text-rose-400 transition hover:text-rose-300"
               >
                 Forgot password?
               </Link>
+              {customerLogin && (
+                <p className="text-right text-xs text-white/45">
+                  Email recovery requires an email saved to your account; otherwise contact your
+                  administrator.
+                </p>
+              )}
             </div>
             <Button type="submit" className="w-full" disabled={submitting}>
               {submitting ? 'Signing in…' : 'Sign in'} {!submitting && <ArrowRight size={17} />}
@@ -412,7 +457,8 @@ function CompleteAccountForm({ mode }: { mode: 'invitation' | 'reset' }) {
           {isInvitation ? 'Set your password' : 'Choose a new password'}
         </h1>
         <p className="mt-2 text-sm leading-6 text-slate-500">
-          Use at least 12 characters. This one-time link expires and cannot be reused.
+          Use at least 12 characters. This one-time link expires after 24 hours and cannot be
+          reused.
         </p>
         <form onSubmit={submit} className="mt-6 space-y-4">
           <Field

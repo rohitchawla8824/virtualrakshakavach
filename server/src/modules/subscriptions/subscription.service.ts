@@ -377,6 +377,7 @@ export async function listSubscriptions(
   }
   const [items, total] = await Promise.all([
     SubscriptionModel.find(filter)
+      .populate('customerId', 'customerNumber displayName')
       .populate('planId', 'name duration customDurationDays pricePaise')
       .populate('invoiceId', 'invoiceNumber totalPaise status')
       .sort({ startsAt: -1 })

@@ -13,6 +13,7 @@ import {
   acceptInvitation,
   confirmEmailChange,
   changePassword,
+  customerLogin,
   issuePasswordReset,
   loadPublicUser,
   login,
@@ -36,6 +37,16 @@ function setSessionCookies(
 
 export const loginController: RequestHandler = async (request, response) => {
   const session = await login(request.body.email, request.body.password, request.get('user-agent'));
+  setSessionCookies(response, session);
+  response.status(200).json({ user: session.user, csrfToken: session.csrfToken });
+};
+
+export const customerLoginController: RequestHandler = async (request, response) => {
+  const session = await customerLogin(
+    request.body.customerNumber,
+    request.body.password,
+    request.get('user-agent'),
+  );
   setSessionCookies(response, session);
   response.status(200).json({ user: session.user, csrfToken: session.csrfToken });
 };

@@ -192,17 +192,32 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
             <motion.div
               aria-hidden="true"
               className="absolute -right-16 -top-28 size-80 rounded-full bg-[#C8102E]/25 blur-3xl"
-              animate={reduceMotion ? { opacity: 0.65 } : { scale: [0.92, 1.08, 0.92], opacity: [0.55, 0.9, 0.55] }}
-              transition={reduceMotion ? undefined : { duration: 8, repeat: Infinity, ease: 'easeInOut' }}
+              animate={
+                reduceMotion
+                  ? { opacity: 0.65 }
+                  : { scale: [0.92, 1.08, 0.92], opacity: [0.55, 0.9, 0.55] }
+              }
+              transition={
+                reduceMotion ? undefined : { duration: 8, repeat: Infinity, ease: 'easeInOut' }
+              }
             />
             <div className="relative flex flex-wrap items-end justify-between gap-5">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[.18em] text-rose-300">Business at a glance</p>
-                <h2 className="mt-2 text-2xl font-bold sm:text-3xl">Good to see you, {user.data?.displayName ?? 'Team member'}</h2>
-                <p className="mt-2 max-w-xl text-sm text-slate-300">Your assigned work, customer activity and approved workspace updates in one place.</p>
+                <p className="text-xs font-semibold uppercase tracking-[.18em] text-rose-300">
+                  Business at a glance
+                </p>
+                <h2 className="mt-2 text-2xl font-bold sm:text-3xl">
+                  Good to see you, {user.data?.displayName ?? 'Team member'}
+                </h2>
+                <p className="mt-2 max-w-xl text-sm text-slate-300">
+                  Your assigned work, customer activity and approved workspace updates in one place.
+                </p>
               </div>
               {canCustomerRead && (
-                <Link to="/employee/customers" className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-4 py-2.5 text-sm font-semibold transition hover:bg-white/10">
+                <Link
+                  to="/employee/customers"
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-4 py-2.5 text-sm font-semibold transition hover:bg-white/10"
+                >
                   View customers <ArrowRight size={16} />
                 </Link>
               )}
@@ -215,22 +230,52 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
             className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
           >
             {canCustomerRead && (
-              <motion.div variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }} whileHover={{ y: -3 }} transition={{ duration: 0.2 }}>
-                <Stat label="Assigned active customers" value={String(customers.data?.pagination.total ?? 0)} icon={Users} />
+              <motion.div
+                variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }}
+                whileHover={{ y: -3 }}
+                transition={{ duration: 0.2 }}
+              >
+                <Stat
+                  label="Assigned active customers"
+                  value={String(customers.data?.pagination.total ?? 0)}
+                  icon={Users}
+                />
               </motion.div>
             )}
             {canSubsRead && (
-              <motion.div variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }} whileHover={{ y: -3 }} transition={{ duration: 0.2 }}>
-                <Stat label="Active subscriptions" value={String(activeSubs.length)} icon={ShieldCheck} note={`${upcomingSubs.length} upcoming`} />
+              <motion.div
+                variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }}
+                whileHover={{ y: -3 }}
+                transition={{ duration: 0.2 }}
+              >
+                <Stat
+                  label="Active subscriptions"
+                  value={String(activeSubs.length)}
+                  icon={ShieldCheck}
+                  note={`${upcomingSubs.length} upcoming`}
+                />
               </motion.div>
             )}
             {canFinanceRead && (
-              <motion.div variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }} whileHover={{ y: -3 }} transition={{ duration: 0.2 }}>
-                <Stat label="Payments collected" value={money(paidPaise)} icon={Wallet} note="Successful records only" />
+              <motion.div
+                variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }}
+                whileHover={{ y: -3 }}
+                transition={{ duration: 0.2 }}
+              >
+                <Stat
+                  label="Payments collected"
+                  value={money(paidPaise)}
+                  icon={Wallet}
+                  note="Successful records only"
+                />
               </motion.div>
             )}
             {canFinanceRead && (
-              <motion.div variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }} whileHover={{ y: -3 }} transition={{ duration: 0.2 }}>
+              <motion.div
+                variants={{ hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0 } }}
+                whileHover={{ y: -3 }}
+                transition={{ duration: 0.2 }}
+              >
                 <Stat label="Open invoice totals" value={money(outstanding)} icon={CreditCard} />
               </motion.div>
             )}
@@ -343,6 +388,30 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
               icon={CreditCard}
             />
           </div>
+          <Panel className="grid gap-4 p-5 sm:grid-cols-2">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Customer ID
+              </p>
+              <p className="mt-1 font-mono font-semibold text-[#C8102E]">
+                {own.data?.customer.customerNumber ?? 'Pending backfill'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Shop name
+              </p>
+              <p className="mt-1 font-medium">{own.data?.customer.shopName ?? 'Not provided'}</p>
+            </div>
+            <div className="sm:col-span-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Shop address
+              </p>
+              <p className="mt-1 whitespace-pre-line text-sm text-slate-700">
+                {own.data?.customer.shopAddress ?? 'Not provided'}
+              </p>
+            </div>
+          </Panel>
           {activeSubs.length > 0 && (
             <Panel className="p-5">
               <div className="flex items-start gap-3">

@@ -17,6 +17,7 @@ import {
   InvoiceModel,
   PaymentAllocationModel,
   PaymentModel,
+  PaymentSubmissionModel,
   RefundModel,
   TaxConfigurationModel,
 } from './finance.model.js';
@@ -32,6 +33,33 @@ function formatPaise(amountPaise: number) {
 function permission(auth: AuthContext, key: string) {
   if (auth.role === 'CUSTOMER' || (auth.role === 'EMPLOYEE' && !auth.permissions.includes(key)))
     throw denied();
+}
+function referenceKey(value: string) {
+  return value.trim().toUpperCase();
+}
+function paymentProofType(data: Buffer) {
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff)
+    return 'image/jpeg';
+  if (
+    data.length >= 8 &&
+    data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  )
+    return 'image/png';
+  if (
+    data.length >= 12 &&
+    data.toString('ascii', 0, 4) === 'RIFF' &&
+    data.toString('ascii', 8, 12) === 'WEBP'
+  )
+    return 'image/webp';
+  return undefined;
+}
+function isDuplicateKeyError(error: unknown): error is { code: number } {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 11000
+  );
 }
 async function accessibleCustomer(
   customerId: string,
@@ -286,7 +314,7 @@ export async function createInvoice(
           customerId: input.customerId,
           customerSnapshot: {
             customerNumber: customer.customerNumber,
-            displayName: customer.displayName,
+            displayName: customer.displayName.toUpperCase(),
             shopName: customer.shopName,
             email: customer.email,
             phone: customer.phone,
@@ -590,7 +618,7 @@ export async function recordPayment(
   input: {
     customerId: string;
     amountPaise: number;
-    method: 'CASH' | 'UPI' | 'BANK_TRANSFER';
+    method: 'CASH' | 'BANK_TRANSFER';
     status: 'SUCCEEDED' | 'FAILED';
     idempotencyKey: string;
     reference?: string;
@@ -733,6 +761,356 @@ export async function recordPayment(
   }
 }
 
+export async function createPaymentSubmission(
+  input: {
+    invoiceId: string;
+    amountPaise: number;
+    transactionReference: string;
+    receivedAt: string;
+  },
+  proof: Buffer | undefined,
+  auth: AuthContext,
+) {
+  if (auth.role !== 'CUSTOMER' || !auth.customerId) throw denied();
+  if (!Types.ObjectId.isValid(input.invoiceId)) throw notFound();
+  const receivedAt = new Date(input.receivedAt);
+  if (!Number.isFinite(receivedAt.getTime()) || receivedAt.getTime() > Date.now() + 5 * 60_000)
+    throw new AuthError(400, 'INVALID_PAYMENT_DATE', 'Enter a valid payment date.');
+  const proofContentType = proof ? paymentProofType(proof) : undefined;
+  if (proof && !proofContentType)
+    throw new AuthError(
+      400,
+      'INVALID_PAYMENT_PROOF',
+      'Upload a valid JPEG, PNG, or WebP payment screenshot.',
+    );
+  const transactionReference = input.transactionReference.trim();
+  const normalizedReference = referenceKey(transactionReference);
+  try {
+    return await inTransaction(async (session) => {
+      const invoiceId = new Types.ObjectId(input.invoiceId);
+      const invoice = await InvoiceModel.findOne({
+        _id: invoiceId,
+        customerId: auth.customerId,
+        status: { $nin: ['DRAFT', 'VOID'] },
+      }).session(session);
+      if (!invoice) throw notFound();
+      const amounts = await amountByInvoice(auth.customerId!, [invoiceId], session);
+      const outstanding = calculateOutstanding(invoice.totalPaise, [
+        amounts.get(String(invoiceId)) ?? 0,
+      ]);
+      if (outstanding < 1 || input.amountPaise > outstanding)
+        throw new AuthError(
+          409,
+          'PAYMENT_EXCEEDS_BALANCE',
+          'Submitted amount cannot exceed the current invoice balance.',
+        );
+      const escapedReference = normalizedReference.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const existing = await Promise.all([
+        PaymentSubmissionModel.exists({ referenceKey: normalizedReference }).session(session),
+        PaymentModel.exists({ referenceKey: normalizedReference }).session(session),
+        PaymentModel.exists({
+          method: 'UPI',
+          reference: new RegExp(`^${escapedReference}$`, 'i'),
+        }).session(session),
+      ]);
+      if (existing.some(Boolean))
+        throw new AuthError(
+          409,
+          'DUPLICATE_TRANSACTION_REFERENCE',
+          'This UPI transaction reference has already been submitted or recorded.',
+        );
+      const [submission] = await PaymentSubmissionModel.create(
+        [
+          {
+            customerId: auth.customerId,
+            invoiceId,
+            submittedByUserId: auth.userId,
+            amountPaise: input.amountPaise,
+            transactionReference,
+            referenceKey: normalizedReference,
+            receivedAt,
+            ...(proof ? { proofData: proof, proofContentType } : {}),
+            status: 'PENDING_VERIFICATION',
+          },
+        ],
+        { session },
+      );
+      await AuditLogModel.create(
+        [
+          {
+            actorUserId: auth.userId,
+            action: 'UPI_PAYMENT_SUBMITTED',
+            entityType: 'PaymentSubmission',
+            entityId: submission._id,
+            metadata: {
+              invoiceId,
+              amountPaise: input.amountPaise,
+              proofProvided: Boolean(proof),
+            },
+          },
+        ],
+        { session },
+      );
+      await enqueueForActiveAdmins({
+        type: 'UPI_PAYMENT_PENDING_VERIFICATION',
+        message: `A UPI payment submission for invoice ${invoice.invoiceNumber} needs verification.`,
+        entityType: 'PaymentSubmission',
+        entityId: submission._id,
+        deduplicationKey: `upi-payment-submitted:${submission._id}`,
+        session,
+      });
+      const safeSubmission = submission.toObject();
+      delete safeSubmission.proofData;
+      return safeSubmission;
+    });
+  } catch (error) {
+    if (isDuplicateKeyError(error))
+      throw new AuthError(
+        409,
+        'DUPLICATE_TRANSACTION_REFERENCE',
+        'This UPI transaction reference has already been submitted or recorded.',
+      );
+    throw error;
+  }
+}
+
+export async function listPaymentSubmissions(
+  auth: AuthContext,
+  status?: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED',
+) {
+  const filter: Record<string, unknown> = {};
+  if (auth.role === 'CUSTOMER') {
+    filter.customerId = auth.customerId;
+  } else {
+    permission(auth, 'payments:verify');
+    filter.status = status ?? 'PENDING_VERIFICATION';
+    if (auth.role === 'EMPLOYEE') {
+      const assigned = await CustomerModel.find({
+        assignedEmployeeIds: auth.employeeId,
+        status: 'ACTIVE',
+      }).distinct('_id');
+      filter.customerId = { $in: assigned };
+    }
+  }
+  if (status) filter.status = status;
+  const items = await PaymentSubmissionModel.find(filter)
+    .select('-proofData -verificationNote')
+    .populate({ path: 'customerId', select: 'customerNumber displayName' })
+    .populate({ path: 'invoiceId', select: 'invoiceNumber totalPaise' })
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .lean();
+  return { items };
+}
+
+export async function decidePaymentSubmission(
+  submissionId: string,
+  input: { approve: boolean; verifiedAmountPaise?: number; note: string },
+  auth: AuthContext,
+) {
+  if (auth.role === 'CUSTOMER') throw denied();
+  permission(auth, 'payments:verify');
+  if (!Types.ObjectId.isValid(submissionId)) throw notFound();
+  try {
+    return await inTransaction(async (session) => {
+      const pending = await PaymentSubmissionModel.findOne({
+        _id: submissionId,
+        status: 'PENDING_VERIFICATION',
+      }).session(session);
+      if (!pending)
+        throw new AuthError(
+          409,
+          'PAYMENT_SUBMISSION_ALREADY_REVIEWED',
+          'This payment submission has already been reviewed.',
+        );
+      if (
+        auth.role === 'EMPLOYEE' &&
+        !(await CustomerModel.exists({
+          _id: pending.customerId,
+          assignedEmployeeIds: auth.employeeId,
+          status: 'ACTIVE',
+        }).session(session))
+      )
+        throw notFound();
+      if (input.approve) {
+        const verifiedAmountPaise = input.verifiedAmountPaise;
+        if (!Number.isSafeInteger(verifiedAmountPaise) || (verifiedAmountPaise ?? 0) < 1)
+          throw new AuthError(
+            400,
+            'INVALID_VERIFIED_AMOUNT',
+            'Enter a positive integer-paise verified amount.',
+          );
+        const invoice = await InvoiceModel.findOne({
+          _id: pending.invoiceId,
+          customerId: pending.customerId,
+          status: { $nin: ['DRAFT', 'VOID'] },
+        }).session(session);
+        if (!invoice) throw notFound();
+        const amounts = await amountByInvoice(String(pending.customerId), [invoice._id], session);
+        const outstanding = calculateOutstanding(invoice.totalPaise, [
+          amounts.get(String(invoice._id)) ?? 0,
+        ]);
+        if (verifiedAmountPaise! > outstanding)
+          throw new AuthError(
+            409,
+            'PAYMENT_EXCEEDS_BALANCE',
+            'Verified amount cannot exceed the current invoice balance.',
+          );
+      }
+
+      const status = input.approve ? 'APPROVED' : 'REJECTED';
+      const submission = await PaymentSubmissionModel.findOneAndUpdate(
+        { _id: pending._id, status: 'PENDING_VERIFICATION' },
+        {
+          $set: {
+            status,
+            verificationNote: input.note.trim(),
+            verifiedAt: new Date(),
+            verifiedByUserId: auth.userId,
+            ...(input.approve ? { verifiedAmountPaise: input.verifiedAmountPaise } : {}),
+          },
+        },
+        { returnDocument: 'after', session },
+      );
+      if (!submission)
+        throw new AuthError(
+          409,
+          'PAYMENT_SUBMISSION_ALREADY_REVIEWED',
+          'This payment submission has already been reviewed.',
+        );
+
+      let paymentId: Types.ObjectId | undefined;
+      if (input.approve) {
+        const verifiedAmountPaise = input.verifiedAmountPaise!;
+        const [payment] = await PaymentModel.create(
+          [
+            {
+              customerId: pending.customerId,
+              amountPaise: verifiedAmountPaise,
+              currency: 'INR',
+              method: 'UPI',
+              status: 'SUCCEEDED',
+              idempotencyKey: `upi-submission:${pending._id}`,
+              reference: pending.transactionReference,
+              referenceKey: pending.referenceKey,
+              submissionId: pending._id,
+              receivedAt: pending.receivedAt,
+              createdByUserId: auth.userId,
+            },
+          ],
+          { session },
+        );
+        paymentId = payment._id;
+        await PaymentAllocationModel.create(
+          [
+            {
+              paymentId: payment._id,
+              invoiceId: pending.invoiceId,
+              amountPaise: verifiedAmountPaise,
+              allocatedByUserId: auth.userId,
+            },
+          ],
+          { session },
+        );
+        await recomputeInvoice(pending.invoiceId, session);
+        submission.paymentId = payment._id;
+        await submission.save({ session });
+        await AuditLogModel.create(
+          [
+            {
+              actorUserId: auth.userId,
+              action: 'UPI_PAYMENT_APPROVED',
+              entityType: 'PaymentSubmission',
+              entityId: pending._id,
+              metadata: {
+                paymentId: payment._id,
+                verifiedAmountPaise,
+                note: input.note.trim(),
+              },
+            },
+            {
+              actorUserId: auth.userId,
+              action: 'PAYMENT_RECORDED',
+              entityType: 'Payment',
+              entityId: payment._id,
+              metadata: {
+                amountPaise: verifiedAmountPaise,
+                method: 'UPI',
+                submissionId: pending._id,
+              },
+            },
+          ],
+          { session },
+        );
+        await enqueueForCustomer({
+          customerId: pending.customerId,
+          type: 'UPI_PAYMENT_APPROVED',
+          message: `Your UPI payment of ${formatPaise(verifiedAmountPaise)} has been verified and applied to the invoice.`,
+          entityType: 'Payment',
+          entityId: payment._id,
+          deduplicationKey: `upi-payment-approved:${pending._id}`,
+          session,
+        });
+      } else {
+        await AuditLogModel.create(
+          [
+            {
+              actorUserId: auth.userId,
+              action: 'UPI_PAYMENT_REJECTED',
+              entityType: 'PaymentSubmission',
+              entityId: pending._id,
+              metadata: { note: input.note.trim() },
+            },
+          ],
+          { session },
+        );
+        await enqueueForCustomer({
+          customerId: pending.customerId,
+          type: 'UPI_PAYMENT_REJECTED',
+          message: 'Your UPI payment submission was not verified. Please contact support.',
+          entityType: 'PaymentSubmission',
+          entityId: pending._id,
+          deduplicationKey: `upi-payment-rejected:${pending._id}`,
+          session,
+        });
+      }
+      const safeSubmission = submission.toObject();
+      delete safeSubmission.proofData;
+      return { submission: safeSubmission, paymentId };
+    });
+  } catch (error) {
+    if (isDuplicateKeyError(error))
+      throw new AuthError(
+        409,
+        'DUPLICATE_TRANSACTION_REFERENCE',
+        'This UPI transaction reference has already been recorded.',
+      );
+    throw error;
+  }
+}
+
+export async function getPaymentSubmissionProof(submissionId: string, auth: AuthContext) {
+  if (!Types.ObjectId.isValid(submissionId)) throw notFound();
+  const submission = await PaymentSubmissionModel.findById(submissionId)
+    .select('+proofData')
+    .lean();
+  if (!submission?.proofData || !submission.proofContentType) throw notFound();
+  if (auth.role === 'CUSTOMER') {
+    if (String(submission.customerId) !== auth.customerId) throw notFound();
+  } else if (auth.role === 'EMPLOYEE') {
+    permission(auth, 'payments:verify');
+    if (
+      !(await CustomerModel.exists({
+        _id: submission.customerId,
+        assignedEmployeeIds: auth.employeeId,
+        status: 'ACTIVE',
+      }))
+    )
+      throw notFound();
+  }
+  return { data: submission.proofData, contentType: submission.proofContentType };
+}
+
 export async function listPayments(
   auth: AuthContext,
   args: { page: number; limit: number; customerId?: string; status?: string },
@@ -832,7 +1210,7 @@ export async function createRefund(
     throw new AuthError(
       409,
       'GATEWAY_REFUND_NOT_AVAILABLE',
-      'Razorpay refunds are not part of this sandbox payment phase.',
+      'This historical payment method is not supported by the current refund workflow.',
     );
   await accessibleCustomer(String(payment.customerId), auth, 'refunds:request');
   return inTransaction(async (session) => {

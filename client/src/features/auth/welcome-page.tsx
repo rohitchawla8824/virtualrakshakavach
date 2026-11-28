@@ -13,10 +13,15 @@ const destinations: Record<CurrentUser['role'], string> = {
 function displayName(user: CurrentUser) {
   if (user.displayName?.trim()) return user.displayName.trim();
   if (user.role === 'ADMIN') return 'Admin';
-  const localPart = user.email.split('@')[0]?.replace(/[._-]+/g, ' ').trim();
+  const localPart = user.email
+    ?.split('@')[0]
+    ?.replace(/[._-]+/g, ' ')
+    .trim();
   return localPart
     ? localPart.replace(/\b\w/g, (letter) => letter.toUpperCase())
-    : user.role === 'EMPLOYEE' ? 'Employee' : 'Customer';
+    : user.role === 'EMPLOYEE'
+      ? 'Employee'
+      : 'Customer';
 }
 
 export function WelcomePage() {
@@ -29,7 +34,10 @@ export function WelcomePage() {
       navigate('/login', { replace: true });
       return;
     }
-    const timer = window.setTimeout(() => navigate(destinations[user.role], { replace: true }), 2200);
+    const timer = window.setTimeout(
+      () => navigate(destinations[user.role], { replace: true }),
+      2200,
+    );
     return () => window.clearTimeout(timer);
   }, [navigate, user]);
 
@@ -50,7 +58,9 @@ export function WelcomePage() {
         >
           <ShieldCheck size={42} />
         </motion.div>
-        <p className="text-xs font-bold uppercase tracking-[0.28em] text-rose-400">Virtual Raksha Kavach</p>
+        <p className="text-xs font-bold uppercase tracking-[0.28em] text-rose-400">
+          Virtual Raksha Kavach
+        </p>
         <motion.h1
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}

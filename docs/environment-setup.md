@@ -23,34 +23,32 @@ set `VITE_API_BASE_URL` to the Render URL.
 Configure these in the Render service's environment settings. Do not add a `.env` file to the Git
 repository or print secret values in deployment logs.
 
-| Name                           | Value / rule                                                                                     | Secret?                                             |
-| ------------------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| `NODE_ENV`                     | `production`                                                                                     | No                                                  |
-| `NODE_VERSION`                 | `24.11.1` or a tested compatible Node 24 LTS patch                                               | No                                                  |
-| `HOST`                         | `0.0.0.0` (Render public services require this bind address)                                     | No                                                  |
-| `PORT`                         | Leave unset; Render injects the listener port                                                    | No                                                  |
-| `MONGODB_URI`                  | Atlas demo-cluster URI; URL-encode reserved credential characters; use a least-privilege DB user | **Yes**                                             |
-| `JWT_ACCESS_SECRET`            | Random, unique secret with at least 32 characters; generate locally, never reuse/commit          | **Yes**                                             |
-| `FRONTEND_URL`                 | Exact stable frontend origin, e.g. `https://<project>.pages.dev`                                 | No                                                  |
-| `CORS_ORIGINS`                 | Same exact origin only; no wildcard, localhost, or branch-preview domains                        | No                                                  |
-| `SMTP_HOST`                    | Approved mail relay host (required by production schema)                                         | No                                                  |
-| `SMTP_PORT`                    | Relay port reachable from the chosen backend host                                                | No                                                  |
-| `SMTP_SECURE`                  | `true` when the relay requires implicit TLS; otherwise `false` as agreed with provider           | No                                                  |
-| `SMTP_USER`                    | Relay account username if needed                                                                 | **Yes**                                             |
-| `SMTP_PASSWORD`                | Relay account password/token if needed                                                           | **Yes**                                             |
-| `SMTP_FROM`                    | Verified sender address                                                                          | No                                                  |
-| `LOG_LEVEL`                    | `info`                                                                                           | No                                                  |
-| `RATE_LIMIT_WINDOW_MS`         | `60000`                                                                                          | No                                                  |
-| `RATE_LIMIT_MAX`               | `120` (adjust only after reviewing abuse/capacity needs)                                         | No                                                  |
-| `ENABLE_DEV_SEED`              | `false`                                                                                          | No                                                  |
-| `RAZORPAY_TEST_KEY_ID`         | Blank to disable checkout; otherwise an `rzp_test_...` key only                                  | Public test identifier, still keep in server config |
-| `RAZORPAY_TEST_KEY_SECRET`     | Blank unless matching test ID is configured                                                      | **Yes**                                             |
-| `RAZORPAY_TEST_WEBHOOK_SECRET` | Test webhook secret if webhook testing is configured                                             | **Yes**                                             |
+| Name                   | Value / rule                                                                                     | Secret? |
+| ---------------------- | ------------------------------------------------------------------------------------------------ | ------- |
+| `NODE_ENV`             | `production`                                                                                     | No      |
+| `NODE_VERSION`         | `24.11.1` or a tested compatible Node 24 LTS patch                                               | No      |
+| `HOST`                 | `0.0.0.0` (Render public services require this bind address)                                     | No      |
+| `PORT`                 | Leave unset; Render injects the listener port                                                    | No      |
+| `MONGODB_URI`          | Atlas demo-cluster URI; URL-encode reserved credential characters; use a least-privilege DB user | **Yes** |
+| `JWT_ACCESS_SECRET`    | Random, unique secret with at least 32 characters; generate locally, never reuse/commit          | **Yes** |
+| `FRONTEND_URL`         | Exact stable frontend origin, e.g. `https://<project>.pages.dev`                                 | No      |
+| `CORS_ORIGINS`         | Same exact origin only; no wildcard, localhost, or branch-preview domains                        | No      |
+| `SMTP_HOST`            | Approved mail relay host (required by production schema)                                         | No      |
+| `SMTP_PORT`            | Relay port reachable from the chosen backend host                                                | No      |
+| `SMTP_SECURE`          | `true` when the relay requires implicit TLS; otherwise `false` as agreed with provider           | No      |
+| `SMTP_USER`            | Relay account username if needed                                                                 | **Yes** |
+| `SMTP_PASSWORD`        | Relay account password/token if needed                                                           | **Yes** |
+| `SMTP_FROM`            | Verified sender address                                                                          | No      |
+| `LOG_LEVEL`            | `info`                                                                                           | No      |
+| `RATE_LIMIT_WINDOW_MS` | `60000`                                                                                          | No      |
+| `RATE_LIMIT_MAX`       | `120` (adjust only after reviewing abuse/capacity needs)                                         | No      |
+| `ENABLE_DEV_SEED`      | `false`                                                                                          | No      |
 
 Render supplies `PORT`; the app default is only for local development. The API's production startup
 rejects missing MongoDB, JWT, SMTP host/from, local frontend URLs, and local CORS origins. SMTP is
-required for password recovery, email changes, and configured email notifications; customer account
-creation itself uses a staff-set temporary password.
+required for password recovery, email changes, and configured email notifications. Customer accounts
+use a one-time activation link; if email delivery is unavailable, an authorized staff member receives
+the link for secure handoff. Customer login uses Customer ID, so email is optional.
 
 ### SMTP caveat for Render Free
 
@@ -72,7 +70,7 @@ branches disconnected from the demo database unless they have an isolated databa
 | `VITE_API_BASE_URL` | `/api/v1`                                          | Public build-time API path; deliberately same-origin      |
 | `API_ORIGIN`        | `https://<service>.onrender.com`                   | Pages Function upstream; runtime variable, no credentials |
 
-Only `VITE_*` values are compiled into JavaScript. Never put MongoDB, JWT, SMTP, or Razorpay secrets
+Only `VITE_*` values are compiled into JavaScript. Never put MongoDB, JWT, or SMTP secrets
 there. `VITE_API_PROXY_TARGET` is for local Vite development and must not be set to a secret or used
 as the production browser API URL.
 
@@ -91,10 +89,10 @@ database archives outside the repository in encrypted, access-controlled storage
 
 ## Rotation and cleanup
 
-1. If a secret is exposed, rotate it at the issuer (MongoDB user, SMTP provider, JWT, or Razorpay
-   Test Mode) and replace the server secret. Rotating the JWT secret invalidates signed access
+1. If a secret is exposed, rotate it at the issuer (MongoDB user, SMTP provider, or JWT) and replace
+   the server secret. Rotating the JWT secret invalidates signed access
    cookies; revoke/expire sessions as required by the auth behavior.
 2. Remove unused preview environment variables, preview deployments, and Atlas demo users/clusters
    when the experiment ends.
-3. Keep live Razorpay credentials absent. This project explicitly supports Test Mode only until the
-   owner separately approves live integration and deployment.
+3. Keep the actual client-supplied UPI QR image at `client/public/upi-qr.png` before releasing the
+   customer payment screen. Do not generate or substitute a QR image.

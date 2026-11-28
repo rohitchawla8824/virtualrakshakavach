@@ -1,12 +1,17 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
+import multer, { MulterError } from 'multer';
+import { AuthError } from '../auth/auth.errors.js';
 import { validateRequest } from '../../middleware/validate-request.js';
 import { authenticateUser, requireCsrf } from '../auth/auth.middleware.js';
 import {
+  createPaymentSubmissionController,
   createInvoiceController,
   createRefundController,
   customerLedgerController,
+  decidePaymentSubmissionController,
   decideRefundController,
   getInvoiceController,
+  listPaymentSubmissionsController,
   issueInvoiceController,
   invoicePdfController,
   listTaxConfigurationsController,
@@ -14,6 +19,7 @@ import {
   listInvoicesController,
   listPaymentsController,
   getPaymentController,
+  paymentSubmissionProofController,
   receiptPdfController,
   recordPaymentController,
   taxConfigurationController,
@@ -28,12 +34,50 @@ import {
   refundSchema,
   taxConfigurationSchema,
   invoiceVoidSchema,
+  paymentSubmissionDecisionSchema,
+  paymentSubmissionIdSchema,
+  paymentSubmissionListSchema,
+  paymentSubmissionSchema,
 } from './finance.schemas.js';
 import { z } from 'zod';
 const id = z.object({ invoiceId: z.string().regex(/^[a-f\d]{24}$/i) });
 const payId = z.object({ paymentId: z.string().regex(/^[a-f\d]{24}$/i) });
 const customerId = z.object({ customerId: z.string().regex(/^[a-f\d]{24}$/i) });
 const decision = z.object({ approve: z.boolean() }).strict();
+const proofUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 4, fieldSize: 16 * 1024, parts: 5 },
+  fileFilter(_request, file, callback) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      callback(
+        new AuthError(
+          400,
+          'INVALID_PAYMENT_PROOF',
+          'Upload a JPEG, PNG, or WebP payment screenshot.',
+        ),
+      );
+      return;
+    }
+    callback(null, true);
+  },
+}).single('proof');
+const parsePaymentProof: RequestHandler = (request, response, next) => {
+  proofUpload(request, response, (error) => {
+    if (error instanceof MulterError) {
+      next(
+        new AuthError(
+          error.code === 'LIMIT_FILE_SIZE' ? 413 : 400,
+          error.code === 'LIMIT_FILE_SIZE' ? 'PAYMENT_PROOF_TOO_LARGE' : 'INVALID_UPLOAD',
+          error.code === 'LIMIT_FILE_SIZE'
+            ? 'Payment screenshot must not exceed 2 MB.'
+            : 'Payment screenshot upload is invalid.',
+        ),
+      );
+      return;
+    }
+    next(error);
+  });
+};
 export const invoiceRouter = Router();
 invoiceRouter.use(authenticateUser);
 invoiceRouter.get('/', validateRequest({ query: invoiceListSchema }), listInvoicesController);
@@ -65,6 +109,32 @@ paymentRouter.post(
   requireCsrf,
   validateRequest({ body: recordPaymentSchema }),
   recordPaymentController,
+);
+paymentRouter.get(
+  '/submissions',
+  validateRequest({ query: paymentSubmissionListSchema }),
+  listPaymentSubmissionsController,
+);
+paymentRouter.post(
+  '/submissions',
+  requireCsrf,
+  parsePaymentProof,
+  validateRequest({ body: paymentSubmissionSchema }),
+  createPaymentSubmissionController,
+);
+paymentRouter.patch(
+  '/submissions/:submissionId/decision',
+  requireCsrf,
+  validateRequest({
+    params: paymentSubmissionIdSchema,
+    body: paymentSubmissionDecisionSchema,
+  }),
+  decidePaymentSubmissionController,
+);
+paymentRouter.get(
+  '/submissions/:submissionId/proof',
+  validateRequest({ params: paymentSubmissionIdSchema }),
+  paymentSubmissionProofController,
 );
 paymentRouter.get('/:paymentId', validateRequest({ params: payId }), getPaymentController);
 paymentRouter.get(

@@ -11,7 +11,7 @@ export type Plan = {
 };
 export type Subscription = {
   id: string;
-  customerId: string;
+  customerId: { customerNumber?: string; displayName: string } | string;
   planId: Plan | string;
   invoiceId?: { invoiceNumber: string; totalPaise: number; status: string } | string;
   startsAt: string;

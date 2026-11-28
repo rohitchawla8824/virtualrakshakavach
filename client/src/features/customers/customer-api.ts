@@ -32,6 +32,12 @@ export type CustomerDetail = {
     currency: 'INR';
   };
 };
+export type CustomerAccountActivation = {
+  customerId: string;
+  email?: string;
+  delivery: 'EMAIL' | 'STAFF_HANDOFF';
+  activationUrl?: string;
+};
 
 export async function fetchCustomers(params: {
   q: string;
@@ -97,10 +103,16 @@ export function createCustomer(input: {
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
 }) {
-  return authenticatedApiRequest<{
-    customerId: string;
-    email?: string;
-  }>('/customers', { method: 'POST', body: JSON.stringify(input) });
+  return authenticatedApiRequest<CustomerAccountActivation>('/customers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function createCustomerAccount(customerId: string) {
+  return authenticatedApiRequest<CustomerAccountActivation>(`/customers/${customerId}/activation`, {
+    method: 'POST',
+  });
 }
 
 export function updateCustomer(

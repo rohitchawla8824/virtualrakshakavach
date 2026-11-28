@@ -57,6 +57,19 @@ export type Payment = {
   receivedAt?: string;
   createdAt: string;
 };
+export type PaymentSubmission = {
+  id: string;
+  customerId: string | { id: string; customerNumber?: string; displayName?: string };
+  invoiceId: string | { id: string; invoiceNumber: string; totalPaise: number };
+  amountPaise: number;
+  transactionReference: string;
+  receivedAt: string;
+  proofContentType?: string;
+  status: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
+  verifiedAmountPaise?: number;
+  verifiedAt?: string;
+  createdAt: string;
+};
 type InvoiceListResponse = {
   items: Invoice[];
   pagination: { page: number; limit: number; total: number; pages: number };
@@ -120,32 +133,35 @@ export const decideRefund = (refundId: string, approve: boolean) =>
     method: 'PATCH',
     body: JSON.stringify({ approve }),
   });
-export const createOnlineOrder = (invoiceId: string, idempotencyKey: string) =>
-  authenticatedApiRequest<{
-    orderId: string;
-    keyId: string;
-    amountPaise: number;
-    currency: 'INR';
-    invoiceNumber: string;
-    customerName?: string;
-    customerEmail?: string;
-  }>('/payments/razorpay/orders', {
-    method: 'POST',
-    body: JSON.stringify({ invoiceId, idempotencyKey }),
-  });
-export const verifyOnlinePayment = (data: {
-  orderId: string;
-  paymentId: string;
-  signature: string;
-}) =>
-  authenticatedApiRequest<{ paymentId: string; alreadyPaid: boolean }>(
-    '/payments/razorpay/verify',
-    { method: 'POST', body: JSON.stringify(data) },
+export const fetchPaymentSubmissions = (status?: PaymentSubmission['status']) =>
+  authenticatedApiRequest<{ items: PaymentSubmission[] }>(
+    `/payments/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`,
   );
-export const cancelOnlineOrder = (orderId: string) =>
-  authenticatedApiRequest(`/payments/razorpay/orders/${encodeURIComponent(orderId)}/cancel`, {
+export const submitUpiPayment = (data: {
+  invoiceId: string;
+  amountPaise: number;
+  transactionReference: string;
+  receivedAt: string;
+  proof?: File;
+}) => {
+  const body = new FormData();
+  body.set('invoiceId', data.invoiceId);
+  body.set('amountPaise', String(data.amountPaise));
+  body.set('transactionReference', data.transactionReference);
+  body.set('receivedAt', data.receivedAt);
+  if (data.proof) body.set('proof', data.proof);
+  return authenticatedApiRequest<{ submission: PaymentSubmission }>('/payments/submissions', {
     method: 'POST',
-    body: JSON.stringify({}),
+    body,
+  });
+};
+export const decidePaymentSubmission = (
+  submissionId: string,
+  data: { approve: boolean; verifiedAmountPaise?: number; note: string },
+) =>
+  authenticatedApiRequest(`/payments/submissions/${submissionId}/decision`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
   });
 export const fetchNotifications = () =>
   authenticatedApiRequest<{

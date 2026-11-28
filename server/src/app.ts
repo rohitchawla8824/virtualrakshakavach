@@ -19,11 +19,7 @@ import {
   refundRouter,
   taxRouter,
 } from './modules/finance/finance.routes.js';
-import {
-  notificationRouter,
-  razorpayRouter,
-  razorpayWebhookRouter,
-} from './modules/payments/razorpay.routes.js';
+import { notificationRouter } from './modules/operations/notification.routes.js';
 import { reportRouter } from './modules/reports/report.routes.js';
 
 export const app = express();
@@ -45,9 +41,6 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         imgSrc: ["'self'", 'data:', 'https:'],
-        scriptSrc: ["'self'", 'https://checkout.razorpay.com'],
-        connectSrc: ["'self'", 'https://api.razorpay.com', 'https://checkout.razorpay.com'],
-        frameSrc: ["'self'", 'https://api.razorpay.com', 'https://checkout.razorpay.com'],
       },
     },
   }),
@@ -71,10 +64,6 @@ app.use(
   express.json({
     limit: '100kb',
     strict: true,
-    verify(request, _response, buffer) {
-      if ((request as express.Request).originalUrl.startsWith('/api/v1/webhooks/razorpay'))
-        (request as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
-    },
   }),
 );
 app.use(express.urlencoded({ extended: false, limit: '20kb' }));
@@ -105,8 +94,6 @@ apiRouter.use('/payments', paymentRouter);
 apiRouter.use('/ledger', ledgerRouter);
 apiRouter.use('/refunds', refundRouter);
 apiRouter.use('/tax-configurations', taxRouter);
-apiRouter.use('/payments/razorpay', razorpayRouter);
-apiRouter.use('/webhooks/razorpay', razorpayWebhookRouter);
 apiRouter.use('/notifications', notificationRouter);
 apiRouter.use('/reports', reportRouter);
 app.use('/api/v1', apiRouter);

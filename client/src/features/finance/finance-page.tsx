@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Check, Plus, Trash2, X } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -27,9 +27,8 @@ import {
   fetchRefunds,
   decideRefund,
   fetchPaymentDetails,
-  createOnlineOrder,
-  verifyOnlinePayment,
-  cancelOnlineOrder,
+  fetchPaymentSubmissions,
+  decidePaymentSubmission,
   fetchNotifications,
 } from './finance-api';
 
@@ -74,50 +73,6 @@ const todayInIndia = () =>
     month: '2-digit',
     day: '2-digit',
   }).format(new Date());
-type RazorpayCheckoutResult = {
-  razorpay_order_id: string;
-  razorpay_payment_id: string;
-  razorpay_signature: string;
-};
-type RazorpayCheckoutInstance = {
-  open: () => void;
-  on: (event: 'payment.failed', handler: () => void) => void;
-};
-type RazorpayCheckoutOptions = {
-  key: string;
-  order_id: string;
-  amount: number;
-  currency: 'INR';
-  name: string;
-  description: string;
-  prefill?: { name?: string; email?: string };
-  theme: { color: string };
-  handler: (result: RazorpayCheckoutResult) => void;
-  modal: { ondismiss: () => void };
-};
-declare global {
-  interface Window {
-    Razorpay?: new (options: RazorpayCheckoutOptions) => RazorpayCheckoutInstance;
-  }
-}
-let checkoutScriptPromise: Promise<void> | undefined;
-function loadRazorpayCheckout() {
-  if (window.Razorpay) return Promise.resolve();
-  if (!checkoutScriptPromise) {
-    checkoutScriptPromise = new Promise<void>((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-      script.async = true;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('Razorpay checkout could not be loaded.'));
-      document.head.append(script);
-    }).catch((error: unknown) => {
-      checkoutScriptPromise = undefined;
-      throw error;
-    });
-  }
-  return checkoutScriptPromise;
-}
 export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' }) {
   const [customerId, setCustomerId] = useState('');
   const [invoiceCustomerId, setInvoiceCustomerId] = useState('');
@@ -152,7 +107,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const [refundInvoiceId, setRefundInvoiceId] = useState('');
   const [refundAmount, setRefundAmount] = useState('');
   const [refundReason, setRefundReason] = useState('');
-  const [onlinePayingInvoiceId, setOnlinePayingInvoiceId] = useState<string | null>(null);
+  const [verifiedAmounts, setVerifiedAmounts] = useState<Record<string, string>>({});
+  const [verificationNotes, setVerificationNotes] = useState<Record<string, string>>({});
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { show, view } = useToasts();
@@ -162,6 +118,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const canInvoice =
     role === 'ADMIN' || user.data?.permissions?.includes('invoices:create') === true;
   const canPay = role === 'ADMIN' || user.data?.permissions?.includes('payments:record') === true;
+  const canVerifyPayments =
+    role === 'ADMIN' || user.data?.permissions?.includes('payments:verify') === true;
   const customers = useQuery({
     queryKey: ['finance-customers'],
     queryFn: () => fetchCustomers({ q: '', status: 'ACTIVE', page: 1, limit: 100 }),
@@ -209,7 +167,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const taxes = useQuery({
     queryKey: ['tax-configurations'],
     queryFn: fetchTaxConfigurations,
-    enabled: role !== 'CUSTOMER',
+    enabled: role === 'ADMIN' || user.data?.permissions?.includes('finance:read') === true,
   });
   const refunds = useQuery({
     queryKey: ['refunds'],
@@ -220,6 +178,11 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
     queryKey: ['notifications'],
     queryFn: fetchNotifications,
     enabled: role !== 'EMPLOYEE',
+  });
+  const paymentSubmissions = useQuery({
+    queryKey: ['payment-submissions', 'PENDING_VERIFICATION'],
+    queryFn: () => fetchPaymentSubmissions('PENDING_VERIFICATION'),
+    enabled: canVerifyPayments,
   });
   const selected = customerId || (role === 'CUSTOMER' ? ownCustomer.data?.customer.id : '');
   const ledger = useQuery({
@@ -285,76 +248,44 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
     },
     onError: (e) => show(e instanceof Error ? e.message : 'Tax configuration failed.', 'error'),
   });
-  const onlinePaymentMutation = useMutation({
-    mutationFn: ({ invoiceId, idempotencyKey }: { invoiceId: string; idempotencyKey: string }) =>
-      createOnlineOrder(invoiceId, idempotencyKey),
-    onMutate: ({ invoiceId }) => setOnlinePayingInvoiceId(invoiceId),
-    onSettled: () => setOnlinePayingInvoiceId(null),
-    onSuccess: async (order) => {
-      let handled = false;
-      try {
-        await loadRazorpayCheckout();
-        if (!window.Razorpay) throw new Error('Razorpay checkout is unavailable in this browser.');
-        const checkout = new window.Razorpay({
-          key: order.keyId,
-          order_id: order.orderId,
-          amount: order.amountPaise,
-          currency: order.currency,
-          name: 'Virtual Raksha Kavach',
-          description: `Invoice ${order.invoiceNumber}`,
-          prefill: { name: order.customerName, email: order.customerEmail },
-          theme: { color: '#C8102E' },
-          handler: (result) => {
-            handled = true;
-            void verifyOnlinePayment({
-              orderId: result.razorpay_order_id,
-              paymentId: result.razorpay_payment_id,
-              signature: result.razorpay_signature,
-            })
-              .then(() => {
-                show('Payment verified and confirmed.', 'success');
-                refresh();
-                void qc.invalidateQueries({ queryKey: ['notifications'] });
-              })
-              .catch((error: unknown) =>
-                show(
-                  error instanceof Error
-                    ? `${error.message} If the amount was debited, wait for confirmation before trying again.`
-                    : 'Payment verification is pending. Do not retry if your account was debited.',
-                  'error',
-                ),
-              );
-          },
-          modal: {
-            ondismiss: () => {
-              if (!handled) {
-                handled = true;
-                void cancelOnlineOrder(order.orderId).catch(() => undefined);
-                show('Checkout closed. No payment was confirmed.', 'error');
-              }
-            },
-          },
-        });
-        checkout.on('payment.failed', () => {
-          handled = true;
-          void cancelOnlineOrder(order.orderId).catch(() => undefined);
-          show('Payment was not completed. You can start a new test checkout.', 'error');
-        });
-        checkout.open();
-      } catch (error) {
-        void cancelOnlineOrder(order.orderId).catch(() => undefined);
-        show(
-          error instanceof Error ? error.message : 'Could not start Razorpay test checkout.',
-          'error',
-        );
-      }
+  const paymentSubmissionDecisionMutation = useMutation({
+    mutationFn: ({
+      id,
+      approve,
+      verifiedAmountPaise,
+      note,
+    }: {
+      id: string;
+      approve: boolean;
+      verifiedAmountPaise?: number;
+      note: string;
+    }) => decidePaymentSubmission(id, { approve, verifiedAmountPaise, note }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['payment-submissions'] });
+      refresh();
+      show('Payment verification decision saved.', 'success');
     },
     onError: (error) =>
-      show(
-        error instanceof Error ? error.message : 'Could not create Razorpay test order.',
-        'error',
-      ),
+      show(error instanceof Error ? error.message : 'Could not save payment decision.', 'error'),
   });
+  const reviewPaymentSubmission = (id: string, approve: boolean) => {
+    const note = verificationNotes[id]?.trim() ?? '';
+    if (note.length < 3) {
+      show('Add an internal verification note of at least 3 characters.', 'error');
+      return;
+    }
+    try {
+      const verifiedAmountPaise = approve ? rupeesToPaise(verifiedAmounts[id] ?? '') : undefined;
+      paymentSubmissionDecisionMutation.mutate({
+        id,
+        approve,
+        verifiedAmountPaise,
+        note,
+      });
+    } catch (error) {
+      show(error instanceof Error ? error.message : 'Enter a valid verified amount.', 'error');
+    }
+  };
   return (
     <main className="space-y-6 p-4 sm:p-7">
       {view}
@@ -577,27 +508,139 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                           >
                             PDF
                           </a>
-                          {role === 'CUSTOMER' && !['PAID', 'VOID', 'DRAFT'].includes(i.status) && (
-                            <Button
-                              className="ml-2"
-                              disabled={
-                                onlinePaymentMutation.isPending && onlinePayingInvoiceId === i.id
-                              }
-                              onClick={() =>
-                                onlinePaymentMutation.mutate({
-                                  invoiceId: i.id,
-                                  idempotencyKey: crypto.randomUUID(),
-                                })
-                              }
-                            >
-                              {onlinePaymentMutation.isPending && onlinePayingInvoiceId === i.id
-                                ? 'Starting…'
-                                : 'Pay online (test)'}
-                            </Button>
-                          )}
                         </td>
                       </tr>
                     ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+      )}
+      {canVerifyPayments && (
+        <Panel className="overflow-hidden">
+          <h2 className="border-b p-5 font-semibold">UPI payment verification</h2>
+          {paymentSubmissions.isLoading ? (
+            <Skeleton className="m-5 h-12" />
+          ) : paymentSubmissions.error ? (
+            <div className="p-5">
+              <ErrorState retry={() => void paymentSubmissions.refetch()} />
+            </div>
+          ) : !paymentSubmissions.data?.items.length ? (
+            <EmptyState
+              title="No pending UPI payments"
+              description="Customer payment submissions awaiting review will appear here."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[1050px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    {[
+                      'Customer / invoice',
+                      'Submitted',
+                      'Received',
+                      'Proof',
+                      'Verified amount',
+                      'Internal note',
+                      'Decision',
+                    ].map((heading) => (
+                      <th className="px-4 py-3" key={heading}>
+                        {heading}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {paymentSubmissions.data.items.map((submission) => {
+                    const customer =
+                      typeof submission.customerId === 'string' ? undefined : submission.customerId;
+                    const invoice =
+                      typeof submission.invoiceId === 'string' ? undefined : submission.invoiceId;
+                    return (
+                      <tr className="border-t align-top" key={submission.id}>
+                        <td className="px-4 py-3">
+                          <p className="font-semibold">{customer?.displayName ?? 'Customer'}</p>
+                          <p className="text-xs text-slate-500">
+                            {customer?.customerNumber ?? '—'} ·{' '}
+                            {invoice?.invoiceNumber ?? 'Invoice'}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-semibold">{money(submission.amountPaise)}</p>
+                          <p className="text-xs text-slate-500">
+                            UTR {submission.transactionReference}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">{day(submission.receivedAt)}</td>
+                        <td className="px-4 py-3">
+                          {submission.proofContentType ? (
+                            <a
+                              className="font-semibold text-red-700 underline"
+                              href={`/api/v1/payments/submissions/${submission.id}/proof`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              View proof
+                            </a>
+                          ) : (
+                            <span className="text-slate-500">Not attached</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <label className="sr-only" htmlFor={`verified-${submission.id}`}>
+                            Verified amount in INR
+                          </label>
+                          <input
+                            id={`verified-${submission.id}`}
+                            className="field w-32 rounded-lg border p-2"
+                            inputMode="decimal"
+                            value={verifiedAmounts[submission.id] ?? ''}
+                            onChange={(event) =>
+                              setVerifiedAmounts((current) => ({
+                                ...current,
+                                [submission.id]: event.target.value,
+                              }))
+                            }
+                          />
+                        </td>
+                        <td className="px-4 py-3">
+                          <label className="sr-only" htmlFor={`note-${submission.id}`}>
+                            Internal verification note
+                          </label>
+                          <input
+                            id={`note-${submission.id}`}
+                            className="field min-w-48 rounded-lg border p-2"
+                            value={verificationNotes[submission.id] ?? ''}
+                            onChange={(event) =>
+                              setVerificationNotes((current) => ({
+                                ...current,
+                                [submission.id]: event.target.value,
+                              }))
+                            }
+                            placeholder="Verification note"
+                          />
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex gap-2">
+                            <Button
+                              disabled={paymentSubmissionDecisionMutation.isPending}
+                              onClick={() => reviewPaymentSubmission(submission.id, true)}
+                            >
+                              <Check size={15} /> Approve
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              disabled={paymentSubmissionDecisionMutation.isPending}
+                              onClick={() => reviewPaymentSubmission(submission.id, false)}
+                            >
+                              <X size={15} /> Reject
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1133,7 +1176,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                 value={method}
                 onChange={(e) => setMethod(e.target.value)}
               >
-                {['CASH', 'UPI', 'BANK_TRANSFER'].map((m) => (
+                {['CASH', 'BANK_TRANSFER'].map((m) => (
                   <option key={m}>{m}</option>
                 ))}
               </select>

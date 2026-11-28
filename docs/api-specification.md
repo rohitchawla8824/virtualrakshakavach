@@ -31,25 +31,29 @@ All routes below use `/api/v1/auth`. Access and refresh tokens are delivered onl
 cookies; neither token is returned in JSON. Authenticated state-changing requests require the
 `x-csrf-token` header. Access is checked against the active user and session records on every request.
 
-| Method and path                    | Access                                      | Behavior                                                                                              |
-| ---------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `POST /auth/login`                 | Public, rate limited                        | Email/password login; returns safe user data and a CSRF token; sets access and refresh cookies        |
-| `POST /auth/logout`                | Refresh cookie + CSRF when a session exists | Revokes the refresh session and clears auth cookies                                                   |
-| `POST /auth/refresh`               | Refresh cookie + CSRF                       | Rotates the refresh secret and issues a new access cookie                                             |
-| `GET /auth/csrf`                   | Refresh cookie                              | Returns a session-bound CSRF token to the same-origin frontend                                        |
-| `GET /auth/me`                     | Authenticated                               | Returns the database-backed active user, role, and server-loaded employee permissions                 |
-| `POST /auth/change-password`       | Authenticated + CSRF                        | Changes the password, clears auth cookies, and revokes existing sessions                              |
-| `POST /auth/forgot-password`       | Public, rate limited                        | Sends a one-time email link when an active account exists; response does not reveal account existence |
-| `POST /auth/reset-password`        | One-time reset token                        | Sets a new password and revokes all existing sessions                                                 |
-| `POST /auth/invitations/accept`    | Previously issued one-time invitation token | Accepts a legacy customer invitation that was issued before temporary-password setup                  |
-| `PATCH /auth/users/:userId/status` | Admin + CSRF                                | Activates a suspended account or suspends an account and revokes sessions                             |
-| `POST /employees`                  | Admin + `users:invite` + CSRF               | Creates an employee with email login and a hashed temporary password                                  |
+| Method and path                    | Access                                      | Behavior                                                                                               |
+| ---------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `POST /auth/login`                 | Public, rate limited                        | Admin/Employee email and password login; returns safe user data and a CSRF token; sets auth cookies    |
+| `POST /auth/customer/login`        | Public, rate limited                        | Customer ID/password login; returns safe user data and a CSRF token; sets access and refresh cookies   |
+| `POST /auth/logout`                | Refresh cookie + CSRF when a session exists | Revokes the refresh session and clears auth cookies                                                    |
+| `POST /auth/refresh`               | Refresh cookie + CSRF                       | Rotates the refresh secret and issues a new access cookie                                              |
+| `GET /auth/csrf`                   | Refresh cookie                              | Returns a session-bound CSRF token to the same-origin frontend                                         |
+| `GET /auth/me`                     | Authenticated                               | Returns the database-backed active user, role, and server-loaded employee permissions                  |
+| `POST /auth/change-password`       | Authenticated + CSRF                        | Changes the password, clears auth cookies, and revokes existing sessions                               |
+| `POST /auth/forgot-password`       | Public, rate limited                        | Sends a one-time email link when an active account exists; response does not reveal account existence  |
+| `POST /auth/reset-password`        | One-time reset token                        | Sets a new password and revokes all existing sessions                                                  |
+| `POST /auth/invitations/accept`    | Public, one-time invitation token           | Accepts a customer activation link, sets the initial password, activates the account and opens session |
+| `PATCH /auth/users/:userId/status` | Admin + CSRF                                | Activates a suspended account or suspends an account and revokes sessions                              |
+| `POST /employees`                  | Admin + `users:invite` + CSRF               | Creates an employee with email login and a hashed temporary password                                   |
 
-Customer self-registration is disabled. New customer accounts are created by Admin or Employee with a
-temporary password, stored only as a hash, and require a first-login password change. Previously
-issued customer invitation links remain valid only until their original 24-hour expiry; no new links
-are issued. Password-reset links expire after the technical security window configured in the auth
-service (30 minutes).
+Customer self-registration is disabled. Admins and Employees with `customers:create` create customer
+profiles and invited login accounts; the customer sets a password through a random, hashed,
+single-use activation token that expires after 24 hours. If SMTP delivery is unavailable, the
+authorized staff response contains the one-time activation URL for secure handoff; do not log or
+share that URL through unapproved channels. Customer login uses the immutable Customer ID, so email
+is not required. Password-reset links are email-based and expire after 30 minutes. Password recovery
+for an account without email requires staff assistance and is not self-service. Activation-link
+resends are not available pending approval of resend limits.
 
 Session defaults are configurable: access JWT 15 minutes, refresh token 7 days, and absolute session
 family limit 30 days. Refresh token use rotates the opaque token; reuse of a rotated token revokes its
@@ -64,30 +68,33 @@ All customer routes require an active session and validate input with Zod. State
 require the session-bound `x-csrf-token`. Customer list and detail responses never include login
 passwords, session identifiers, or invitation/reset tokens.
 
-| Method and path                                                                       | Access                                                          | Behavior                                                                                                                                                                                            |
-| ------------------------------------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /customers`                                                                      | Admin; Employee with `customers:read`                           | Search by Customer ID, customer/shop name, shop address, email or phone; filter by active/archive status; paginate. Employees see assigned customers only.                                          |
-| `POST /customers`                                                                     | Admin; any Employee                                             | Creates a customer profile with an atomic `VRK000001`-style Customer ID, optional email/shop details, and no new login account. Employee-created profiles are assigned to that employee as primary. |
-| `GET /customers/:customerId`                                                          | Admin; assigned Employee with `customers:read`; owning Customer | Customer details, Customer ID, login-account indicator, and financial summary derived from invoice/payment/allocation records.                                                                      |
-| `PATCH /customers/:customerId`                                                        | Admin; assigned Employee with `customers:update`                | Updates name, shop name/address, phone, and contact email for records without login. Linked-account email changes use confirmation; Admin can update employee assignments.                          |
-| `DELETE /customers/:customerId`                                                       | Admin                                                           | Archives profile, suspends customer account and revokes active sessions. No customer history is deleted.                                                                                            |
-| `GET /customers/:customerId/subscriptions`                                            | Admin; assigned Employee with `customers:read`; owning Customer | Paginated subscription records for the customer.                                                                                                                                                    |
-| `GET /customers/:customerId/invoices`                                                 | Admin; assigned Employee with `customers:read`; owning Customer | Paginated invoice records.                                                                                                                                                                          |
-| `GET /customers/:customerId/payments`                                                 | Admin; assigned Employee with `customers:read`; owning Customer | Paginated payment records.                                                                                                                                                                          |
-| `GET /customers/me`                                                                   | Customer                                                        | Own profile and financial summary; the customer ID is derived from the session.                                                                                                                     |
-| `GET /customers/me/subscriptions`, `/customers/me/invoices`, `/customers/me/payments` | Customer                                                        | Paginated records for the authenticated customer's own account.                                                                                                                                     |
-| `PATCH /customers/me`                                                                 | Customer                                                        | Updates own display name and phone.                                                                                                                                                                 |
-| `POST /customers/me/email-change`                                                     | Customer                                                        | Sends a 24-hour confirmation link to the proposed new login address.                                                                                                                                |
-| `POST /customers/:customerId/email-change`                                            | Admin; assigned Employee with `customers:update`                | Requests email change for the specified customer; new address remains pending until confirmed.                                                                                                      |
-| `POST /auth/email-change/confirm`                                                     | One-time token                                                  | Confirms new address, updates the customer login/profile atomically, and revokes active sessions.                                                                                                   |
-| `GET /employees/assignable`                                                           | Admin                                                           | Returns a paginated, minimal list of active employees for assignment controls.                                                                                                                      |
+| Method and path                                                                       | Access                                                          | Behavior                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /customers`                                                                      | Admin; Employee with `customers:read`                           | Search by Customer ID, customer/shop name, shop address, email or phone; filter by active/archive status; paginate. Employees see assigned customers only.                                                                                 |
+| `POST /customers`                                                                     | Admin; Employee with `customers:create`                         | Creates a profile and invited login account with an atomic `VRK-000001`-style Customer ID, optional email/shop details, uppercase name, and a 24-hour activation link. Employee-created profiles are assigned to that employee as primary. |
+| `POST /customers/:customerId/activation`                                              | Admin; assigned Employee with `customers:create`                | Creates an invited login account for a legacy profile without one and returns email-delivery status or a one-time staff handoff URL.                                                                                                       |
+| `GET /customers/:customerId`                                                          | Admin; assigned Employee with `customers:read`; owning Customer | Customer details, Customer ID, login-account indicator, and financial summary derived from invoice/payment/allocation records.                                                                                                             |
+| `PATCH /customers/:customerId`                                                        | Admin; assigned Employee with `customers:update`                | Updates name, shop name/address, phone, and contact email for records without login. Linked-account email changes use confirmation; Admin can update employee assignments.                                                                 |
+| `DELETE /customers/:customerId`                                                       | Admin                                                           | Archives profile, suspends customer account and revokes active sessions. No customer history is deleted.                                                                                                                                   |
+| `GET /customers/:customerId/subscriptions`                                            | Admin; assigned Employee with `customers:read`; owning Customer | Paginated subscription records for the customer.                                                                                                                                                                                           |
+| `GET /customers/:customerId/invoices`                                                 | Admin; assigned Employee with `customers:read`; owning Customer | Paginated invoice records.                                                                                                                                                                                                                 |
+| `GET /customers/:customerId/payments`                                                 | Admin; assigned Employee with `customers:read`; owning Customer | Paginated payment records.                                                                                                                                                                                                                 |
+| `GET /customers/me`                                                                   | Customer                                                        | Own profile and financial summary; the customer ID is derived from the session.                                                                                                                                                            |
+| `GET /customers/me/subscriptions`, `/customers/me/invoices`, `/customers/me/payments` | Customer                                                        | Paginated records for the authenticated customer's own account.                                                                                                                                                                            |
+| `PATCH /customers/me`                                                                 | Customer                                                        | Updates own display name and phone.                                                                                                                                                                                                        |
+| `POST /customers/me/email-change`                                                     | Customer                                                        | Sends a 24-hour confirmation link to the proposed new login address.                                                                                                                                                                       |
+| `POST /customers/:customerId/email-change`                                            | Admin; assigned Employee with `customers:update`                | Requests email change for the specified customer; new address remains pending until confirmed.                                                                                                                                             |
+| `POST /auth/email-change/confirm`                                                     | One-time token                                                  | Confirms new address, updates the customer login/profile atomically, and revokes active sessions.                                                                                                                                          |
+| `GET /employees/assignable`                                                           | Admin                                                           | Returns a paginated, minimal list of active employees for assignment controls.                                                                                                                                                             |
 
-New customer records do not create login accounts; an optional email is stored as contact information.
-Existing linked customer accounts and their portal access remain unchanged. Customers may directly
-edit only their own display name and phone. Email changes for linked accounts require a confirmation
-link that expires after 24 hours; successful confirmation revokes existing sessions. Employee
-assignment changes are Admin-only. The `primaryEmployeeId`, when present, must be among the active
-assigned employees. Archiving is soft and preserves linked invoices, payments, and history.
+Customer names are uppercased by the backend on create and update. The Customer ID is generated
+atomically and never changes. Existing customer IDs are preserved during backfill. Customers may
+directly edit only their own display name and phone; their name is normalized to uppercase. Email
+changes for linked accounts require a confirmation link that expires after 24 hours; successful
+confirmation revokes existing sessions. Employee assignment changes are Admin-only. The
+`primaryEmployeeId`, when present, must be among the active assigned employees. Archiving is soft
+and preserves linked invoices, payments, and history. Customer APIs derive customer ownership from
+the authenticated session rather than client-supplied profile IDs.
 
 ## Product and service catalogue endpoints
 
@@ -140,35 +147,41 @@ five minutes. Expiry notifications are queued in-app with unique deduplication k
 
 ## Financial management endpoints
 
-All manual financial writes require cookie authentication plus CSRF. Admins have full access;
-Employees need `invoices:create`, `payments:record`, `refunds:request`, or `finance:read` as applicable
-and are restricted to assigned customers. Customers can read their own invoices, payments, and ledger.
+All financial writes require cookie authentication plus CSRF. Admins have full access; Employees need
+`invoices:create`, `payments:record`, `payments:verify`, `refunds:request`, or `finance:read` as
+applicable and are restricted to assigned customers. Customers can read their own invoices,
+payments, and ledger.
 Amounts are integer paise. Invoice clients submit catalogue product IDs, quantities, optional
 integer-paise unit-price overrides, line discounts, and optional tax-configuration IDs. The server
 validates item availability and calculates every subtotal, discount, tax, total, paid amount, and
 outstanding amount. Outstanding balances are never writable.
 
-| Method and path                        | Access                                                                    | Behavior                                                                                                                                                        |
-| -------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /invoices`                       | Admin; Employee with `invoices:create`                                    | Create and number a draft or issue an invoice from active product snapshots; accepts optional invoice/customer notes and generic configured line taxes.         |
-| `GET /invoices`                        | Admin; Employee with `finance:read` or `invoices:create`; Customer own    | Search by invoice/customer; filter by invoice/payment status and date range; paginate. Customers never see drafts.                                              |
-| `GET /invoices/:invoiceId`             | Admin; assigned Employee with finance/invoice permission; owning Customer | Read immutable item/customer snapshots, calculated balance, and allocation/payment history.                                                                     |
-| `POST /invoices/:invoiceId/issue`      | Admin; assigned Employee with `invoices:create`                           | Issue a draft; checks stock and records an audit event.                                                                                                         |
-| `POST /invoices/:invoiceId/void`       | Admin; assigned Employee with `invoices:create`                           | Cancel an unpaid draft/issued invoice with a required reason and audit record; invoices with payment allocations cannot be silently cancelled.                  |
-| `GET /invoices/:invoiceId/pdf`         | Admin; assigned Employee; owning Customer                                 | Download branded A4 PDF with line snapshots, payment state, totals, repeated table headers, and automatic pagination.                                           |
-| `POST /payments`                       | Admin; Employee with `payments:record`                                    | Record CASH, UPI, or BANK_TRANSFER as SUCCEEDED or FAILED; idempotency key required. Allocations are server-calculated FIFO by default; excess remains advance. |
-| `GET /payments`                        | Admin/Employee with `finance:read`; Customer own                          | Paginated immutable payment records.                                                                                                                            |
-| `GET /payments/:paymentId`             | Admin; assigned Employee; owning Customer                                 | Read a payment and invoice allocations for receipt/refund context.                                                                                              |
-| `GET /payments/:paymentId/receipt.pdf` | Admin; assigned Employee; owning Customer                                 | Download payment receipt PDF.                                                                                                                                   |
-| `GET /ledger/:customerId`              | Admin; assigned Employee; owning Customer                                 | Reconciled invoice, payment, refund and balance history.                                                                                                        |
-| `POST /refunds`                        | Admin; Employee with `refunds:request`                                    | Request a refund; requires invoice association for allocated payments.                                                                                          |
-| `GET /refunds`                         | Admin                                                                     | Read refund history and approval queue.                                                                                                                         |
-| `PATCH /refunds/:refundId/decision`    | Admin                                                                     | Approve/process or reject pending refund. Processed refunds reduce net allocation; payment rows remain unchanged.                                               |
-| `GET /tax-configurations`              | Admin/Employee with `finance:read` or `invoices:create`                   | List active configurable rate/mode entries.                                                                                                                     |
-| `POST /tax-configurations`             | Admin                                                                     | Configure generic inclusive/exclusive rate in basis points. This does not certify GST compliance.                                                               |
+| Method and path                                      | Access                                                                    | Behavior                                                                                                                                                                                                |
+| ---------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /invoices`                                     | Admin; Employee with `invoices:create`                                    | Create and number a draft or issue an invoice from active product snapshots; accepts optional invoice/customer notes and generic configured line taxes.                                                 |
+| `GET /invoices`                                      | Admin; Employee with `finance:read` or `invoices:create`; Customer own    | Search by invoice/customer; filter by invoice/payment status and date range; paginate. Customers never see drafts.                                                                                      |
+| `GET /invoices/:invoiceId`                           | Admin; assigned Employee with finance/invoice permission; owning Customer | Read immutable item/customer snapshots, calculated balance, and allocation/payment history.                                                                                                             |
+| `POST /invoices/:invoiceId/issue`                    | Admin; assigned Employee with `invoices:create`                           | Issue a draft; checks stock and records an audit event.                                                                                                                                                 |
+| `POST /invoices/:invoiceId/void`                     | Admin; assigned Employee with `invoices:create`                           | Cancel an unpaid draft/issued invoice with a required reason and audit record; invoices with payment allocations cannot be silently cancelled.                                                          |
+| `GET /invoices/:invoiceId/pdf`                       | Admin; assigned Employee; owning Customer                                 | Download branded A4 PDF with line snapshots, payment state, totals, repeated table headers, and automatic pagination.                                                                                   |
+| `POST /payments`                                     | Admin; Employee with `payments:record`                                    | Record CASH or BANK_TRANSFER as SUCCEEDED or FAILED; idempotency key required. Customer UPI submissions must use the verification workflow below.                                                       |
+| `GET /payments`                                      | Admin/Employee with `finance:read`; Customer own                          | Paginated immutable payment records.                                                                                                                                                                    |
+| `GET /payments/:paymentId`                           | Admin; assigned Employee; owning Customer                                 | Read a payment and invoice allocations for receipt/refund context.                                                                                                                                      |
+| `GET /payments/:paymentId/receipt.pdf`               | Admin; assigned Employee; owning Customer                                 | Download payment receipt PDF.                                                                                                                                                                           |
+| `POST /payments/submissions`                         | Owning Customer + CSRF                                                    | Multipart submission of invoice ID, claimed integer-paise amount, UTR, payment date, and optional JPEG/PNG/WebP proof (maximum 2 MB). Starts as `PENDING_VERIFICATION`; does not create a ledger entry. |
+| `GET /payments/submissions`                          | Admin; Employee with `payments:verify`; Customer own                      | Lists pending verification items for staff or the caller's own submissions for customers. Employees are limited to assigned customers.                                                                  |
+| `GET /payments/submissions/:submissionId/proof`      | Owning Customer; Admin; Employee with `payments:verify` and assignment    | Streams an optional proof image without exposing it publicly or returning its bytes in JSON.                                                                                                            |
+| `PATCH /payments/submissions/:submissionId/decision` | Admin; Employee with `payments:verify` and assignment + CSRF              | Requires an internal note and an explicit staff-verified amount for approval. Approval transactionally records and allocates UPI payment; rejection creates no ledger entry.                            |
+| `GET /ledger/:customerId`                            | Admin; assigned Employee; owning Customer                                 | Reconciled invoice, payment, refund and balance history.                                                                                                                                                |
+| `POST /refunds`                                      | Admin; Employee with `refunds:request`                                    | Request a refund; requires invoice association for allocated payments.                                                                                                                                  |
+| `GET /refunds`                                       | Admin                                                                     | Read refund history and approval queue.                                                                                                                                                                 |
+| `PATCH /refunds/:refundId/decision`                  | Admin                                                                     | Approve/process or reject pending refund. Processed refunds reduce net allocation; payment rows remain unchanged.                                                                                       |
+| `GET /tax-configurations`                            | Admin/Employee with `finance:read` or `invoices:create`                   | List active configurable rate/mode entries.                                                                                                                                                             |
+| `POST /tax-configurations`                           | Admin                                                                     | Configure generic inclusive/exclusive rate in basis points. This does not certify GST compliance.                                                                                                       |
 
-Invoice numbering uses an atomic Asia/Kolkata monthly counter. Payment idempotency keys are unique;
-reusing a key with different request data returns conflict. Financial writes use MongoDB transactions.
+Invoice numbering uses an atomic Asia/Kolkata monthly counter. Manual payment idempotency keys and
+UPI transaction references are unique; reusing a key/reference with different request data returns
+conflict. Financial writes use MongoDB transactions.
 Invoices snapshot Customer ID, customer contact, shop name, and billing address (defaulted from the saved shop address and editable on that invoice) and each catalogue item's name, description, unit price,
 line discount, and tax configuration. Tax is optional and never presumed; configured tax is clearly
 marked pending accountant/client approval until the Business Decision Log is updated. The invoice
@@ -190,11 +203,10 @@ authorization matrices, pagination, and status transitions will be specified wit
 | `/categories`, `/products`, `/services`, `/plans` | Catalogue and subscription plan administration                                                      |
 | `/subscriptions`                                  | Assignment, period history, renewal, cancellation and expiry views                                  |
 | `/invoices`                                       | Invoice lifecycle, line-item snapshots, PDF/receipt access                                          |
-| `/payments`, `/payment-allocations`, `/refunds`   | Manual/sandbox payments, allocations, advances, reversals/refunds                                   |
+| `/payments`, `/payment-allocations`, `/refunds`   | Manual payments, customer UPI submissions, verified allocations, advances, reversals/refunds        |
 | `/notifications`                                  | In-app/email reminder preferences and delivery status                                               |
 | `/reports`                                        | Collection, outstanding, sales and subscription summaries                                           |
 | `/settings`, `/audit-logs`                        | Approved business settings and sensitive-action traceability                                        |
-| `/webhooks/razorpay`                              | Signed provider events with idempotent server-side processing                                       |
 
 ## Cross-cutting API rules
 
@@ -203,7 +215,8 @@ authorization matrices, pagination, and status transitions will be specified wit
 - Protected handlers enforce role and permission plus record ownership or employee assignment.
 - Customer-scoped endpoints derive the customer from the authenticated principal.
 - Financial writes use integer paise, immutable transaction records, approved allocation rules,
-  audit entries, and idempotency. Online payment status is verified server-side.
+  audit entries, and idempotency. Customer UPI submissions remain pending until staff verifies
+  receipt; browser-submitted amounts never directly mark an invoice paid.
 - Never return password hashes, invitation secrets, JWTs, gateway credentials, or internal stack
   traces.
 - GST/tax fields and invoice behavior remain subject to accountant/client approval; no unapproved
@@ -218,7 +231,8 @@ authorization matrices, pagination, and status transitions will be specified wit
   credential verification and are never serialized to API responses. Authentication role is loaded
   from MongoDB for every request; role values supplied by a client are ignored.
 - Employees require the relevant permission and an active customer assignment for protected
-  customer-scoped records. Any Employee may create a customer account; only Admin may archive one.
+  customer-scoped records. Employees with `customers:create` may create a customer account; only
+  Admin may archive one.
   Customer record access is limited to the authenticated customer's own
   account. Admin access still passes authentication and account status checks.
 
@@ -227,34 +241,31 @@ environment variables.
 
 ## Pending contract decisions
 
-Some authentication delivery, GST fields, and report definitions remain subject to the documented
-business decisions. Razorpay's test-mode webhook contract is documented below. See
-[Business Decision Log](business-decisions.md).
+Some authentication delivery, GST fields, the actual UPI QR image, and report definitions remain
+subject to the documented business decisions. See [Business Decision Log](business-decisions.md).
 
-## Razorpay online checkout (test mode only)
+## Customer UPI payment verification
 
-The online flow is intentionally restricted to Razorpay Test Mode. Leave the three `RAZORPAY_TEST_*` values blank to disable checkout. Configure a Test Mode key ID (`rzp_test_...`), its secret, and a webhook secret in the ignored `server/.env` file; the server rejects live key ID prefixes. Never add provider secrets to client environment variables.
+The customer portal displays the client-provided static QR image at
+`client/public/upi-qr.png` and the UPI ID `virtualrakshakavach@aubank`. The QR asset is not present
+in the repository yet; do not generate or substitute one. The invoice page shows the current
+invoice number and balance due, allows copying the UPI ID, and asks the customer to submit the UTR,
+claimed amount, payment date, and optional screenshot after paying.
 
-| Method and path                                  | Access                                            | Behavior                                                                                                                                                                                           |
-| ------------------------------------------------ | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /payments/razorpay/orders`                 | Authenticated owning Customer + CSRF              | Body: `{ invoiceId, idempotencyKey }`. Server derives customer ownership and the current outstanding balance in integer paise, reserves it, then creates a Razorpay test order.                    |
-| `POST /payments/razorpay/verify`                 | Authenticated owning Customer + CSRF              | Body: `{ orderId, paymentId, signature }`. Validates Checkout HMAC and independently fetches/captures the provider payment before recording or allocating it.                                      |
-| `POST /payments/razorpay/orders/:orderId/cancel` | Authenticated owning Customer + CSRF              | Releases an unpaid checkout reservation after the customer closes Checkout.                                                                                                                        |
-| `POST /webhooks/razorpay`                        | Public provider callback, HMAC signature required | Verifies signature against the exact raw request bytes and deduplicates by `x-razorpay-event-id`. Handles `payment.captured` and `payment.failed`; retries of failed event processing remain safe. |
-| `GET /notifications`                             | Authenticated user                                | Returns only that user's in-app payment notifications.                                                                                                                                             |
+Customer submissions are stored as `PENDING_VERIFICATION`. The customer cannot approve or edit a
+submission, and the customer-provided amount is only a claim. Admins and Employees with
+`payments:verify` can review pending submissions; Employees see only assigned customers. Approval
+requires the verifier to enter the amount actually confirmed, checks the current invoice balance,
+then atomically creates the official UPI payment, allocation, invoice status update, audit history,
+and notification. Rejection records the internal note and audit event without creating a payment.
+Unique normalized transaction-reference indexes reject duplicate submissions. Proof images are
+authenticated, ownership-scoped, validated by content signature, and limited to 2 MB.
 
-Only server-confirmed captured payments are allocated. Provider payment IDs and webhook event IDs have unique database indexes. Successful settlement, invoice allocation/status, audit history, notification records and checkout state are committed transactionally. A verified late capture can follow a failure notification; it upgrades the same provider payment record idempotently. Razorpay sandbox refunds are blocked until a provider refund workflow is separately implemented. Live mode, live keys and production payment collection are out of scope and require explicit client approval.
-
-### Safe sandbox smoke test
-
-1. In Razorpay Dashboard, switch to **Test Mode** and create test API keys and a webhook secret. Do not use or paste live credentials.
-2. Copy `server/.env.example` to ignored `server/.env` if needed, then fill `RAZORPAY_TEST_KEY_ID`, `RAZORPAY_TEST_KEY_SECRET`, and `RAZORPAY_TEST_WEBHOOK_SECRET` with the Test Mode values. Keep the secret values private.
-3. Configure a Test Mode webhook for `payment.captured` and `payment.failed`, pointing at `https://<your-temporary-https-host>/api/v1/webhooks/razorpay`. A local server needs a trusted temporary HTTPS tunnel for Razorpay callbacks. Set the identical webhook secret in the server environment.
-4. Start MongoDB and the API, sign in as a customer with an issued invoice, and use **Pay online (test)**. Use only Razorpay's current Test Mode payment instructions and test instruments from its official docs; never enter real payment credentials.
-5. Confirm the invoice allocation, payment history, audit log, and in-app customer/admin notification. To check webhook dedupe, resend the same signed event ID from the provider dashboard and confirm it does not create another payment/allocation.
-6. Stop the tunnel when done, remove test keys from the local environment if no longer needed, and never deploy them as live credentials.
-
-The automated suite stubs outbound provider HTTP calls; it does not charge a real payment or require provider credentials. Atlas-backed transaction smoke tests require a replica-set MongoDB connection.
+The approved amount may be less than the submitted claim to support partial payment. An amount
+greater than the current outstanding balance is rejected; staff must verify and correct any
+overpayment outside this invoice workflow rather than silently create excess balance.
+Legacy Razorpay payment/order/webhook records remain in their historical collections; gateway
+checkout, verification, webhook routes, and runtime credentials have been removed.
 
 ## Employee and customer portals
 
@@ -268,7 +279,8 @@ Portal pages use separate employee/customer navigation shells. Both are protecte
 | `GET /customers/me` and `/customers/me/:kind` | Owning Customer                           | Returns profile/financial summary and that customer's subscriptions, invoices, or payment history.                  |
 | `GET /payments/:paymentId/receipt.pdf`        | Owning Customer; Admin; assigned Employee | Streams the receipt for an accessible payment record.                                                               |
 
-Employee customer creation, profile updates, payment recording, invoice visibility, and subscription access remain controlled by the existing server permissions and assignment checks. Customer profile changes use the self-service profile/email-confirmation APIs. Customer products are displayed from immutable invoice line-item snapshots. Customer online payment remains the Phase 9 Test Mode flow. Dates display in Asia/Kolkata, and the portal provides loading, retry, and empty states.
+Employee customer creation, profile updates, payment recording, invoice visibility, and subscription access remain controlled by the existing server permissions and assignment checks. Customer profile changes use the self-service profile/email-confirmation APIs. Customer products are displayed from immutable invoice line-item snapshots. Customer payments use the static UPI instructions and staff-verification flow described above.
+Dates display in Asia/Kolkata, and the portal provides loading, retry, and empty states.
 
 ## Reports and notification delivery
 

@@ -126,6 +126,8 @@ const paymentSchema = new Schema(
     receivedAt: { type: Date },
     createdByUserId: { type: Schema.Types.ObjectId, ref: 'User' },
     reference: { type: String, trim: true, maxlength: 120 },
+    referenceKey: { type: String, trim: true, maxlength: 120, select: false },
+    submissionId: { type: Schema.Types.ObjectId, ref: 'PaymentSubmission', select: false },
     providerPaymentId: { type: String, trim: true, maxlength: 80, select: false },
     requestFingerprint: { type: String, select: false },
   },
@@ -137,6 +139,52 @@ paymentSchema.index({ status: 1, createdAt: -1 }, { name: 'payments_status_date'
 paymentSchema.index(
   { providerPaymentId: 1 },
   { unique: true, sparse: true, name: 'payments_provider_payment_unique' },
+);
+paymentSchema.index(
+  { referenceKey: 1 },
+  { unique: true, sparse: true, name: 'payments_reference_key_unique' },
+);
+paymentSchema.index(
+  { submissionId: 1 },
+  { unique: true, sparse: true, name: 'payments_submission_unique' },
+);
+
+const paymentSubmissionSchema = new Schema(
+  {
+    customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
+    invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice', required: true },
+    submittedByUserId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    amountPaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+    transactionReference: { type: String, required: true, trim: true, maxlength: 80 },
+    referenceKey: { type: String, required: true, trim: true, maxlength: 80 },
+    receivedAt: { type: Date, required: true },
+    proofData: { type: Buffer, select: false },
+    proofContentType: { type: String, enum: ['image/jpeg', 'image/png', 'image/webp'] },
+    status: {
+      type: String,
+      enum: ['PENDING_VERIFICATION', 'APPROVED', 'REJECTED'],
+      default: 'PENDING_VERIFICATION',
+      required: true,
+    },
+    verifiedAmountPaise: { type: Number, min: 1, validate: Number.isSafeInteger },
+    verificationNote: { type: String, trim: true, maxlength: 500, select: false },
+    verifiedAt: { type: Date },
+    verifiedByUserId: { type: Schema.Types.ObjectId, ref: 'User' },
+    paymentId: { type: Schema.Types.ObjectId, ref: 'Payment' },
+  },
+  { timestamps: true, versionKey: false },
+);
+paymentSubmissionSchema.index(
+  { referenceKey: 1 },
+  { unique: true, name: 'payment_submissions_reference_unique' },
+);
+paymentSubmissionSchema.index(
+  { status: 1, createdAt: 1 },
+  { name: 'payment_submissions_verification_queue' },
+);
+paymentSubmissionSchema.index(
+  { customerId: 1, createdAt: -1 },
+  { name: 'payment_submissions_customer_date' },
 );
 
 const allocationSchema = new Schema(
@@ -193,6 +241,7 @@ taxConfigurationSchema.index({ active: 1, updatedAt: -1 }, { name: 'tax_config_a
 
 export const InvoiceModel = model('Invoice', invoiceSchema);
 export const PaymentModel = model('Payment', paymentSchema);
+export const PaymentSubmissionModel = model('PaymentSubmission', paymentSubmissionSchema);
 export const PaymentAllocationModel = model('PaymentAllocation', allocationSchema);
 export const RefundModel = model('Refund', refundSchema);
 export const InvoiceCounterModel = model('InvoiceCounter', invoiceCounterSchema);

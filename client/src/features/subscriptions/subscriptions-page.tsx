@@ -212,10 +212,18 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                 {listQuery.data.items.map((sub) => {
                   const plan = typeof sub.planId === 'object' ? sub.planId : undefined;
                   const invoice = typeof sub.invoiceId === 'object' ? sub.invoiceId : undefined;
+                  const customer = typeof sub.customerId === 'object' ? sub.customerId : undefined;
                   return (
                     <tr key={sub.id} className="border-t border-slate-100">
                       <td className="px-4 py-3 font-medium">{plan?.name ?? 'Plan'}</td>
-                      <td className="px-4 py-3 font-mono text-xs">{sub.customerId}</td>
+                      <td className="px-4 py-3">
+                        <p className="font-medium">{customer?.displayName ?? 'Customer'}</p>
+                        {customer?.customerNumber && (
+                          <p className="mt-0.5 font-mono text-xs text-slate-500">
+                            {customer.customerNumber}
+                          </p>
+                        )}
+                      </td>
                       <td className="px-4 py-3">{indiaDate(sub.startsAt)}</td>
                       <td className="px-4 py-3">{indiaDate(sub.endsAt)}</td>
                       <td className="px-4 py-3">{invoice?.invoiceNumber ?? '—'}</td>

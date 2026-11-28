@@ -70,7 +70,7 @@ export const recordPaymentSchema = z
   .object({
     customerId: id,
     amountPaise: z.number().int().safe().min(1),
-    method: z.enum(['CASH', 'UPI', 'BANK_TRANSFER']),
+    method: z.enum(['CASH', 'BANK_TRANSFER']),
     status: z.enum(['SUCCEEDED', 'FAILED']).default('SUCCEEDED'),
     idempotencyKey: z.string().trim().min(8).max(128),
     reference: z.string().trim().max(120).optional(),
@@ -81,6 +81,51 @@ export const recordPaymentSchema = z
       .optional(),
   })
   .strict();
+const multipartPaise = z
+  .string()
+  .regex(/^[1-9]\d{0,15}$/)
+  .transform(Number)
+  .pipe(z.number().int().safe().min(1));
+export const paymentSubmissionSchema = z
+  .object({
+    invoiceId: id,
+    amountPaise: multipartPaise,
+    transactionReference: z
+      .string()
+      .trim()
+      .min(6)
+      .max(80)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9./_-]*$/),
+    receivedAt: z.iso.datetime({ offset: true }),
+  })
+  .strict();
+export const paymentSubmissionListSchema = z.object({
+  status: z.enum(['PENDING_VERIFICATION', 'APPROVED', 'REJECTED']).optional(),
+});
+export const paymentSubmissionIdSchema = z.object({ submissionId: id });
+export const paymentSubmissionDecisionSchema = z
+  .object({
+    approve: z.boolean(),
+    verifiedAmountPaise: z.number().int().safe().min(1).optional(),
+    note: z.string().trim().min(3).max(500),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.approve && value.verifiedAmountPaise === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['verifiedAmountPaise'],
+        message: 'Enter the amount verified by staff.',
+      });
+    }
+    if (!value.approve && value.verifiedAmountPaise !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['verifiedAmountPaise'],
+        message: 'A verified amount is only used when approving a payment.',
+      });
+    }
+  });
 export const refundSchema = z
   .object({
     paymentId: id,

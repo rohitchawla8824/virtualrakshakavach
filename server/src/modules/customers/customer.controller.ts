@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { AuthError } from '../auth/auth.errors.js';
 import {
+  activateExistingCustomerAccount,
   archiveCustomer,
   createCustomer,
   getCustomer,
@@ -72,7 +73,20 @@ export const createCustomerController: RequestHandler = async (request, response
   response.status(201).json({
     customerId: customer.customerId,
     email: customer.email,
+    delivery: customer.delivery,
+    activationUrl: customer.activationUrl,
   });
+};
+
+export const activateExistingCustomerAccountController: RequestHandler = async (
+  request,
+  response,
+) => {
+  const account = await activateExistingCustomerAccount(
+    String(request.params.customerId),
+    customerAuth(request),
+  );
+  response.status(201).json(account);
 };
 
 export const updateCustomerController: RequestHandler = async (request, response) => {

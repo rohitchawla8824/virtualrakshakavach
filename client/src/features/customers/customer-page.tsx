@@ -5,12 +5,14 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Edit3,
   Mail,
   Plus,
   Search,
   ShieldCheck,
   Users,
+  UserPlus,
   UserX,
 } from 'lucide-react';
 import {
@@ -27,6 +29,7 @@ import { getCurrentUser } from '@/features/auth/auth-api';
 import {
   archiveCustomer,
   createCustomer,
+  createCustomerAccount,
   fetchAssignableEmployees,
   fetchCustomer,
   fetchCustomerRecords,
@@ -37,6 +40,7 @@ import {
   updateCustomer,
   updateOwnCustomer,
   type CustomerRecord,
+  type CustomerAccountActivation,
   type EmployeeOption,
 } from './customer-api';
 
@@ -165,9 +169,9 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
             </h2>
             <p className="mt-1 text-sm text-slate-500">
               {isCreate
-                ? 'Customer login is not enabled for new customer records. Email is optional for future notifications.'
+                ? 'A customer login is created automatically. Email is optional; without email delivery, share the one-time activation link securely.'
                 : customer?.hasLogin
-                  ? 'Login email changes take effect after confirmation at the new address.'
+                  ? 'Login email changes require confirmation at the new address. Email remains optional.'
                   : 'Email is an optional contact address for this customer record.'}
             </p>
           </div>
@@ -184,7 +188,7 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
           <Field
             label="Customer name"
             value={displayName}
-            onChange={(event) => setDisplayName(event.target.value)}
+            onChange={(event) => setDisplayName(event.target.value.toUpperCase())}
             required
             maxLength={160}
           />
@@ -193,7 +197,7 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
             type="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            required={customer?.hasLogin === true}
+            required={customer?.hasLogin === true && Boolean(customer.email)}
             maxLength={254}
             placeholder="Optional"
           />
@@ -409,7 +413,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   const canReadCustomers =
     role === 'ADMIN' ||
     (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:read') === true);
-  const canCreateCustomers = role === 'ADMIN' || role === 'EMPLOYEE';
+  const canCreateCustomers =
+    role === 'ADMIN' ||
+    (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:create') === true);
   const canUpdateCustomer =
     ownPortal ||
     role === 'ADMIN' ||
@@ -422,6 +428,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     'overview',
   );
   const [editorOpen, setEditorOpen] = useState(false);
+  const [activation, setActivation] = useState<CustomerAccountActivation | null>(null);
 
   const list = useQuery({
     queryKey: ['customers', { search, status, page }],
@@ -453,6 +460,25 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     onError: (error) =>
       show(error instanceof Error ? error.message : 'Customer could not be archived.', 'error'),
   });
+  const activateMutation = useMutation({
+    mutationFn: (id: string) => createCustomerAccount(id),
+    onSuccess: (account) => {
+      setActivation(account);
+      show(
+        account.delivery === 'EMAIL'
+          ? 'Customer activation email sent.'
+          : 'Customer login created. Securely share the one-time activation link.',
+        'success',
+      );
+      void queryClient.invalidateQueries({ queryKey: ['customers'] });
+      void detail.refetch();
+    },
+    onError: (error) =>
+      show(
+        error instanceof Error ? error.message : 'Customer login could not be created.',
+        'error',
+      ),
+  });
 
   async function saveCustomer(values: CustomerFormValues, customer?: CustomerRecord) {
     if (!customer) {
@@ -469,7 +495,13 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
             }
           : {}),
       });
-      show(`Customer ${created.customerId} created.`, 'success');
+      setActivation(created);
+      show(
+        created.delivery === 'EMAIL'
+          ? `Customer ${created.customerId} created. Activation email sent.`
+          : `Customer ${created.customerId} created. Securely share the one-time activation link.`,
+        'success',
+      );
       setEditorOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['customers'] });
       return;
@@ -774,6 +806,21 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                   </div>
                 </div>
                 <div className="flex gap-2">
+                  {!ownPortal && canCreateCustomers && !currentCustomer?.hasLogin && (
+                    <Button
+                      variant="secondary"
+                      disabled={activateMutation.isPending || !currentCustomer?.customerNumber}
+                      title={
+                        currentCustomer?.customerNumber
+                          ? 'Create a customer login'
+                          : 'Run the customer identity migration before enabling login'
+                      }
+                      onClick={() => currentCustomer && activateMutation.mutate(currentCustomer.id)}
+                    >
+                      <UserPlus size={16} />
+                      {activateMutation.isPending ? 'Creating…' : 'Create login'}
+                    </Button>
+                  )}
                   {canUpdateCustomer && (
                     <Button variant="secondary" onClick={() => setEditorOpen(true)}>
                       <Edit3 size={16} /> Edit profile
@@ -915,6 +962,50 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
             </>
           ))}
       </main>
+      {activation?.activationUrl && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/55 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="customer-activation-title"
+            className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-7"
+          >
+            <h2 id="customer-activation-title" className="text-xl font-bold text-slate-900">
+              Customer activation link
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              This one-time link expires in 24 hours. Share it directly with the customer and keep
+              it private. It will not be shown again after you close this dialog.
+            </p>
+            <label className="mt-4 block text-sm font-medium text-slate-700">
+              Activation URL
+              <input
+                aria-label="Customer activation URL"
+                readOnly
+                value={activation.activationUrl}
+                onFocus={(event) => event.currentTarget.select()}
+                className="field mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+              />
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(activation.activationUrl!);
+                    show('Activation link copied.', 'success');
+                  } catch {
+                    show('Copy failed. Select the activation URL and copy it manually.', 'error');
+                  }
+                }}
+              >
+                <Copy size={16} /> Copy link
+              </Button>
+              <Button onClick={() => setActivation(null)}>Done</Button>
+            </div>
+          </section>
+        </div>
+      )}
       {editorOpen && (
         <CustomerEditor
           key={currentCustomer?.id ?? 'new'}

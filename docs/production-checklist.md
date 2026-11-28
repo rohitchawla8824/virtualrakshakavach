@@ -18,6 +18,8 @@ limits. Completing the preview steps below does **not** make the service product
 - [ ] Confirm the Pages Function `/api/v1/*` routes only to the configured HTTPS Render origin.
 - [ ] Confirm `_routes.json` invokes Pages Functions only for `/api/*` and static assets bypass them.
 - [ ] Test Pages route refreshes (login, reset, dashboards) on the deployed static host.
+- [ ] Confirm the client-supplied UPI QR image is present at `client/public/upi-qr.png`; do not
+      generate or substitute a QR image.
 
 ### Environment and transport security
 
@@ -45,10 +47,10 @@ limits. Completing the preview steps below does **not** make the service product
       any user; default SMTP ports 25/465/587 are blocked on Render Free.
 - [ ] Test cold-start delay, rate limits, session behavior through the Pages proxy, and API readiness
       after wake/restart.
-- [ ] Test Razorpay Test Mode only, with a sandbox order/signature/webhook if test credentials are
-      approved. No live key or live payment is permitted.
-- [ ] Confirm no product/customer uploads are attempted; the app only stores external HTTPS image
-      references and bundled static images.
+- [ ] Test UPI payment submission, proof access, reviewer permissions, duplicate-reference
+      prevention, and partial/full allocation using synthetic records.
+- [ ] Confirm payment proof images are authenticated, size-limited, and stored in MongoDB rather
+      than ephemeral app filesystems; no customer records are used.
 - [ ] Configure manual M0 dump and rehearse restore only into an isolated empty demo target. Do not
       claim a backup exists until archive creation and restore are verified.
 - [ ] Record the public preview URLs and current free-tier limitations for the owner.
@@ -68,8 +70,8 @@ resolved and approved:
 - [ ] Password-recovery and email-change email is reliable and delivered over an approved transport.
 - [ ] Object/file storage is designed and implemented if uploads become a requirement; ephemeral app
       disks must never be used for user files.
-- [ ] Frontend/browser tests, MongoDB transaction/idempotency integration tests, external sandbox
-      tests, accessibility review, and responsive device/viewport review are complete.
+- [ ] Frontend/browser tests, MongoDB transaction/idempotency integration tests, accessibility
+      review, and responsive device/viewport review are complete.
 - [ ] Tax/invoice legal requirements, monitoring/incident response, audit retention, and data
       protection obligations have owner approval.
 - [ ] Live payment activation (if ever in scope), domain purchase, service upgrades, and deployment
@@ -81,7 +83,7 @@ resolved and approved:
 | ------------------------------------------------ | -------------------------------- |
 | Deployment performed by this QA/preparation work | No                               |
 | Real customer data allowed in free preview       | No                               |
-| Live Razorpay enabled                            | No                               |
+| External payment gateway connected               | No                               |
 | Domain or paid service purchased/upgraded        | No                               |
 | Production readiness                             | Not approved; see blockers above |
 

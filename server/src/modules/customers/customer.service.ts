@@ -1,12 +1,14 @@
 import { Types } from 'mongoose';
 import { AuthError } from '../auth/auth.errors.js';
-import { requestEmailChange } from '../auth/auth.service.js';
+import { createCustomerInvitation, requestEmailChange } from '../auth/auth.service.js';
+import { createOpaqueToken, hashPassword } from '../auth/auth.crypto.js';
 import type { AuthContext } from '../auth/auth.types.js';
 import {
   CustomerCounterModel,
   CustomerModel,
   EmployeeModel,
   AuthSessionModel,
+  OneTimeTokenModel,
   UserModel,
 } from '../identity/identity.model.js';
 import { AuditLogModel } from '../operations/operations.model.js';
@@ -80,11 +82,17 @@ async function nextCustomerNumber() {
   );
   if (!counter || !Number.isSafeInteger(counter.value) || counter.value < 1)
     throw new Error('Customer ID sequence is unavailable.');
-  return `VRK${String(counter.value).padStart(6, '0')}`;
+  return `VRK-${String(counter.value).padStart(6, '0')}`;
 }
 
 function isDuplicateKeyError(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
+}
+
+function isDuplicateField(error: unknown, field: string) {
+  if (typeof error !== 'object' || error === null || !('keyPattern' in error)) return false;
+  const keyPattern = error.keyPattern;
+  return typeof keyPattern === 'object' && keyPattern !== null && field in keyPattern;
 }
 
 function assertPaiseTotal(values: number[]) {
@@ -229,7 +237,10 @@ export async function getOwnCustomer(auth: AuthContext) {
 
 export async function createCustomer(input: CustomerCreateInput, auth: AuthContext) {
   if (auth.role === 'CUSTOMER') throw forbidden();
+  if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:create');
   const email = input.email?.trim().toLowerCase() || undefined;
+  if (email && (await UserModel.exists({ email })))
+    throw new AuthError(409, 'ACCOUNT_EXISTS', 'An account already exists for this email address.');
 
   let assignedEmployeeIds = input.assignedEmployeeIds ?? [];
   let primaryEmployeeId = input.primaryEmployeeId;
@@ -244,25 +255,33 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
   }
 
   let customerId: Types.ObjectId | undefined;
+  let userId: Types.ObjectId | undefined;
   let allocatedCustomerNumber: string | undefined;
-  let createdEmail: string | undefined;
   try {
+    const user = await UserModel.create({
+      ...(email ? { email } : {}),
+      passwordHash: await hashPassword(createOpaqueToken()),
+      role: 'CUSTOMER',
+      status: 'INVITED',
+      mustChangePassword: true,
+    });
+    userId = user._id;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const customerNumber = await nextCustomerNumber();
       try {
         const customer = await CustomerModel.create({
           customerNumber,
-          displayName: input.displayName,
+          displayName: input.displayName.trim().toUpperCase(),
           shopName: input.shopName,
           shopAddress: input.shopAddress,
           email,
           phone: input.phone,
+          userId: user._id,
           assignedEmployeeIds,
           primaryEmployeeId,
         });
         customerId = customer._id;
         allocatedCustomerNumber = customerNumber;
-        createdEmail = customer.email ?? undefined;
         break;
       } catch (error) {
         if (!isDuplicateKeyError(error) || attempt === 2) throw error;
@@ -272,12 +291,13 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
       throw new Error('Customer profile could not be created.');
     await AuditLogModel.create({
       actorUserId: auth.userId,
-      action: 'CUSTOMER_CREATED',
+      action: 'CUSTOMER_ACCOUNT_CREATED',
       entityType: 'Customer',
       entityId: customerId,
-      metadata: { customerNumber: allocatedCustomerNumber },
+      metadata: { customerNumber: allocatedCustomerNumber, userId: user._id },
     });
-    return { customerId: allocatedCustomerNumber, email: createdEmail };
+    const activation = await createCustomerInvitation(String(user._id), email);
+    return { customerId: allocatedCustomerNumber, email, ...activation };
   } catch (error) {
     await Promise.all([
       ...(customerId
@@ -285,18 +305,110 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
             CustomerModel.deleteOne({ _id: customerId }),
             AuditLogModel.deleteOne({
               actorUserId: auth.userId,
-              action: 'CUSTOMER_CREATED',
+              action: 'CUSTOMER_ACCOUNT_CREATED',
               entityType: 'Customer',
               entityId: customerId,
             }),
           ]
         : []),
+      ...(userId
+        ? [
+            UserModel.deleteOne({ _id: userId }),
+            OneTimeTokenModel.deleteMany({ userId, purpose: 'INVITATION' }),
+          ]
+        : []),
     ]);
+    if (isDuplicateField(error, 'email'))
+      throw new AuthError(
+        409,
+        'ACCOUNT_EXISTS',
+        'An account already exists for this email address.',
+      );
     if (isDuplicateKeyError(error))
       throw new AuthError(
         500,
         'CUSTOMER_ID_CONFLICT',
         'A unique customer ID could not be allocated. Please retry.',
+      );
+    throw error;
+  }
+}
+
+export async function activateExistingCustomerAccount(customerId: string, auth: AuthContext) {
+  if (auth.role === 'CUSTOMER') throw forbidden();
+  if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:create');
+  const customer = await findAccessibleCustomer(customerId, auth);
+  if (customer.userId)
+    throw new AuthError(409, 'CUSTOMER_LOGIN_EXISTS', 'This customer already has a login account.');
+  if (!customer.customerNumber)
+    throw new AuthError(409, 'CUSTOMER_ID_PENDING', 'Run the customer identity migration first.');
+
+  const email = customer.email?.trim().toLowerCase() || undefined;
+  if (email && (await UserModel.exists({ email })))
+    throw new AuthError(409, 'ACCOUNT_EXISTS', 'An account already exists for this email address.');
+
+  let userId: Types.ObjectId | undefined;
+  let linkedCustomer = false;
+  let auditCreated = false;
+  try {
+    const user = await UserModel.create({
+      ...(email ? { email } : {}),
+      passwordHash: await hashPassword(createOpaqueToken()),
+      role: 'CUSTOMER',
+      status: 'INVITED',
+      mustChangePassword: true,
+    });
+    userId = user._id;
+    const linked = await CustomerModel.findOneAndUpdate(
+      { _id: customer._id, status: 'ACTIVE', userId: null },
+      { $set: { userId: user._id } },
+      { returnDocument: 'after' },
+    ).lean();
+    if (!linked)
+      throw new AuthError(
+        409,
+        'CUSTOMER_LOGIN_EXISTS',
+        'This customer already has a login account.',
+      );
+    linkedCustomer = true;
+    await AuditLogModel.create({
+      actorUserId: auth.userId,
+      action: 'CUSTOMER_ACCOUNT_CREATED',
+      entityType: 'Customer',
+      entityId: customer._id,
+      metadata: { customerNumber: customer.customerNumber, userId: user._id },
+    });
+    auditCreated = true;
+    const activation = await createCustomerInvitation(String(user._id), email);
+    return { customerId: customer.customerNumber, email, ...activation };
+  } catch (error) {
+    await Promise.all([
+      ...(userId
+        ? [
+            UserModel.deleteOne({ _id: userId }),
+            OneTimeTokenModel.deleteMany({ userId, purpose: 'INVITATION' }),
+          ]
+        : []),
+      ...(auditCreated
+        ? [
+            AuditLogModel.deleteOne({
+              actorUserId: auth.userId,
+              action: 'CUSTOMER_ACCOUNT_CREATED',
+              entityType: 'Customer',
+              entityId: customer._id,
+              'metadata.userId': userId,
+            }),
+          ]
+        : []),
+      ...(linkedCustomer
+        ? [CustomerModel.updateOne({ _id: customer._id, userId }, { $unset: { userId: 1 } })]
+        : []),
+    ]);
+    if (isDuplicateField(error, 'email'))
+      throw new AuthError(
+        409,
+        'ACCOUNT_EXISTS',
+        'An account already exists for this email address.',
       );
     throw error;
   }
@@ -315,7 +427,7 @@ export async function updateCustomer(
   const current = await findAccessibleCustomer(customerId, auth);
   const update: Record<string, unknown> = {};
   const unset: Record<string, ''> = {};
-  if (input.displayName !== undefined) update.displayName = input.displayName;
+  if (input.displayName !== undefined) update.displayName = input.displayName.trim().toUpperCase();
   if (input.email !== undefined) {
     if (current.userId)
       throw new AuthError(
@@ -388,7 +500,7 @@ export async function updateOwnCustomer(input: CustomerUpdateInput, auth: AuthCo
     throw forbidden();
   const update: Record<string, unknown> = {};
   const unset: Record<string, ''> = {};
-  if (input.displayName !== undefined) update.displayName = input.displayName;
+  if (input.displayName !== undefined) update.displayName = input.displayName.trim().toUpperCase();
   if (input.phone !== undefined) {
     if (input.phone === null) unset.phone = '';
     else update.phone = input.phone;

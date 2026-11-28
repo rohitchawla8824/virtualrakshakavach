@@ -32,6 +32,7 @@ const links = {
     { to: '/employee/subscriptions', label: 'Subscriptions', icon: ShieldCheck },
     { to: '/employee/invoices', label: 'Invoices', icon: FileText },
     { to: '/employee/collections', label: 'Collections', icon: Wallet },
+    { to: '/employee/payment-verification', label: 'Payment verification', icon: ShieldCheck },
     { to: '/employee/profile', label: 'Profile & security', icon: KeyRound },
   ],
   CUSTOMER: [
@@ -79,6 +80,8 @@ export function PortalLayout({ role }: { role: PortalRole }) {
             user.data?.permissions?.includes('finance:read') === true ||
             user.data?.permissions?.includes('invoices:create') === true
           );
+        if (link.to === '/employee/payment-verification')
+          return user.data?.permissions?.includes('payments:verify') === true;
         return (
           user.data?.permissions?.includes('finance:read') === true ||
           user.data?.permissions?.includes('payments:record') === true

@@ -2,7 +2,7 @@ import { model, Schema } from 'mongoose';
 
 const userSchema = new Schema(
   {
-    email: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
+    email: { type: String, trim: true, lowercase: true, maxlength: 254 },
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: ['ADMIN', 'EMPLOYEE', 'CUSTOMER'], required: true },
     status: {
@@ -15,7 +15,11 @@ const userSchema = new Schema(
   },
   { timestamps: true, versionKey: false },
 );
-userSchema.index({ email: 1 }, { unique: true, name: 'users_email_unique' });
+userSchema.pre('validate', function () {
+  if (this.role !== 'CUSTOMER' && !this.email)
+    this.invalidate('email', 'Email is required for staff accounts.');
+});
+userSchema.index({ email: 1 }, { unique: true, sparse: true, name: 'users_email_unique' });
 userSchema.index({ role: 1, status: 1 }, { name: 'users_role_status' });
 
 const employeeSchema = new Schema(
@@ -33,8 +37,14 @@ employeeSchema.index({ status: 1, displayName: 1 }, { name: 'employees_status_na
 const customerSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', unique: true, sparse: true },
-    customerNumber: { type: String, trim: true, immutable: true, match: /^VRK\d{6,}$/ },
-    displayName: { type: String, required: true, trim: true, maxlength: 160 },
+    customerNumber: { type: String, trim: true, immutable: true, match: /^VRK-?\d{6,}$/ },
+    displayName: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 160,
+      set: (value: string) => value.toUpperCase(),
+    },
     shopName: { type: String, trim: true, maxlength: 160 },
     shopAddress: { type: String, trim: true, maxlength: 1000 },
     email: { type: String, trim: true, lowercase: true, maxlength: 254 },

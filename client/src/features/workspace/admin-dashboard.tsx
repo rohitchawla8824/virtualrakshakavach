@@ -75,6 +75,7 @@ const sections = [
 ];
 const employeePermissions = [
   ['customers:read', 'View assigned customers'],
+  ['customers:create', 'Create customer records and login accounts'],
   ['customers:update', 'Update customer details'],
   ['subscriptions:read', 'View subscriptions'],
   ['subscriptions:assign', 'Assign subscriptions'],
@@ -82,6 +83,7 @@ const employeePermissions = [
   ['finance:read', 'View invoices and collections'],
   ['invoices:create', 'Create and issue invoices for assigned customers'],
   ['payments:record', 'Record payments'],
+  ['payments:verify', 'Verify customer UPI payments'],
   ['refunds:request', 'Request refunds'],
   ['products:read', 'View products'],
 ] as const;
@@ -490,7 +492,7 @@ export function AdminDashboardPage() {
           </div>
           <p className="mt-3 text-sm font-semibold">Secure workspace</p>
           <p className="mt-1 text-xs leading-5 text-slate-400">
-            Customer accounts use temporary passwords and require a change at first sign-in.
+            Customer accounts use one-time activation links and sign in with their Customer ID.
           </p>
         </div>
       </aside>

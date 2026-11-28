@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import { app } from '../src/app.js';
-import { AuthSessionModel, UserModel } from '../src/modules/identity/identity.model.js';
+import {
+  AuthSessionModel,
+  EmployeeModel,
+  UserModel,
+} from '../src/modules/identity/identity.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
 import { hashPassword } from '../src/modules/auth/auth.crypto.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
@@ -88,6 +92,10 @@ describe('authentication API', () => {
       role: 'EMPLOYEE',
       status: 'ACTIVE',
       mustChangePassword: false,
+    } as never);
+    vi.spyOn(EmployeeModel, 'findOne').mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue({ displayName: 'Sample Employee' }),
     } as never);
     const auth: AuthContext = {
       userId: adminId,

@@ -3,18 +3,26 @@ import type { NextFunction, Request, Response } from 'express';
 import {
   AuthSessionModel,
   CustomerModel,
+  EmployeeModel,
+  OneTimeTokenModel,
   UserModel,
 } from '../src/modules/identity/identity.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
 import {
   hashPassword,
+  hashOpaqueToken,
   signAccessToken,
   verifyAccessToken,
   verifyCsrfToken,
   createCsrfToken,
   verifyPassword,
 } from '../src/modules/auth/auth.crypto.js';
-import { changePassword, login } from '../src/modules/auth/auth.service.js';
+import {
+  acceptInvitation,
+  changePassword,
+  customerLogin,
+  login,
+} from '../src/modules/auth/auth.service.js';
 import {
   authenticateUser,
   authenticateUserForPasswordChange,
@@ -95,6 +103,30 @@ describe('authentication primitives', () => {
     expect('passwordHash' in result.user).toBe(false);
   });
 
+  it('authenticates an active Employee by email and keeps the Employee role', async () => {
+    const employee = {
+      ...activeAdmin,
+      role: 'EMPLOYEE',
+      passwordHash: await hashPassword('Another long secure password!'),
+    };
+    vi.spyOn(UserModel, 'findOne').mockImplementation(
+      () => ({ select: vi.fn().mockResolvedValue(employee) }) as never,
+    );
+    vi.spyOn(EmployeeModel, 'findOne').mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue({ displayName: 'Sample Employee' }),
+    } as never);
+    vi.spyOn(AuthSessionModel, 'create').mockResolvedValue({ id: 'employee-session' } as never);
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
+
+    const result = await login(activeAdmin.email, 'Another long secure password!');
+
+    expect(result.user).toMatchObject({
+      role: 'EMPLOYEE',
+      displayName: 'Sample Employee',
+    });
+  });
+
   it('returns the same credential error for invalid and inactive accounts', async () => {
     vi.spyOn(UserModel, 'findOne').mockImplementation(
       () => ({ select: vi.fn().mockResolvedValue(null) }) as never,
@@ -102,6 +134,115 @@ describe('authentication primitives', () => {
     await expect(login('unknown@example.test', 'invalid passphrase')).rejects.toMatchObject({
       code: 'INVALID_CREDENTIALS',
       statusCode: 401,
+    });
+  });
+
+  it('limits email login to Admin and Employee accounts', async () => {
+    const passwordHash = await hashPassword('Another long secure password!');
+    vi.spyOn(UserModel, 'findOne').mockImplementation(
+      () =>
+        ({
+          select: vi.fn().mockResolvedValue({
+            ...activeAdmin,
+            role: 'CUSTOMER',
+            passwordHash,
+          }),
+        }) as never,
+    );
+
+    await expect(login(activeAdmin.email, 'Another long secure password!')).rejects.toMatchObject({
+      code: 'INVALID_CREDENTIALS',
+      statusCode: 401,
+    });
+  });
+
+  it('authenticates customers by Customer ID and returns their uppercase display name', async () => {
+    const customerUser = {
+      id: '665f00000000000000000020',
+      _id: '665f00000000000000000020',
+      role: 'CUSTOMER',
+      status: 'ACTIVE',
+      mustChangePassword: false,
+      passwordHash: await hashPassword('Customer password 2026!'),
+    };
+    const customerLookup = {
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue({ userId: customerUser._id }),
+    };
+    const profileLookup = {
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue({ displayName: 'RAHUL SHARMA' }),
+    };
+    vi.spyOn(CustomerModel, 'findOne')
+      .mockReturnValueOnce(customerLookup as never)
+      .mockReturnValueOnce(profileLookup as never);
+    vi.spyOn(UserModel, 'findById').mockImplementation(
+      () => ({ select: vi.fn().mockResolvedValue(customerUser) }) as never,
+    );
+    vi.spyOn(AuthSessionModel, 'create').mockResolvedValue({ id: 'customer-session' } as never);
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
+
+    const result = await customerLogin('vrk-000001', 'Customer password 2026!');
+
+    expect(CustomerModel.findOne).toHaveBeenNthCalledWith(1, {
+      customerNumber: 'VRK-000001',
+      status: 'ACTIVE',
+    });
+    expect(result.user).toMatchObject({
+      id: customerUser.id,
+      role: 'CUSTOMER',
+      displayName: 'RAHUL SHARMA',
+    });
+    expect(result.accessToken).toBeTruthy();
+  });
+
+  it('activates an invited account only from a valid, unconsumed activation token', async () => {
+    const token = 'random-customer-activation-token';
+    const invitedUser = {
+      id: '665f00000000000000000021',
+      _id: '665f00000000000000000021',
+      role: 'CUSTOMER',
+      status: 'ACTIVE',
+      email: null,
+      mustChangePassword: false,
+    };
+    const consumeToken = vi
+      .spyOn(OneTimeTokenModel, 'findOneAndUpdate')
+      .mockResolvedValue({ userId: invitedUser._id } as never);
+    vi.spyOn(UserModel, 'findOneAndUpdate').mockResolvedValue(invitedUser as never);
+    vi.spyOn(CustomerModel, 'findOne').mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue({ displayName: 'RAHUL SHARMA' }),
+    } as never);
+    vi.spyOn(AuthSessionModel, 'create').mockResolvedValue({ id: 'activated-session' } as never);
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
+
+    const result = await acceptInvitation(token, 'A strong customer password 2026!');
+
+    expect(consumeToken).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokenHash: hashOpaqueToken(token),
+        purpose: 'INVITATION',
+        consumedAt: null,
+        expiresAt: { $gt: expect.any(Date) },
+      }),
+      { $set: { consumedAt: expect.any(Date) } },
+      { new: false },
+    );
+    expect(UserModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: invitedUser._id, role: 'CUSTOMER', status: 'INVITED' },
+      {
+        $set: {
+          passwordHash: expect.any(String),
+          status: 'ACTIVE',
+          mustChangePassword: false,
+        },
+      },
+      { returnDocument: 'after' },
+    );
+    expect(result.user).toMatchObject({
+      role: 'CUSTOMER',
+      displayName: 'RAHUL SHARMA',
     });
   });
 

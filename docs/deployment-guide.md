@@ -114,7 +114,7 @@ Set these Pages variables:
 | `VITE_API_BASE_URL` | `/api/v1`                        | Build-time public path; bundled into client             |
 | `API_ORIGIN`        | `https://<service>.onrender.com` | Pages Function runtime config; hostname is not a secret |
 
-Never put a database URI, JWT secret, SMTP credential, or Razorpay secret into `VITE_*` variables.
+Never put a database URI, JWT secret, or SMTP credential into `VITE_*` variables.
 Keep preview-branch environments disconnected from the demo database, or disable previews.
 
 The repository provides:
@@ -122,8 +122,8 @@ The repository provides:
 - `functions/api/v1/[[path]].ts` — Pages Function reverse proxy for API requests.
 - `client/public/_routes.json` — restricts Function invocation to `/api/*`.
 - `client/public/_headers` — security headers for static frontend assets. API responses use Express
-  Helmet. CSP permits the Razorpay Test checkout host and inline chart height styles already used by
-  the UI.
+  Helmet. The CSP permits only application-origin scripts and connections plus inline chart height
+  styles already used by the UI.
 
 Pages Functions requests count against Cloudflare Workers Free usage (currently 100,000 requests per
 day shared with Workers; limits can change). Static assets do not invoke Functions with the provided
@@ -140,8 +140,8 @@ After Pages deploys, use only synthetic demo data and verify:
 4. Browser developer tools show API calls to the Pages origin (not direct `onrender.com` calls),
    with cookies marked HttpOnly, Secure, and SameSite Strict.
 5. Login, session refresh, logout, CSRF-protected mutations, password reset/email confirmation,
-   previously issued invitation acceptance, PDF download, and Razorpay Test Mode checkout/webhook
-   flow are smoke-tested. Do not use live credentials.
+   previously issued invitation acceptance, PDF download, and customer UPI submission/staff
+   verification are smoke-tested using synthetic records. Do not use real customer/payment data.
 6. Requests with an unapproved `Origin` do not receive credentialed CORS access.
 7. Render logs contain request IDs and safe error names only; no cookies, passwords, tokens, database
    URIs, personal records, or payment credentials appear.
@@ -197,7 +197,6 @@ configuration before accepting user uploads.
 ## Rollback and stop conditions
 
 - Do not add customer/employee production data to free demo services.
-- Do not enable live Razorpay keys or live checkout.
 - Stop before service upgrades, paid backups, paid egress IPs, domains, or other paid add-ons.
 - Roll back a bad preview through provider deployment history. This does not roll back database
   writes; use synthetic data only and restore only to an isolated target.

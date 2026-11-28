@@ -46,7 +46,7 @@ export async function createEmployeeAccount(
     });
     user.status = 'ACTIVE';
     await user.save();
-    return { employeeId: employee.id, email: user.email };
+    return { employeeId: employee.id, email };
   } catch (error) {
     await Promise.all([
       ...(userId ? [UserModel.deleteOne({ _id: userId })] : []),

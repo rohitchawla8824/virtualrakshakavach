@@ -11,6 +11,7 @@ export {
   InvoiceModel,
   PaymentAllocationModel,
   PaymentModel,
+  PaymentSubmissionModel,
   RefundModel,
   InvoiceCounterModel,
   TaxConfigurationModel,
