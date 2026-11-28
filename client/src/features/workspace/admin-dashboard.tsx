@@ -80,7 +80,7 @@ const employeePermissions = [
   ['subscriptions:assign', 'Assign subscriptions'],
   ['subscriptions:manage', 'Manage subscription plans'],
   ['finance:read', 'View invoices and collections'],
-  ['invoices:create', 'Create invoices'],
+  ['invoices:create', 'Create and issue invoices for assigned customers'],
   ['payments:record', 'Record payments'],
   ['refunds:request', 'Request refunds'],
   ['products:read', 'View products'],
@@ -432,7 +432,10 @@ export function AdminDashboardPage() {
       queryClient.clear();
       navigate('/login', { replace: true });
     } catch (error) {
-      show(error instanceof Error ? error.message : 'Could not sign out. Please try again.', 'error');
+      show(
+        error instanceof Error ? error.message : 'Could not sign out. Please try again.',
+        'error',
+      );
     }
   }
 
@@ -532,7 +535,12 @@ export function AdminDashboardPage() {
               className="lg:hidden"
               label="Open account actions"
               items={[
-                { label: 'Sign out', icon: LogOut, onSelect: () => void logout(), destructive: true },
+                {
+                  label: 'Sign out',
+                  icon: LogOut,
+                  onSelect: () => void logout(),
+                  destructive: true,
+                },
               ]}
             />
           </div>

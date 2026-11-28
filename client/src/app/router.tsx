@@ -7,6 +7,7 @@ import {
   EmailChangeConfirmPage,
   EmployeeProfilePage,
   FinancePage,
+  InvoiceDetailPage,
   ForgotPasswordPage,
   FirstLoginPasswordPage,
   InvitationAcceptPage,
@@ -69,8 +70,16 @@ export const router = createBrowserRouter([
       {
         path: 'invoices',
         element: (
-          <PermissionGuard anyOf={['finance:read']}>
+          <PermissionGuard anyOf={['finance:read', 'invoices:create']}>
             <FinancePage role="EMPLOYEE" />
+          </PermissionGuard>
+        ),
+      },
+      {
+        path: 'invoices/:invoiceId',
+        element: (
+          <PermissionGuard anyOf={['finance:read', 'invoices:create']}>
+            <InvoiceDetailPage role="EMPLOYEE" />
           </PermissionGuard>
         ),
       },
@@ -91,6 +100,7 @@ export const router = createBrowserRouter([
       { path: 'products', element: <PortalProductsPage /> },
       { path: 'subscriptions', element: <SubscriptionsPage role="CUSTOMER" /> },
       { path: 'invoices', element: <FinancePage role="CUSTOMER" /> },
+      { path: 'invoices/:invoiceId', element: <InvoiceDetailPage role="CUSTOMER" /> },
       { path: 'payments', element: <FinancePage role="CUSTOMER" /> },
     ],
   },
@@ -107,6 +117,14 @@ export const router = createBrowserRouter([
     element: (
       <AuthGuard role="ADMIN">
         <FinancePage role="ADMIN" />
+      </AuthGuard>
+    ),
+  },
+  {
+    path: '/admin/invoices/:invoiceId',
+    element: (
+      <AuthGuard role="ADMIN">
+        <InvoiceDetailPage role="ADMIN" />
       </AuthGuard>
     ),
   },

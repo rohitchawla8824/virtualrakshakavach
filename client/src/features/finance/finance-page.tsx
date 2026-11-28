@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, Trash2 } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -15,7 +17,7 @@ import { fetchCustomers, fetchOwnCustomer } from '@/features/customers/customer-
 import { fetchProducts } from '@/features/catalogue/catalogue-api';
 import {
   createInvoice,
-  fetchInvoices,
+  fetchFilteredInvoices,
   fetchLedger,
   fetchPayments,
   recordPayment,
@@ -65,6 +67,13 @@ function formatPercent(bps: number) {
   const value = BigInt(bps);
   return `${value / 100n}.${String(value % 100n).padStart(2, '0')}%`;
 }
+const todayInIndia = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 type RazorpayCheckoutResult = {
   razorpay_order_id: string;
   razorpay_payment_id: string;
@@ -111,16 +120,29 @@ function loadRazorpayCheckout() {
 }
 export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' }) {
   const [customerId, setCustomerId] = useState('');
+  const [invoiceCustomerId, setInvoiceCustomerId] = useState('');
+  const [invoiceCustomerSearch, setInvoiceCustomerSearch] = useState('');
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
-  const [productId, setProductId] = useState('');
-  const [quantity, setQuantity] = useState('1');
+  const [invoiceLines, setInvoiceLines] = useState([
+    {
+      key: crypto.randomUUID(),
+      productId: '',
+      description: '',
+      quantity: '1',
+      unitPrice: '',
+      discount: '0',
+      taxConfigurationId: '',
+    },
+  ]);
+  const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [invoiceFrom, setInvoiceFrom] = useState('');
+  const [invoiceTo, setInvoiceTo] = useState('');
+  const [invoicePaymentStatus, setInvoicePaymentStatus] = useState('');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('CASH');
   const [paymentStatus, setPaymentStatus] = useState<'SUCCEEDED' | 'FAILED'>('SUCCEEDED');
   const [key, setKey] = useState(() => crypto.randomUUID());
-  const [discount, setDiscount] = useState('0');
-  const [taxConfigurationId, setTaxConfigurationId] = useState('');
   const [refundTarget, setRefundTarget] = useState<{
     id: string;
     amountPaise: number;
@@ -131,6 +153,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const [refundReason, setRefundReason] = useState('');
   const [onlinePayingInvoiceId, setOnlinePayingInvoiceId] = useState<string | null>(null);
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const { show, view } = useToasts();
   const user = useQuery({ queryKey: ['current-user'], queryFn: getCurrentUser });
   const canReadFinance =
@@ -142,6 +165,17 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
     queryKey: ['finance-customers'],
     queryFn: () => fetchCustomers({ q: '', status: 'ACTIVE', page: 1, limit: 100 }),
     enabled: role !== 'CUSTOMER' && (canInvoice || canPay),
+  });
+  const invoiceCustomers = useQuery({
+    queryKey: ['invoice-customers', invoiceCustomerSearch],
+    queryFn: () =>
+      fetchCustomers({
+        q: invoiceCustomerSearch,
+        status: 'ACTIVE',
+        page: 1,
+        limit: 100,
+      }),
+    enabled: invoiceOpen && canInvoice,
   });
   const ownCustomer = useQuery({
     queryKey: ['own-customer'],
@@ -155,9 +189,16 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
     enabled: invoiceOpen,
   });
   const invoices = useQuery({
-    queryKey: ['invoices'],
-    queryFn: fetchInvoices,
-    enabled: canReadFinance,
+    queryKey: ['invoices', invoiceSearch, invoiceFrom, invoiceTo, invoicePaymentStatus],
+    queryFn: () => {
+      const params = new URLSearchParams({ limit: '100' });
+      if (invoiceSearch.trim()) params.set('q', invoiceSearch.trim());
+      if (invoiceFrom) params.set('from', new Date(`${invoiceFrom}T00:00:00+05:30`).toISOString());
+      if (invoiceTo) params.set('to', new Date(`${invoiceTo}T23:59:59.999+05:30`).toISOString());
+      if (invoicePaymentStatus) params.set('paymentStatus', invoicePaymentStatus);
+      return fetchFilteredInvoices(params);
+    },
+    enabled: canReadFinance || canInvoice,
   });
   const payments = useQuery({
     queryKey: ['payments'],
@@ -193,10 +234,17 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   };
   const invoiceMutation = useMutation({
     mutationFn: (input: unknown) => createInvoice(input),
-    onSuccess: () => {
+    onSuccess: ({ invoice }) => {
       refresh();
       setInvoiceOpen(false);
-      show('Invoice created from current product prices.', 'success');
+      show(invoice.status === 'DRAFT' ? 'Invoice draft saved.' : 'Invoice issued.', 'success');
+      const prefix =
+        role === 'ADMIN'
+          ? '/admin/invoices'
+          : role === 'EMPLOYEE'
+            ? '/employee/invoices'
+            : '/portal/invoices';
+      navigate(`${prefix}/${invoice.id}`);
     },
     onError: (e) => show(e instanceof Error ? e.message : 'Invoice failed.', 'error'),
   });
@@ -321,7 +369,25 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
         </div>
         <div className="flex gap-2">
           {canInvoice && (
-            <Button variant="secondary" onClick={() => setInvoiceOpen(true)}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setInvoiceLines([
+                  {
+                    key: crypto.randomUUID(),
+                    productId: '',
+                    description: '',
+                    quantity: '1',
+                    unitPrice: '',
+                    discount: '0',
+                    taxConfigurationId: '',
+                  },
+                ]);
+                setInvoiceCustomerId('');
+                setInvoiceCustomerSearch('');
+                setInvoiceOpen(true);
+              }}
+            >
               Create invoice
             </Button>
           )}
@@ -410,9 +476,42 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
           </form>
         </Panel>
       )}
-      {canReadFinance && (
+      {(canReadFinance || canInvoice) && (
         <Panel className="overflow-hidden">
           <h2 className="border-b p-5 font-semibold">Invoices</h2>
+          <div className="grid gap-3 border-b p-4 sm:grid-cols-2 xl:grid-cols-4">
+            <Field
+              label="Search invoice or customer"
+              value={invoiceSearch}
+              onChange={(event) => setInvoiceSearch(event.target.value)}
+              placeholder="Invoice number or customer"
+            />
+            <Field
+              label="From date"
+              type="date"
+              value={invoiceFrom}
+              onChange={(event) => setInvoiceFrom(event.target.value)}
+            />
+            <Field
+              label="To date"
+              type="date"
+              value={invoiceTo}
+              onChange={(event) => setInvoiceTo(event.target.value)}
+            />
+            <label className="block text-sm">
+              Payment status
+              <select
+                className="field mt-1 w-full rounded-xl border p-2.5"
+                value={invoicePaymentStatus}
+                onChange={(event) => setInvoicePaymentStatus(event.target.value)}
+              >
+                <option value="">All statuses</option>
+                <option value="UNPAID">Unpaid</option>
+                <option value="PARTIALLY_PAID">Partially paid</option>
+                <option value="PAID">Paid</option>
+              </select>
+            </label>
+          </div>
           {invoices.isLoading ? (
             <Skeleton className="m-5 h-12" />
           ) : invoices.error ? (
@@ -426,7 +525,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
               <table className="w-full min-w-[680px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
-                    {['Invoice', 'Date', 'Total', 'Status', 'PDF'].map((x) => (
+                    {['Invoice', 'Customer', 'Date', 'Total', 'Status', 'Actions'].map((x) => (
                       <th key={x} className="px-4 py-3">
                         {x}
                       </th>
@@ -441,6 +540,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                     .map((i) => (
                       <tr key={i.id} className="border-t">
                         <td className="px-4 py-3 font-medium">{i.invoiceNumber}</td>
+                        <td className="px-4 py-3">{i.customerSnapshot?.displayName ?? '—'}</td>
                         <td className="px-4 py-3">{day(i.issuedAt)}</td>
                         <td className="px-4 py-3">{money(i.totalPaise)}</td>
                         <td className="px-4 py-3">
@@ -448,23 +548,36 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                             tone={
                               i.status === 'PAID'
                                 ? 'green'
-                                : i.status === 'OVERDUE'
+                                : i.status === 'OVERDUE' || i.status === 'VOID'
                                   ? 'red'
                                   : 'amber'
                             }
                           >
-                            {i.status}
+                            {i.status === 'PARTIALLY_PAID'
+                              ? 'Partially paid'
+                              : i.status === 'ISSUED'
+                                ? 'Unpaid'
+                                : i.status === 'OVERDUE'
+                                  ? 'Overdue · unpaid'
+                                  : i.status}
                           </Badge>
                         </td>
-                        <td className="px-4 py-3">
-                          <a
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <Link
                             className="font-semibold text-red-700 underline"
-                            href={`/api/v1/invoices/${i.id}/pdf`}
-                            target="_blank"
-                            rel="noreferrer"
+                            to={`${role === 'ADMIN' ? '/admin/invoices' : role === 'EMPLOYEE' ? '/employee/invoices' : '/portal/invoices'}/${i.id}`}
                           >
-                            Download
-                          </a>
+                            View
+                          </Link>
+                          {i.status !== 'DRAFT' && (
+                            <a
+                              className="ml-3 font-semibold text-red-700 underline"
+                              href={`/api/v1/invoices/${i.id}/pdf`}
+                              download={`${i.invoiceNumber}.pdf`}
+                            >
+                              PDF
+                            </a>
+                          )}
                           {role === 'CUSTOMER' && !['PAID', 'VOID', 'DRAFT'].includes(i.status) && (
                             <Button
                               className="ml-2"
@@ -640,99 +753,332 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
         </Panel>
       )}
       {invoiceOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-          <Panel className="w-full max-w-lg space-y-3 p-6">
-            <h2 className="text-xl font-bold">Create invoice</h2>
-            <label className="block text-sm">
-              Customer
-              <select
-                className="field mt-1 w-full rounded-xl border p-2.5"
-                value={customerId}
-                onChange={(e) => setCustomerId(e.target.value)}
-              >
-                <option value="">Select customer</option>
-                {customers.data?.items.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.displayName}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-sm">
-              Product/service
-              <select
-                className="field mt-1 w-full rounded-xl border p-2.5"
-                value={productId}
-                onChange={(e) => setProductId(e.target.value)}
-              >
-                <option value="">Select item</option>
-                {products.data?.items.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} · {money(p.sellingPricePaise)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Field
-              label="Quantity"
-              type="number"
-              min="1"
-              step="1"
-              value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
-            />
-            <Field
-              label="Discount (rupees)"
-              type="text"
-              inputMode="decimal"
-              value={discount}
-              onChange={(e) => setDiscount(e.target.value)}
-            />
-            <label className="block text-sm">
-              Tax configuration
-              <select
-                className="field mt-1 w-full rounded-xl border p-2.5"
-                value={taxConfigurationId}
-                onChange={(e) => setTaxConfigurationId(e.target.value)}
-              >
-                <option value="">No tax</option>
-                {taxes.data?.items.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} · {formatPercent(t.rateBps)} · {t.mode.toLowerCase()}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Field label="Due date" type="date" id="invoice-due" />
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setInvoiceOpen(false)}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-3 sm:p-5">
+          <Panel className="max-h-[94vh] w-full max-w-6xl space-y-5 overflow-y-auto p-5 sm:p-7">
+            <header>
+              <h2 className="text-xl font-bold">Create invoice</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Prices and totals are validated and calculated by the server. Tax is optional and
+                uses only a configured rate; confirm tax treatment before issuing.
+              </p>
+            </header>
+            <form
+              id="create-invoice-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const invoiceDate = String(form.get('invoiceDate') ?? '');
+                const dueDate = String(form.get('dueDate') ?? '');
+                if (!invoiceCustomerId) return show('Select a customer.', 'error');
+                if (!invoiceDate || !dueDate)
+                  return show('Select both the invoice date and due date.', 'error');
+                try {
+                  const lines = invoiceLines.map((line) => {
+                    if (!line.productId)
+                      throw new Error('Choose a product or service for each row.');
+                    const parsedQuantity = Number(line.quantity);
+                    if (!Number.isSafeInteger(parsedQuantity) || parsedQuantity < 1)
+                      throw new Error('Quantity must be a positive whole number.');
+                    if (!line.unitPrice) throw new Error('Enter a unit price for each row.');
+                    return {
+                      productId: line.productId,
+                      quantity: parsedQuantity,
+                      unitPricePaise: rupeesToPaise(line.unitPrice),
+                      discountPaise: rupeesToPaise(line.discount),
+                      ...(line.description.trim() ? { description: line.description.trim() } : {}),
+                      ...(line.taxConfigurationId
+                        ? { taxConfigurationId: line.taxConfigurationId }
+                        : {}),
+                    };
+                  });
+                  const submitter = (event.nativeEvent as SubmitEvent).submitter;
+                  const action =
+                    submitter instanceof HTMLButtonElement && submitter.value === 'DRAFT'
+                      ? 'DRAFT'
+                      : 'ISSUE';
+                  invoiceMutation.mutate({
+                    customerId: invoiceCustomerId,
+                    issuedAt: new Date(`${invoiceDate}T00:00:00+05:30`).toISOString(),
+                    dueAt: new Date(`${dueDate}T23:59:59.999+05:30`).toISOString(),
+                    billingAddress: String(form.get('billingAddress') ?? '').trim() || undefined,
+                    notes: String(form.get('notes') ?? '').trim() || undefined,
+                    paymentTerms: String(form.get('paymentTerms') ?? '').trim() || undefined,
+                    paymentInstructions:
+                      String(form.get('paymentInstructions') ?? '').trim() || undefined,
+                    lines,
+                    discountPaise: 0,
+                    action,
+                  });
+                } catch (error) {
+                  show(error instanceof Error ? error.message : 'Invalid invoice values.', 'error');
+                }
+              }}
+            >
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <Field
+                  label="Find customer"
+                  value={invoiceCustomerSearch}
+                  onChange={(event) => {
+                    setInvoiceCustomerSearch(event.target.value);
+                    setInvoiceCustomerId('');
+                  }}
+                  placeholder="Search name, email or phone"
+                />
+                <label className="block text-sm">
+                  Customer
+                  <select
+                    className="field mt-1 w-full rounded-xl border p-2.5"
+                    value={invoiceCustomerId}
+                    onChange={(event) => {
+                      setInvoiceCustomerId(event.target.value);
+                      const customer = invoiceCustomers.data?.items.find(
+                        (item) => item.id === event.target.value,
+                      );
+                      if (customer) setInvoiceCustomerSearch(customer.displayName);
+                    }}
+                    required
+                  >
+                    <option value="">Select customer</option>
+                    {invoiceCustomers.data?.items.map((customer) => (
+                      <option key={customer.id} value={customer.id}>
+                        {customer.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Field
+                  label="Invoice date"
+                  name="invoiceDate"
+                  type="date"
+                  defaultValue={todayInIndia()}
+                  required
+                />
+                <Field
+                  label="Due date"
+                  name="dueDate"
+                  type="date"
+                  defaultValue={todayInIndia()}
+                  required
+                />
+                <Field label="Billing address (optional)" name="billingAddress" />
+              </div>
+
+              <section className="mt-6">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold">Invoice items</h3>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() =>
+                      setInvoiceLines((current) => [
+                        ...current,
+                        {
+                          key: crypto.randomUUID(),
+                          productId: '',
+                          description: '',
+                          quantity: '1',
+                          unitPrice: '',
+                          discount: '0',
+                          taxConfigurationId: '',
+                        },
+                      ])
+                    }
+                  >
+                    <Plus size={16} /> Add item
+                  </Button>
+                </div>
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[1040px] text-left text-sm">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        {[
+                          'Item',
+                          'Description',
+                          'Qty',
+                          'Unit price (₹)',
+                          'Discount (₹)',
+                          'Tax',
+                          '',
+                        ].map((heading) => (
+                          <th className="px-3 py-3" key={heading}>
+                            {heading}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invoiceLines.map((line, index) => {
+                        const selectedProduct = products.data?.items.find(
+                          (product) => product.id === line.productId,
+                        );
+                        const update = (changes: Partial<(typeof invoiceLines)[number]>) =>
+                          setInvoiceLines((current) =>
+                            current.map((item) =>
+                              item.key === line.key ? { ...item, ...changes } : item,
+                            ),
+                          );
+                        return (
+                          <tr className="border-t align-top" key={line.key}>
+                            <td className="min-w-52 p-2">
+                              <select
+                                aria-label={`Item ${index + 1}`}
+                                className="field w-full rounded-lg border p-2"
+                                value={line.productId}
+                                onChange={(event) => {
+                                  const product = products.data?.items.find(
+                                    (item) => item.id === event.target.value,
+                                  );
+                                  update({
+                                    productId: event.target.value,
+                                    description: product?.description ?? '',
+                                    unitPrice: product ? moneyInput(product.sellingPricePaise) : '',
+                                  });
+                                }}
+                                required
+                              >
+                                <option value="">Select item</option>
+                                {products.data?.items.map((product) => (
+                                  <option key={product.id} value={product.id}>
+                                    {product.name} · {money(product.sellingPricePaise)}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="min-w-44 p-2">
+                              <textarea
+                                aria-label={`Description for item ${index + 1}`}
+                                className="field w-full rounded-lg border p-2 text-xs"
+                                rows={2}
+                                maxLength={2000}
+                                value={line.description}
+                                placeholder={selectedProduct?.description || 'Description'}
+                                onChange={(event) => update({ description: event.target.value })}
+                              />
+                            </td>
+                            <td className="w-24 p-2">
+                              <input
+                                aria-label={`Quantity for item ${index + 1}`}
+                                className="field w-20 rounded-lg border p-2"
+                                inputMode="numeric"
+                                type="number"
+                                min="1"
+                                step="1"
+                                value={line.quantity}
+                                onChange={(event) => update({ quantity: event.target.value })}
+                              />
+                            </td>
+                            <td className="w-36 p-2">
+                              <input
+                                aria-label={`Unit price for item ${index + 1}`}
+                                className="field w-32 rounded-lg border p-2"
+                                inputMode="decimal"
+                                value={line.unitPrice}
+                                onChange={(event) => update({ unitPrice: event.target.value })}
+                                placeholder="0.00"
+                              />
+                            </td>
+                            <td className="w-36 p-2">
+                              <input
+                                aria-label={`Discount for item ${index + 1}`}
+                                className="field w-32 rounded-lg border p-2"
+                                inputMode="decimal"
+                                value={line.discount}
+                                onChange={(event) => update({ discount: event.target.value })}
+                              />
+                            </td>
+                            <td className="min-w-48 p-2">
+                              <select
+                                aria-label={`Tax for item ${index + 1}`}
+                                className="field w-full rounded-lg border p-2"
+                                value={line.taxConfigurationId}
+                                onChange={(event) =>
+                                  update({ taxConfigurationId: event.target.value })
+                                }
+                              >
+                                <option value="">No tax configured</option>
+                                {taxes.data?.items.map((tax) => (
+                                  <option key={tax.id} value={tax.id}>
+                                    {tax.name} · {formatPercent(tax.rateBps)} ·{' '}
+                                    {tax.mode.toLowerCase()}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="p-2">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                aria-label={`Remove item ${index + 1}`}
+                                disabled={invoiceLines.length === 1}
+                                onClick={() =>
+                                  setInvoiceLines((current) =>
+                                    current.filter((item) => item.key !== line.key),
+                                  )
+                                }
+                              >
+                                <Trash2 size={16} />
+                              </Button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <div className="mt-5 grid gap-4 sm:grid-cols-3">
+                <label className="block text-sm">
+                  Payment instructions
+                  <textarea
+                    name="paymentInstructions"
+                    maxLength={1000}
+                    rows={3}
+                    className="field mt-1 w-full rounded-xl border p-2.5"
+                  />
+                </label>
+                <label className="block text-sm">
+                  Payment terms
+                  <textarea
+                    name="paymentTerms"
+                    maxLength={1000}
+                    rows={3}
+                    className="field mt-1 w-full rounded-xl border p-2.5"
+                  />
+                </label>
+                <label className="block text-sm">
+                  Notes
+                  <textarea
+                    name="notes"
+                    maxLength={2000}
+                    rows={3}
+                    className="field mt-1 w-full rounded-xl border p-2.5"
+                  />
+                </label>
+              </div>
+            </form>
+            <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
+              <Button type="button" variant="secondary" onClick={() => setInvoiceOpen(false)}>
                 Close
               </Button>
               <Button
-                disabled={!customerId || !productId || invoiceMutation.isPending}
-                onClick={() => {
-                  const due = (document.getElementById('invoice-due') as HTMLInputElement)?.value;
-                  if (!due) return show('Select a due date.', 'error');
-                  try {
-                    const parsedQuantity = Number(quantity);
-                    if (!Number.isSafeInteger(parsedQuantity) || parsedQuantity < 1)
-                      throw new Error('Quantity must be a positive whole number.');
-                    invoiceMutation.mutate({
-                      customerId,
-                      dueAt: new Date(`${due}T23:59:00+05:30`).toISOString(),
-                      lines: [{ productId, quantity: parsedQuantity }],
-                      discountPaise: rupeesToPaise(discount),
-                      ...(taxConfigurationId ? { taxConfigurationId } : {}),
-                    });
-                  } catch (error) {
-                    show(
-                      error instanceof Error ? error.message : 'Invalid invoice values.',
-                      'error',
-                    );
-                  }
-                }}
+                type="submit"
+                form="create-invoice-form"
+                name="invoiceAction"
+                value="DRAFT"
+                variant="secondary"
+                disabled={!invoiceCustomerId || invoiceMutation.isPending}
               >
-                Create invoice
+                Save draft
+              </Button>
+              <Button
+                type="submit"
+                form="create-invoice-form"
+                name="invoiceAction"
+                value="ISSUE"
+                disabled={!invoiceCustomerId || invoiceMutation.isPending}
+              >
+                {invoiceMutation.isPending ? 'Saving…' : 'Issue invoice'}
               </Button>
             </div>
           </Panel>

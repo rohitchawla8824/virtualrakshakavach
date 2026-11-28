@@ -39,6 +39,11 @@ export const SubscriptionsPage = lazy(() =>
 export const FinancePage = lazy(() =>
   import('@/features/finance/finance-page').then((page) => ({ default: page.FinancePage })),
 );
+export const InvoiceDetailPage = lazy(() =>
+  import('@/features/finance/invoice-detail-page').then((page) => ({
+    default: page.InvoiceDetailPage,
+  })),
+);
 export const PortalLayout = lazy(() =>
   import('@/features/portals/portal-layout').then((page) => ({ default: page.PortalLayout })),
 );

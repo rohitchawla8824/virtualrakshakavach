@@ -2,13 +2,13 @@ import type { RequestHandler } from 'express';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { AuthError } from '../auth/auth.errors.js';
-import { CustomerModel } from '../identity/identity.model.js';
 import {
   createInvoice,
   createRefund,
   decideRefund,
   getInvoice,
   getPayment,
+  issueInvoice,
   ledger,
   listInvoices,
   listPayments,
@@ -16,8 +16,10 @@ import {
   listTaxConfigurations,
   recordPayment,
   setTaxConfiguration,
+  voidInvoice,
 } from './finance.service.js';
 import { textPdf } from './finance.pdf.js';
+import { invoicePdf } from './invoice.pdf.js';
 function auth(req: Parameters<RequestHandler>[0]) {
   if (!req.auth) throw new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
   return req.auth;
@@ -63,36 +65,22 @@ export const listInvoicesController: RequestHandler = async (req, res) =>
   res.json(json(await listInvoices(auth(req), req.query as never)));
 export const createInvoiceController: RequestHandler = async (req, res) =>
   res.status(201).json({ invoice: json(await createInvoice(req.body, auth(req))) });
+export const getInvoiceController: RequestHandler = async (req, res) =>
+  res.json({ invoice: json(await getInvoice(String(req.params.invoiceId), auth(req))) });
+export const issueInvoiceController: RequestHandler = async (req, res) =>
+  res.json({ invoice: json(await issueInvoice(String(req.params.invoiceId), auth(req))) });
+export const voidInvoiceController: RequestHandler = async (req, res) =>
+  res.json({
+    invoice: json(
+      await voidInvoice(String(req.params.invoiceId), String(req.body.reason), auth(req)),
+    ),
+  });
 export const invoicePdfController: RequestHandler = async (req, res) => {
   const i = await getInvoice(String(req.params.invoiceId), auth(req));
-  const customer = await CustomerModel.findById(i.customerId).select('displayName email').lean();
-  const lines = [
-    `INVOICE  |  ${i.invoiceNumber}`,
-    `Issued: ${date(i.issuedAt)}    Due: ${date(i.dueAt)}`,
-    '',
-    'BILL TO',
-    customer?.displayName ?? 'Customer',
-    customer?.email ?? '',
-    '',
-    'ITEMS',
-    'Description | Qty | Unit price | Line total',
-    '--------------------------------------------------------------------------',
-    ...i.lines.map(
-      (l) =>
-        `${l.nameSnapshot} | ${l.quantity} | ${money(l.unitPricePaise)} | ${money(l.lineTotalPaise)}`,
-    ),
-    `Subtotal: ${money(i.subtotalPaise)}`,
-    `Discount: ${money(i.discountPaise)}`,
-    `${i.taxLabel ?? 'Tax'} (${i.taxRateBps ?? 0} bps): ${money(i.taxPaise)}`,
-    `Total: ${money(i.totalPaise)}`,
-    `Status: ${i.status}`,
-    '',
-    'Tax configuration requires accountant review. This document is not a GST tax invoice.',
-  ];
   res
     .type('application/pdf')
-    .setHeader('Content-Disposition', `inline; filename="${i.invoiceNumber}.pdf"`)
-    .send(textPdf(lines, await pdfLogo()));
+    .setHeader('Content-Disposition', `attachment; filename="${i.invoiceNumber}.pdf"`)
+    .send(invoicePdf(i, await pdfLogo()));
 };
 export const listPaymentsController: RequestHandler = async (req, res) =>
   res.json(json(await listPayments(auth(req), req.query as never)));

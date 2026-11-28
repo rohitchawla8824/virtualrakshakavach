@@ -143,26 +143,37 @@ five minutes. Expiry notifications are queued in-app with unique deduplication k
 All manual financial writes require cookie authentication plus CSRF. Admins have full access;
 Employees need `invoices:create`, `payments:record`, `refunds:request`, or `finance:read` as applicable
 and are restricted to assigned customers. Customers can read their own invoices, payments, and ledger.
-Amounts are integer paise; clients submit product IDs and quantities, never invoice prices or balances.
+Amounts are integer paise. Invoice clients submit catalogue product IDs, quantities, optional
+integer-paise unit-price overrides, line discounts, and optional tax-configuration IDs. The server
+validates item availability and calculates every subtotal, discount, tax, total, paid amount, and
+outstanding amount. Outstanding balances are never writable.
 
-| Method and path                        | Access                                           | Behavior                                                                                                                                                        |
-| -------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /invoices`                       | Admin; Employee with `invoices:create`           | Create invoice from active product price snapshots; backend calculates totals, discount/tax, and invoice number.                                                |
-| `GET /invoices`                        | Admin/Employee with `finance:read`; Customer own | Search/filter/page invoices.                                                                                                                                    |
-| `GET /invoices/:invoiceId/pdf`         | Admin; assigned Employee; owning Customer        | Download invoice PDF with line and amount snapshots.                                                                                                            |
-| `POST /payments`                       | Admin; Employee with `payments:record`           | Record CASH, UPI, or BANK_TRANSFER as SUCCEEDED or FAILED; idempotency key required. Allocations are server-calculated FIFO by default; excess remains advance. |
-| `GET /payments`                        | Admin/Employee with `finance:read`; Customer own | Paginated immutable payment records.                                                                                                                            |
-| `GET /payments/:paymentId`             | Admin; assigned Employee; owning Customer        | Read a payment and invoice allocations for receipt/refund context.                                                                                              |
-| `GET /payments/:paymentId/receipt.pdf` | Admin; assigned Employee; owning Customer        | Download payment receipt PDF.                                                                                                                                   |
-| `GET /ledger/:customerId`              | Admin; assigned Employee; owning Customer        | Reconciled invoice, payment, refund and balance history.                                                                                                        |
-| `POST /refunds`                        | Admin; Employee with `refunds:request`           | Request a refund; requires invoice association for allocated payments.                                                                                          |
-| `GET /refunds`                         | Admin                                            | Read refund history and approval queue.                                                                                                                         |
-| `PATCH /refunds/:refundId/decision`    | Admin                                            | Approve/process or reject pending refund. Processed refunds reduce net allocation; payment rows remain unchanged.                                               |
-| `GET /tax-configurations`              | Admin/Employee with `finance:read`               | List active configurable rate/mode entries.                                                                                                                     |
-| `POST /tax-configurations`             | Admin                                            | Configure generic inclusive/exclusive rate in basis points. This does not certify GST compliance.                                                               |
+| Method and path                        | Access                                                                    | Behavior                                                                                                                                                        |
+| -------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /invoices`                       | Admin; Employee with `invoices:create`                                    | Create and number a draft or issue an invoice from active product snapshots; accepts optional invoice/customer notes and generic configured line taxes.         |
+| `GET /invoices`                        | Admin; Employee with `finance:read` or `invoices:create`; Customer own    | Search by invoice/customer; filter by invoice/payment status and date range; paginate. Customers never see drafts.                                              |
+| `GET /invoices/:invoiceId`             | Admin; assigned Employee with finance/invoice permission; owning Customer | Read immutable item/customer snapshots, calculated balance, and allocation/payment history.                                                                     |
+| `POST /invoices/:invoiceId/issue`      | Admin; assigned Employee with `invoices:create`                           | Issue a draft; checks stock and records an audit event.                                                                                                         |
+| `POST /invoices/:invoiceId/void`       | Admin; assigned Employee with `invoices:create`                           | Cancel an unpaid draft/issued invoice with a required reason and audit record; invoices with payment allocations cannot be silently cancelled.                  |
+| `GET /invoices/:invoiceId/pdf`         | Admin; assigned Employee; owning Customer                                 | Download branded A4 PDF with line snapshots, payment state, totals, repeated table headers, and automatic pagination.                                           |
+| `POST /payments`                       | Admin; Employee with `payments:record`                                    | Record CASH, UPI, or BANK_TRANSFER as SUCCEEDED or FAILED; idempotency key required. Allocations are server-calculated FIFO by default; excess remains advance. |
+| `GET /payments`                        | Admin/Employee with `finance:read`; Customer own                          | Paginated immutable payment records.                                                                                                                            |
+| `GET /payments/:paymentId`             | Admin; assigned Employee; owning Customer                                 | Read a payment and invoice allocations for receipt/refund context.                                                                                              |
+| `GET /payments/:paymentId/receipt.pdf` | Admin; assigned Employee; owning Customer                                 | Download payment receipt PDF.                                                                                                                                   |
+| `GET /ledger/:customerId`              | Admin; assigned Employee; owning Customer                                 | Reconciled invoice, payment, refund and balance history.                                                                                                        |
+| `POST /refunds`                        | Admin; Employee with `refunds:request`                                    | Request a refund; requires invoice association for allocated payments.                                                                                          |
+| `GET /refunds`                         | Admin                                                                     | Read refund history and approval queue.                                                                                                                         |
+| `PATCH /refunds/:refundId/decision`    | Admin                                                                     | Approve/process or reject pending refund. Processed refunds reduce net allocation; payment rows remain unchanged.                                               |
+| `GET /tax-configurations`              | Admin/Employee with `finance:read` or `invoices:create`                   | List active configurable rate/mode entries.                                                                                                                     |
+| `POST /tax-configurations`             | Admin                                                                     | Configure generic inclusive/exclusive rate in basis points. This does not certify GST compliance.                                                               |
 
 Invoice numbering uses an atomic Asia/Kolkata monthly counter. Payment idempotency keys are unique;
 reusing a key with different request data returns conflict. Financial writes use MongoDB transactions.
+Invoices snapshot customer contact/address and each catalogue item's name, description, unit price,
+line discount, and tax configuration. Tax is optional and never presumed; configured tax is clearly
+marked pending accountant/client approval until the Business Decision Log is updated. The invoice
+detail screen shares a print-friendly A4 layout, while its print styles keep table headings and rows
+together where possible.
 Expiry/overdue checks run on startup and every five minutes. Tax settings remain subject to the
 accountant/client decisions in the Business Decision Log. Live payment processing is not enabled.
 

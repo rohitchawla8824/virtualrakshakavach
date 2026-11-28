@@ -4,15 +4,23 @@ import { app } from '../src/app.js';
 import { InvoiceModel, PaymentModel } from '../src/modules/finance/finance.model.js';
 import {
   allocateFifo,
+  calculateInvoiceLines,
   canReserveAllocationRefund,
   calculateInvoiceTotals,
   calculateOutstanding,
   planPaymentAllocation,
 } from '../src/modules/finance/finance.calculations.js';
 import { paymentFingerprint } from '../src/modules/finance/finance.service.js';
-import { listInvoices, recordPayment } from '../src/modules/finance/finance.service.js';
+import {
+  createInvoice,
+  issueInvoice,
+  listInvoices,
+  recordPayment,
+  voidInvoice,
+} from '../src/modules/finance/finance.service.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
 import { textPdf } from '../src/modules/finance/finance.pdf.js';
+import { invoicePdf } from '../src/modules/finance/invoice.pdf.js';
 import {
   recordPaymentSchema,
   createInvoiceSchema,
@@ -45,6 +53,33 @@ describe('financial calculations and safeguards', () => {
     expect(next.allocations[0].amountPaise).toBe(6_000);
     expect(calculateOutstanding(10_000, [first, next.allocations[0].amountPaise])).toBe(0);
   });
+  it('calculates item discounts and mixed configurable tax rates with integer paise', () => {
+    expect(
+      calculateInvoiceLines([
+        {
+          quantity: 2,
+          unitPricePaise: 1_001,
+          discountPaise: 1,
+          taxRateBps: 1_000,
+          taxMode: 'EXCLUSIVE',
+        },
+        { quantity: 1, unitPricePaise: 1_000 },
+      ]),
+    ).toMatchObject({
+      subtotalPaise: 3_002,
+      discountPaise: 1,
+      taxablePaise: 3_001,
+      taxPaise: 200,
+      totalPaise: 3_201,
+      lines: [
+        { subtotalPaise: 2_002, discountPaise: 1, taxPaise: 200, totalPaise: 2_201 },
+        { subtotalPaise: 1_000, taxPaise: 0, totalPaise: 1_000 },
+      ],
+    });
+    expect(() =>
+      calculateInvoiceLines([{ quantity: 2, unitPricePaise: Number.MAX_SAFE_INTEGER }]),
+    ).toThrow();
+  });
   it('keeps excess payment as customer advance', () =>
     expect(allocateFifo(15_000, open)).toEqual({
       allocations: [{ invoiceId: 'a', amountPaise: 10_000 }],
@@ -61,6 +96,35 @@ describe('financial calculations and safeguards', () => {
     expect(canReserveAllocationRefund(5_000, 1_500, 3_500)).toBe(true);
     expect(canReserveAllocationRefund(5_000, 1_500, 3_501)).toBe(false);
     expect(canReserveAllocationRefund(5_000, 0, 5_001)).toBe(false);
+  });
+  it('renders a branded A4 invoice with repeated table headers across pages', () => {
+    const pdf = invoicePdf({
+      invoiceNumber: 'VRK-202611-000001',
+      status: 'ISSUED',
+      issuedAt: new Date('2026-11-01T00:00:00.000Z'),
+      dueAt: new Date('2026-11-10T00:00:00.000Z'),
+      subtotalPaise: 10_000,
+      discountPaise: 500,
+      taxablePaise: 9_500,
+      taxPaise: 0,
+      totalPaise: 9_500,
+      paidPaise: 2_500,
+      outstandingPaise: 7_000,
+      paymentStatus: 'PARTIALLY_PAID',
+      customerSnapshot: { displayName: 'Synthetic Invoice Customer' },
+      lines: Array.from({ length: 60 }, (_, index) => ({
+        nameSnapshot: `Service ${index + 1}`,
+        descriptionSnapshot: 'A synthetic item description for invoice pagination testing.',
+        quantity: 1,
+        unitPricePaise: 1_000,
+        lineTotalPaise: 1_000,
+      })),
+    }).toString();
+    expect(pdf).toContain('/MediaBox [0 0 595 842]');
+    expect(pdf).toMatch(/\/Count [3-9]/);
+    expect(pdf.match(/\(Description\) Tj/g)?.length).toBeGreaterThan(1);
+    expect(pdf).toContain('(PAYMENT STATUS: PARTIALLY PAID)');
+    expect(pdf).toContain('(Authorized signature)');
   });
   it('rejects over-allocation and invalid duplicate invoice allocations', () => {
     expect(() =>
@@ -117,6 +181,22 @@ describe('financial calculations and safeguards', () => {
         unitPricePaise: 1,
       }).success,
     ).toBe(false);
+    expect(
+      createInvoiceSchema.safeParse({
+        customerId: '665f00000000000000000001',
+        dueAt: '2025-01-01T00:00:00Z',
+        issuedAt: '2024-12-31T00:00:00Z',
+        lines: [
+          {
+            productId: '665f00000000000000000002',
+            quantity: 1,
+            unitPricePaise: 10_000,
+            discountPaise: 200,
+          },
+        ],
+        action: 'DRAFT',
+      }).success,
+    ).toBe(true);
   });
   it('fingerprints retries consistently and detects changed duplicate request data', () => {
     const input = {
@@ -150,6 +230,7 @@ describe('financial calculations and safeguards', () => {
 
   it('denies employee finance history and payment recording without explicit permissions', async () => {
     const invoiceFind = vi.spyOn(InvoiceModel, 'find');
+    const invoiceFindById = vi.spyOn(InvoiceModel, 'findById');
     const paymentCreate = vi.spyOn(PaymentModel, 'create');
     await expect(
       listInvoices(employeeWithoutFinance, { page: 1, limit: 20 }),
@@ -166,9 +247,32 @@ describe('financial calculations and safeguards', () => {
         employeeWithoutFinance,
       ),
     ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+    await expect(
+      createInvoice(
+        {
+          customerId: '665f00000000000000000012',
+          dueAt: '2026-11-28T00:00:00.000Z',
+          lines: [{ productId: '665f00000000000000000013', quantity: 1 }],
+          discountPaise: 0,
+        },
+        employeeWithoutFinance,
+      ),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+    await expect(issueInvoice('not-an-id', employeeWithoutFinance)).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'FORBIDDEN',
+    });
+    await expect(
+      voidInvoice('not-an-id', 'Not authorized', employeeWithoutFinance),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'FORBIDDEN',
+    });
     expect(invoiceFind).not.toHaveBeenCalled();
+    expect(invoiceFindById).not.toHaveBeenCalled();
     expect(paymentCreate).not.toHaveBeenCalled();
     invoiceFind.mockRestore();
+    invoiceFindById.mockRestore();
     paymentCreate.mockRestore();
   });
 });

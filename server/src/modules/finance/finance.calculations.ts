@@ -4,6 +4,20 @@ export type InvoiceTotals = {
   taxPaise: number;
   totalPaise: number;
 };
+export type InvoiceLineInput = {
+  quantity: number;
+  unitPricePaise: number;
+  discountPaise?: number;
+  taxRateBps?: number;
+  taxMode?: 'EXCLUSIVE' | 'INCLUSIVE';
+};
+export type CalculatedInvoiceLine = InvoiceLineInput & {
+  subtotalPaise: number;
+  discountPaise: number;
+  taxablePaise: number;
+  taxPaise: number;
+  totalPaise: number;
+};
 function safe(value: bigint) {
   if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
     throw new RangeError('Financial amount is outside the supported range.');
@@ -47,6 +61,56 @@ export function calculateInvoiceTotals(
     discountPaise,
     taxPaise: safe(tax),
     totalPaise: safe(mode === 'INCLUSIVE' ? net : net + tax),
+  };
+}
+export function calculateInvoiceLines(lines: InvoiceLineInput[]) {
+  if (!lines.length) throw new RangeError('An invoice must contain at least one line.');
+  const calculated: CalculatedInvoiceLine[] = lines.map((line) => {
+    const { quantity, unitPricePaise } = line;
+    const discountPaise = line.discountPaise ?? 0;
+    const rateBps = line.taxRateBps ?? 0;
+    if (
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      !Number.isSafeInteger(unitPricePaise) ||
+      unitPricePaise < 0 ||
+      !Number.isSafeInteger(discountPaise) ||
+      discountPaise < 0 ||
+      !Number.isSafeInteger(rateBps) ||
+      rateBps < 0 ||
+      rateBps > 10_000
+    )
+      throw new RangeError('Invoice line values must be valid non-negative integers.');
+    const subtotal = BigInt(quantity) * BigInt(unitPricePaise);
+    if (subtotal > BigInt(Number.MAX_SAFE_INTEGER) || BigInt(discountPaise) > subtotal)
+      throw new RangeError('Invoice line amount or discount is outside the supported range.');
+    const totals = calculateInvoiceTotals(
+      Number(subtotal),
+      discountPaise,
+      rateBps,
+      line.taxMode ?? 'EXCLUSIVE',
+    );
+    return {
+      ...line,
+      subtotalPaise: Number(subtotal),
+      discountPaise,
+      taxablePaise: Number(subtotal) - discountPaise,
+      taxPaise: totals.taxPaise,
+      totalPaise: totals.totalPaise,
+    };
+  });
+  const sum = (key: 'subtotalPaise' | 'discountPaise' | 'taxPaise' | 'totalPaise') =>
+    safe(calculated.reduce((total, line) => total + BigInt(line[key]), 0n));
+  const taxablePaise = safe(
+    calculated.reduce((total, line) => total + BigInt(line.taxablePaise), 0n),
+  );
+  return {
+    lines: calculated,
+    subtotalPaise: sum('subtotalPaise'),
+    discountPaise: sum('discountPaise'),
+    taxablePaise,
+    taxPaise: sum('taxPaise'),
+    totalPaise: sum('totalPaise'),
   };
 }
 export function calculateOutstanding(

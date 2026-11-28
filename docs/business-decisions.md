@@ -22,16 +22,18 @@ common practice. Record future approvals here with date, owner, and affected mod
 
 ## Pending decisions and module dependencies
 
-| Pending decision                                                                                           | Owner to confirm  | Blocked or conditional modules                                         |
-| ---------------------------------------------------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------- |
-| GST applicability, rates, tax rules, inclusive/exclusive calculation details, and compliant invoice format | Client/accountant | Tax calculations, tax invoice rendering, invoice tax labels and totals |
-| Live Razorpay credentials, account ownership, activation approval and production webhook configuration     | Client            | Live payment mode and production collection; sandbox work may proceed  |
-| SMS/WhatsApp provider, templates, consent and cost approval                                                | Client            | SMS/WhatsApp delivery; in-app/email may proceed                        |
+| Pending decision                                                                                                             | Owner to confirm  | Blocked or conditional modules                                                                                  |
+| ---------------------------------------------------------------------------------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| Business invoice profile: registered business name, address, contact details, payment instructions, and any applicable GSTIN | Client            | Completion of branded business identity details; GSTIN remains omitted unless supplied and confirmed applicable |
+| GST applicability, rates, tax rules, inclusive/exclusive calculation details, and compliant invoice format                   | Client/accountant | Tax calculations, tax invoice rendering, invoice tax labels and totals                                          |
+| Live Razorpay credentials, account ownership, activation approval and production webhook configuration                       | Client            | Live payment mode and production collection; sandbox work may proceed                                           |
+| SMS/WhatsApp provider, templates, consent and cost approval                                                                  | Client            | SMS/WhatsApp delivery; in-app/email may proceed                                                                 |
 
 ## Rules for handling unresolved items
 
 - Keep affected capabilities disabled or explicitly configurable until approval is documented.
 - Do not encode placeholder tax rates as defaults or present sandbox payments as real collections.
+- Do not invent business address, contact details, or GSTIN; invoices must state when business contact details are not configured.
 - When a pending decision is approved, record the chosen rule, approver, and date here before
   implementation; update the architecture and API docs if contracts change.
 - Customer email invitations were approved on 2026-11-15 and superseded on 2026-11-26 by staff-set

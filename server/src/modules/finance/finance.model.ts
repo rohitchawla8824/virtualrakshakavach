@@ -2,10 +2,33 @@ import { model, Schema } from 'mongoose';
 
 const invoiceLineSchema = new Schema(
   {
+    catalogueItemIdSnapshot: { type: Schema.Types.ObjectId },
     nameSnapshot: { type: String, required: true, maxlength: 160 },
+    descriptionSnapshot: { type: String, trim: true, maxlength: 2_000 },
     quantity: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
     unitPricePaise: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+    subtotalPaise: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+      default: 0,
+    },
+    discountPaise: { type: Number, min: 0, validate: Number.isSafeInteger, default: 0 },
+    taxLabel: { type: String, trim: true, maxlength: 80 },
+    taxRateBps: { type: Number, min: 0, max: 10_000, validate: Number.isSafeInteger, default: 0 },
+    taxMode: { type: String, enum: ['EXCLUSIVE', 'INCLUSIVE'] },
+    taxPaise: { type: Number, min: 0, validate: Number.isSafeInteger, default: 0 },
     lineTotalPaise: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+  },
+  { _id: false },
+);
+const invoiceCustomerSnapshotSchema = new Schema(
+  {
+    displayName: { type: String, required: true, trim: true, maxlength: 160 },
+    email: { type: String, trim: true, lowercase: true, maxlength: 254 },
+    phone: { type: String, trim: true, maxlength: 32 },
+    address: { type: String, trim: true, maxlength: 1_000 },
   },
   { _id: false },
 );
@@ -13,10 +36,18 @@ const invoiceSchema = new Schema(
   {
     invoiceNumber: { type: String, required: true, trim: true, maxlength: 64 },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
+    customerSnapshot: { type: invoiceCustomerSnapshotSchema },
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription' },
     sourceKey: { type: String, trim: true, maxlength: 128 },
     discountPaise: { type: Number, min: 0, validate: Number.isSafeInteger, default: 0 },
+    notes: { type: String, trim: true, maxlength: 2_000 },
+    paymentTerms: { type: String, trim: true, maxlength: 1_000 },
+    paymentInstructions: { type: String, trim: true, maxlength: 1_000 },
+    cancellationReason: { type: String, trim: true, maxlength: 500 },
+    cancelledAt: { type: Date },
+    cancelledByUserId: { type: Schema.Types.ObjectId, ref: 'User' },
     subtotalPaise: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+    taxablePaise: { type: Number, min: 0, validate: Number.isSafeInteger },
     taxLabel: { type: String, trim: true, maxlength: 80 },
     taxRateBps: { type: Number, min: 0, max: 10_000, validate: Number.isSafeInteger, default: 0 },
     taxMode: { type: String, enum: ['EXCLUSIVE', 'INCLUSIVE'] },
@@ -57,6 +88,7 @@ const invoiceSchema = new Schema(
 invoiceSchema.index({ invoiceNumber: 1 }, { unique: true, name: 'invoices_number_unique' });
 invoiceSchema.index({ customerId: 1, issuedAt: -1 }, { name: 'invoices_customer_issued' });
 invoiceSchema.index({ status: 1, dueAt: 1 }, { name: 'invoices_status_due' });
+invoiceSchema.index({ issuedAt: -1, status: 1 }, { name: 'invoices_issued_status' });
 invoiceSchema.index(
   { sourceKey: 1 },
   { unique: true, sparse: true, name: 'invoices_source_key_unique' },

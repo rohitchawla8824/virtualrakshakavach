@@ -3,19 +3,47 @@ export type Invoice = {
   id: string;
   invoiceNumber: string;
   customerId: string;
+  customerSnapshot?: {
+    displayName?: string;
+    email?: string;
+    phone?: string;
+    address?: string;
+  };
   lines: Array<{
+    productId?: string;
     nameSnapshot: string;
+    descriptionSnapshot?: string;
     quantity: number;
     unitPricePaise: number;
+    subtotalPaise?: number;
+    discountPaise?: number;
+    taxLabel?: string;
+    taxRateBps?: number;
+    taxPaise?: number;
     lineTotalPaise: number;
   }>;
   subtotalPaise: number;
   discountPaise: number;
+  taxablePaise?: number;
   taxPaise: number;
   totalPaise: number;
   status: string;
   issuedAt: string;
   dueAt: string;
+  paidPaise?: number;
+  outstandingPaise?: number;
+  paymentStatus?: string;
+  paymentTerms?: string;
+  paymentInstructions?: string;
+  notes?: string;
+  taxConfigurationStatus?: string;
+  taxLabel?: string;
+  paymentHistory?: Array<{
+    id: string;
+    amountPaise: number;
+    createdAt: string;
+    paymentId: Payment | string;
+  }>;
 };
 export type Payment = {
   id: string;
@@ -24,13 +52,29 @@ export type Payment = {
   method: string;
   status: string;
   reference?: string;
+  receivedAt?: string;
   createdAt: string;
 };
+type InvoiceListResponse = {
+  items: Invoice[];
+  pagination: { page: number; limit: number; total: number; pages: number };
+};
 export const fetchInvoices = () =>
-  authenticatedApiRequest<{
-    items: Invoice[];
-    pagination: { page: number; limit: number; total: number; pages: number };
-  }>('/invoices?limit=100');
+  authenticatedApiRequest<InvoiceListResponse>('/invoices?limit=100');
+export const fetchFilteredInvoices = (params: URLSearchParams) =>
+  authenticatedApiRequest<InvoiceListResponse>(`/invoices?${params.toString()}`);
+export const fetchInvoice = (id: string) =>
+  authenticatedApiRequest<{ invoice: Invoice }>(`/invoices/${id}`);
+export const issueInvoice = (id: string) =>
+  authenticatedApiRequest<{ invoice: Invoice }>(`/invoices/${id}/issue`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+export const voidInvoice = (id: string, reason: string) =>
+  authenticatedApiRequest<{ invoice: Invoice }>(`/invoices/${id}/void`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
 export const fetchPayments = () =>
   authenticatedApiRequest<{ items: Payment[] }>('/payments?limit=100');
 export const fetchPaymentDetails = (id: string) =>

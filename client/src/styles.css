@@ -158,9 +158,7 @@ select:focus-visible {
 }
 .welcome-screen {
   position: relative;
-  background:
-    radial-gradient(circle at 50% 42%, rgba(200, 16, 46, 0.2), transparent 38%),
-    #080808;
+  background: radial-gradient(circle at 50% 42%, rgba(200, 16, 46, 0.2), transparent 38%), #080808;
 }
 .welcome-orb {
   position: absolute;
@@ -168,7 +166,9 @@ select:focus-visible {
   aspect-ratio: 1;
   border: 1px solid rgba(255, 255, 255, 0.05);
   border-radius: 50%;
-  box-shadow: 0 0 0 52px rgba(255, 255, 255, 0.015), 0 0 0 104px rgba(255, 255, 255, 0.01);
+  box-shadow:
+    0 0 0 52px rgba(255, 255, 255, 0.015),
+    0 0 0 104px rgba(255, 255, 255, 0.01);
   animation: welcome-pulse 2.4s ease-out infinite;
 }
 @keyframes welcome-pulse {
@@ -217,6 +217,58 @@ select:focus-visible {
 .dark .app-surface aside,
 .dark .app-surface .bg-white {
   background-color: #161616;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  html,
+  body {
+    width: 100%;
+    min-width: 0;
+    background: #fff !important;
+  }
+  body * {
+    visibility: hidden !important;
+  }
+  .invoice-sheet,
+  .invoice-sheet * {
+    visibility: visible !important;
+  }
+  .invoice-sheet {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    color: #111;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .invoice-table-wrap {
+    overflow: visible;
+  }
+  .invoice-items {
+    min-width: 0;
+    font-size: 8pt;
+  }
+  .invoice-items thead {
+    display: table-header-group;
+  }
+  .invoice-items tr,
+  .invoice-summary,
+  .invoice-terms,
+  .invoice-signature {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }
 .dark .app-surface .text-navy,
 .dark .app-surface .text-slate-900,
