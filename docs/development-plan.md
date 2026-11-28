@@ -28,10 +28,12 @@ look real.
 Phase 1 established the client shell and API health endpoint. Phase 2 added the branded UI foundation
 and explicitly labelled development-only sample presentation data. Phase 3 added MongoDB connection
 infrastructure, schemas/indexes, validation, and API hardening. Phase 4 added session authentication
-and authorization. Phase 5 includes customer management APIs, employee assignment
-scoping, customer self-service, financial-history read views, permission-aware customer actions, and
-staff-created customer and admin-created employee accounts with hashed temporary passwords and
-required first-login password changes. Any employee may create customers; only admins may archive them.
+and authorization. Phase 5 includes customer management APIs, employee assignment scoping, customer self-service,
+financial-history read views, permission-aware customer actions, and staff-created customer records
+with immutable generated Customer IDs and optional contact emails. New customer records do not
+receive login accounts; already-linked customer portals remain available. Admin-created employee
+accounts use hashed temporary passwords and required first-login password changes. Any employee may
+create customers; only admins may archive them.
 Phase 6 adds catalogue models, permission-checked APIs, product/category audit history, invoice
 snapshot protection, and responsive catalogue screens. Phase 7 adds plans, customer periods, renewal
 and cancellation history, invoice association, expiry reconciliation and deduplicated in-app expiry

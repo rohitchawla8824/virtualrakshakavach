@@ -4,7 +4,9 @@ export type Invoice = {
   invoiceNumber: string;
   customerId: string;
   customerSnapshot?: {
+    customerNumber?: string;
     displayName?: string;
+    shopName?: string;
     email?: string;
     phone?: string;
     address?: string;

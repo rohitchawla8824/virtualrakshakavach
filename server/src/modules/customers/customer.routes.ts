@@ -23,6 +23,7 @@ import {
   emailChangeSchema,
   relatedListQuerySchema,
   updateCustomerSchema,
+  updateOwnCustomerSchema,
 } from './customer.schemas.js';
 import { authenticateUser, requireCsrf } from '../auth/auth.middleware.js';
 
@@ -56,7 +57,7 @@ customerRouter.get(
 customerRouter.patch(
   '/me',
   requireCsrf,
-  validateRequest({ body: updateCustomerSchema }),
+  validateRequest({ body: updateOwnCustomerSchema }),
   updateOwnCustomerController,
 );
 customerRouter.post(

@@ -3,8 +3,12 @@ import { authenticatedApiRequest } from '@/features/auth/auth-api';
 export type EmployeeOption = { id: string; displayName: string; status: string };
 export type CustomerRecord = {
   id: string;
+  customerNumber?: string;
   displayName: string;
+  shopName?: string;
+  shopAddress?: string;
   email?: string;
+  hasLogin?: boolean;
   phone?: string;
   status: 'ACTIVE' | 'INACTIVE';
   assignedEmployeeIds?: (EmployeeOption | string)[];
@@ -86,15 +90,16 @@ export function fetchAssignableEmployees() {
 
 export function createCustomer(input: {
   displayName: string;
-  email: string;
+  shopName?: string;
+  shopAddress?: string;
+  email?: string;
   phone?: string;
-  temporaryPassword: string;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
 }) {
   return authenticatedApiRequest<{
     customerId: string;
-    email: string;
+    email?: string;
   }>('/customers', { method: 'POST', body: JSON.stringify(input) });
 }
 
@@ -102,6 +107,9 @@ export function updateCustomer(
   customerId: string,
   input: {
     displayName?: string;
+    shopName?: string | null;
+    shopAddress?: string | null;
+    email?: string | null;
     phone?: string | null;
     assignedEmployeeIds?: string[];
     primaryEmployeeId?: string | null;

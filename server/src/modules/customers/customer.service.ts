@@ -1,9 +1,9 @@
 import { Types } from 'mongoose';
-import { hashPassword } from '../auth/auth.crypto.js';
 import { AuthError } from '../auth/auth.errors.js';
 import { requestEmailChange } from '../auth/auth.service.js';
 import type { AuthContext } from '../auth/auth.types.js';
 import {
+  CustomerCounterModel,
   CustomerModel,
   EmployeeModel,
   AuthSessionModel,
@@ -15,15 +15,19 @@ import { SubscriptionModel } from '../subscriptions/subscription.model.js';
 
 type CustomerCreateInput = {
   displayName: string;
-  email: string;
+  shopName?: string;
+  shopAddress?: string;
+  email?: string;
   phone?: string;
-  temporaryPassword: string;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
 };
 
 type CustomerUpdateInput = {
   displayName?: string;
+  shopName?: string | null;
+  shopAddress?: string | null;
+  email?: string | null;
   phone?: string | null;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string | null;
@@ -54,6 +58,33 @@ function refString(value: unknown): string {
 
 function requireEmployeePermission(auth: AuthContext, permission: string) {
   if (auth.role === 'EMPLOYEE' && !auth.permissions.includes(permission)) throw forbidden();
+}
+
+const customerCounterId = 'customer-number';
+
+async function nextCustomerNumber() {
+  try {
+    await CustomerCounterModel.updateOne(
+      { _id: customerCounterId },
+      { $setOnInsert: { value: 0 } },
+      { upsert: true },
+    );
+  } catch (error) {
+    if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 11000))
+      throw error;
+  }
+  const counter = await CustomerCounterModel.findOneAndUpdate(
+    { _id: customerCounterId },
+    { $inc: { value: 1 } },
+    { returnDocument: 'after' },
+  );
+  if (!counter || !Number.isSafeInteger(counter.value) || counter.value < 1)
+    throw new Error('Customer ID sequence is unavailable.');
+  return `VRK${String(counter.value).padStart(6, '0')}`;
+}
+
+function isDuplicateKeyError(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
 }
 
 function assertPaiseTotal(values: number[]) {
@@ -160,12 +191,19 @@ export async function listCustomers(
   }
   if (query.q) {
     const term = new RegExp(escapeRegex(query.q), 'i');
-    filter.$or = [{ displayName: term }, { email: term }, { phone: term }];
+    filter.$or = [
+      { customerNumber: term },
+      { displayName: term },
+      { shopName: term },
+      { shopAddress: term },
+      { email: term },
+      { phone: term },
+    ];
   }
   const [items, total] = await Promise.all([
     CustomerModel.find(filter)
       .select(
-        'displayName email phone assignedEmployeeIds primaryEmployeeId status createdAt updatedAt',
+        'customerNumber userId displayName shopName shopAddress email phone assignedEmployeeIds primaryEmployeeId status createdAt updatedAt',
       )
       .populate('assignedEmployeeIds', 'displayName status')
       .populate('primaryEmployeeId', 'displayName status')
@@ -191,17 +229,7 @@ export async function getOwnCustomer(auth: AuthContext) {
 
 export async function createCustomer(input: CustomerCreateInput, auth: AuthContext) {
   if (auth.role === 'CUSTOMER') throw forbidden();
-  const email = input.email.trim().toLowerCase();
-  const [existingUser, existingCustomer] = await Promise.all([
-    UserModel.exists({ email }),
-    CustomerModel.exists({ email }),
-  ]);
-  if (existingUser || existingCustomer)
-    throw new AuthError(
-      409,
-      'CUSTOMER_EXISTS',
-      'A customer profile already uses this email address.',
-    );
+  const email = input.email?.trim().toLowerCase() || undefined;
 
   let assignedEmployeeIds = input.assignedEmployeeIds ?? [];
   let primaryEmployeeId = input.primaryEmployeeId;
@@ -215,39 +243,43 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
     primaryEmployeeId = validated.primaryEmployeeId;
   }
 
-  const passwordHash = await hashPassword(input.temporaryPassword);
-  let userId: Types.ObjectId | undefined;
   let customerId: Types.ObjectId | undefined;
+  let allocatedCustomerNumber: string | undefined;
+  let createdEmail: string | undefined;
   try {
-    const user = await UserModel.create({
-      email,
-      passwordHash,
-      role: 'CUSTOMER',
-      status: 'INVITED',
-      mustChangePassword: true,
-    });
-    userId = user._id;
-    const customer = await CustomerModel.create({
-      userId: user._id,
-      displayName: input.displayName,
-      email,
-      phone: input.phone,
-      assignedEmployeeIds,
-      primaryEmployeeId,
-    });
-    customerId = customer._id;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const customerNumber = await nextCustomerNumber();
+      try {
+        const customer = await CustomerModel.create({
+          customerNumber,
+          displayName: input.displayName,
+          shopName: input.shopName,
+          shopAddress: input.shopAddress,
+          email,
+          phone: input.phone,
+          assignedEmployeeIds,
+          primaryEmployeeId,
+        });
+        customerId = customer._id;
+        allocatedCustomerNumber = customerNumber;
+        createdEmail = customer.email ?? undefined;
+        break;
+      } catch (error) {
+        if (!isDuplicateKeyError(error) || attempt === 2) throw error;
+      }
+    }
+    if (!customerId || !allocatedCustomerNumber)
+      throw new Error('Customer profile could not be created.');
     await AuditLogModel.create({
       actorUserId: auth.userId,
       action: 'CUSTOMER_CREATED',
       entityType: 'Customer',
-      entityId: customer._id,
+      entityId: customerId,
+      metadata: { customerNumber: allocatedCustomerNumber },
     });
-    user.status = 'ACTIVE';
-    await user.save();
-    return { customerId: customer.id, email: user.email };
+    return { customerId: allocatedCustomerNumber, email: createdEmail };
   } catch (error) {
     await Promise.all([
-      ...(userId ? [UserModel.deleteOne({ _id: userId })] : []),
       ...(customerId
         ? [
             CustomerModel.deleteOne({ _id: customerId }),
@@ -260,11 +292,11 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
           ]
         : []),
     ]);
-    if (error && typeof error === 'object' && 'code' in error && error.code === 11000)
+    if (isDuplicateKeyError(error))
       throw new AuthError(
-        409,
-        'CUSTOMER_EXISTS',
-        'A customer profile already uses this email address.',
+        500,
+        'CUSTOMER_ID_CONFLICT',
+        'A unique customer ID could not be allocated. Please retry.',
       );
     throw error;
   }
@@ -284,6 +316,24 @@ export async function updateCustomer(
   const update: Record<string, unknown> = {};
   const unset: Record<string, ''> = {};
   if (input.displayName !== undefined) update.displayName = input.displayName;
+  if (input.email !== undefined) {
+    if (current.userId)
+      throw new AuthError(
+        409,
+        'EMAIL_CHANGE_REQUIRES_CONFIRMATION',
+        'A login email can only be changed through email confirmation.',
+      );
+    if (input.email === null) unset.email = '';
+    else update.email = input.email.trim().toLowerCase();
+  }
+  if (input.shopName !== undefined) {
+    if (input.shopName === null) unset.shopName = '';
+    else update.shopName = input.shopName;
+  }
+  if (input.shopAddress !== undefined) {
+    if (input.shopAddress === null) unset.shopAddress = '';
+    else update.shopAddress = input.shopAddress;
+  }
   if (input.phone !== undefined) {
     if (input.phone === null) unset.phone = '';
     else update.phone = input.phone;
@@ -321,14 +371,21 @@ export async function updateCustomer(
     action: 'CUSTOMER_UPDATED',
     entityType: 'Customer',
     entityId: customer._id,
-    metadata: { fields: Object.keys(update) },
+    metadata: { fields: [...Object.keys(update), ...Object.keys(unset)] },
   });
   return customer;
 }
 
 export async function updateOwnCustomer(input: CustomerUpdateInput, auth: AuthContext) {
   if (auth.role !== 'CUSTOMER' || !auth.customerId) throw forbidden();
-  if ('assignedEmployeeIds' in input || 'primaryEmployeeId' in input) throw forbidden();
+  if (
+    'assignedEmployeeIds' in input ||
+    'primaryEmployeeId' in input ||
+    'shopName' in input ||
+    'shopAddress' in input ||
+    'email' in input
+  )
+    throw forbidden();
   const update: Record<string, unknown> = {};
   const unset: Record<string, ''> = {};
   if (input.displayName !== undefined) update.displayName = input.displayName;
@@ -344,7 +401,7 @@ export async function updateOwnCustomer(input: CustomerUpdateInput, auth: AuthCo
     change,
     { returnDocument: 'after', runValidators: true },
   )
-    .select('displayName email phone status')
+    .select('_id userId customerNumber displayName shopName shopAddress email phone status')
     .lean();
   if (!customer) throw notFound();
   await AuditLogModel.create({

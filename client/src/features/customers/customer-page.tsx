@@ -43,10 +43,10 @@ import {
 type WorkspaceRole = 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER';
 type CustomerFormValues = {
   displayName: string;
+  shopName: string;
+  shopAddress: string;
   email: string;
   phone: string;
-  temporaryPassword: string;
-  passwordConfirmation: string;
   assignedEmployeeIds: string[];
   primaryEmployeeId: string;
 };
@@ -96,10 +96,10 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
   const isAdmin = role === 'ADMIN';
   const isCreate = !customer;
   const [displayName, setDisplayName] = useState(customer?.displayName ?? '');
+  const [shopName, setShopName] = useState(customer?.shopName ?? '');
+  const [shopAddress, setShopAddress] = useState(customer?.shopAddress ?? '');
   const [email, setEmail] = useState(customer?.email ?? '');
   const [phone, setPhone] = useState(customer?.phone ?? '');
-  const [temporaryPassword, setTemporaryPassword] = useState('');
-  const [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [assignedEmployeeIds, setAssignedEmployeeIds] = useState(
     customer?.assignedEmployeeIds?.map(employeeId) ?? [],
   );
@@ -116,20 +116,16 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isCreate && temporaryPassword !== passwordConfirmation) {
-      setError('Temporary passwords do not match.');
-      return;
-    }
     setSaving(true);
     setError('');
     try {
       await onSave(
         {
           displayName,
+          shopName,
+          shopAddress,
           email,
           phone,
-          temporaryPassword,
-          passwordConfirmation,
           assignedEmployeeIds,
           primaryEmployeeId,
         },
@@ -169,8 +165,10 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
             </h2>
             <p className="mt-1 text-sm text-slate-500">
               {isCreate
-                ? 'Set a temporary login password. The customer must change it at first sign-in.'
-                : 'Email changes take effect after confirmation at the new address.'}
+                ? 'Customer login is not enabled for new customer records. Email is optional for future notifications.'
+                : customer?.hasLogin
+                  ? 'Login email changes take effect after confirmation at the new address.'
+                  : 'Email is an optional contact address for this customer record.'}
             </p>
           </div>
           <button
@@ -195,8 +193,9 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
             type="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            required
+            required={customer?.hasLogin === true}
             maxLength={254}
+            placeholder="Optional"
           />
           <Field
             label="Phone (optional)"
@@ -205,36 +204,29 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
             onChange={(event) => setPhone(event.target.value)}
             maxLength={32}
           />
+          {role !== 'CUSTOMER' && (
+            <>
+              <Field
+                label="Shop name (optional)"
+                value={shopName}
+                onChange={(event) => setShopName(event.target.value)}
+                placeholder="Enter shop/business name"
+                maxLength={160}
+              />
+              <label className="block space-y-1.5 text-sm font-medium text-slate-700 sm:col-span-2">
+                Shop address (optional)
+                <textarea
+                  className="field min-h-24 w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm"
+                  value={shopAddress}
+                  onChange={(event) => setShopAddress(event.target.value)}
+                  placeholder="Enter complete shop address"
+                  maxLength={1_000}
+                  rows={3}
+                />
+              </label>
+            </>
+          )}
         </div>
-        {isCreate && (
-          <>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <Field
-                label="Temporary password"
-                type="password"
-                autoComplete="new-password"
-                value={temporaryPassword}
-                onChange={(event) => setTemporaryPassword(event.target.value)}
-                minLength={12}
-                maxLength={72}
-                required
-              />
-              <Field
-                label="Confirm temporary password"
-                type="password"
-                autoComplete="new-password"
-                value={passwordConfirmation}
-                onChange={(event) => setPasswordConfirmation(event.target.value)}
-                minLength={12}
-                maxLength={72}
-                required
-              />
-            </div>
-            <p className="mt-2 text-xs text-slate-500">
-              Use at least 12 characters. Share the temporary password securely.
-            </p>
-          </>
-        )}
         {isAdmin && (
           <div className="mt-5 rounded-xl border border-slate-200 p-4">
             <h3 className="text-sm font-semibold text-slate-800">Employee assignments</h3>
@@ -314,7 +306,7 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
             Cancel
           </Button>
           <Button type="submit" disabled={saving}>
-            {saving ? 'Saving…' : isCreate ? 'Create customer account' : 'Save changes'}
+            {saving ? 'Saving…' : isCreate ? 'Create customer' : 'Save changes'}
           </Button>
         </div>
       </form>
@@ -466,8 +458,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     if (!customer) {
       const created = await createCustomer({
         displayName: values.displayName,
-        email: values.email,
-        temporaryPassword: values.temporaryPassword,
+        ...(values.email.trim() ? { email: values.email.trim() } : {}),
+        ...(values.shopName.trim() ? { shopName: values.shopName.trim() } : {}),
+        ...(values.shopAddress.trim() ? { shopAddress: values.shopAddress.trim() } : {}),
         ...(values.phone ? { phone: values.phone } : {}),
         ...(role === 'ADMIN'
           ? {
@@ -476,10 +469,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
             }
           : {}),
       });
-      show(
-        `Customer account created for ${created.email}. Share the temporary password securely and ask them to change it at first sign-in.`,
-        'success',
-      );
+      show(`Customer ${created.customerId} created.`, 'success');
       setEditorOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['customers'] });
       return;
@@ -492,6 +482,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     } else {
       await updateCustomer(customer.id, {
         displayName: values.displayName,
+        shopName: values.shopName.trim() || null,
+        shopAddress: values.shopAddress.trim() || null,
+        ...(!customer.hasLogin ? { email: values.email.trim() || null } : {}),
         phone: values.phone || null,
         ...(role === 'ADMIN'
           ? {
@@ -500,10 +493,11 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
             }
           : {}),
       });
-      if (changedEmail) await requestCustomerEmailChange(customer.id, values.email);
+      if (customer.hasLogin && changedEmail)
+        await requestCustomerEmailChange(customer.id, values.email);
     }
     show(
-      changedEmail
+      changedEmail && (ownPortal || customer.hasLogin)
         ? 'Profile saved. Confirm the email change using the link sent to the new address.'
         : 'Customer profile updated.',
       'success',
@@ -569,7 +563,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                         setSearch(event.target.value);
                         setPage(1);
                       }}
-                      placeholder="Search name, email or phone"
+                      placeholder="Customer ID, name, shop, address, email or phone"
                       className="w-full bg-transparent text-sm outline-none sm:w-64"
                     />
                   </label>
@@ -630,9 +624,22 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                           <tr key={customer.id} className="hover:bg-slate-50/70">
                             <td className="px-5 py-4">
                               <p className="font-semibold text-slate-900">{customer.displayName}</p>
+                              <p className="mt-0.5 text-xs font-medium text-[#C8102E]">
+                                ID: {customer.customerNumber ?? 'pending backfill'}
+                              </p>
                               <p className="mt-0.5 text-xs text-slate-500">
                                 {customer.email ?? 'No email'}
                               </p>
+                              {customer.shopName && (
+                                <p className="mt-1 text-xs text-slate-600">
+                                  Shop: {customer.shopName}
+                                </p>
+                              )}
+                              {customer.shopAddress && (
+                                <p className="mt-1 max-w-xs truncate text-xs text-slate-500">
+                                  Address: {customer.shopAddress}
+                                </p>
+                              )}
                             </td>
                             <td className="px-5 py-4 text-slate-600">{customer.phone || '—'}</td>
                             <td className="px-5 py-4 text-slate-600">
@@ -695,7 +702,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                   description={
                     search || status !== 'ALL'
                       ? 'Try changing your search or status filter.'
-                      : 'Create a customer to begin managing customer accounts.'
+                      : 'Create a customer record to begin managing customer information.'
                   }
                   action={
                     search || status !== 'ALL' ? (
@@ -744,6 +751,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                         {currentCustomer?.status}
                       </Badge>
                     </div>
+                    <p className="mt-1 text-sm font-semibold text-[#C8102E]">
+                      Customer ID: {currentCustomer?.customerNumber ?? 'Pending backfill'}
+                    </p>
                     <p className="mt-1 flex items-center gap-2 text-sm text-slate-500">
                       <Mail size={15} />
                       {currentCustomer?.email}
@@ -751,6 +761,16 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                     <p className="mt-1 text-sm text-slate-500">
                       {currentCustomer?.phone || 'No phone number'}
                     </p>
+                    {currentCustomer?.shopName && (
+                      <p className="mt-2 text-sm font-medium text-slate-700">
+                        Shop: {currentCustomer.shopName}
+                      </p>
+                    )}
+                    {currentCustomer?.shopAddress && (
+                      <p className="mt-1 whitespace-pre-line text-sm text-slate-500">
+                        {currentCustomer.shopAddress}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="flex gap-2">

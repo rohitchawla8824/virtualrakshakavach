@@ -17,7 +17,9 @@ type InvoicePdfData = {
   outstandingPaise?: number;
   paymentStatus?: string;
   customerSnapshot?: {
+    customerNumber?: string | null;
     displayName?: string | null;
+    shopName?: string | null;
     email?: string | null;
     phone?: string | null;
     address?: string | null;
@@ -124,10 +126,15 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
       text('INVOICE', 38, 744, 20, true, '0.78 0.06 0.18');
       text(`Invoice date  ${date(invoice.issuedAt)}`, 38, 720, 9);
       text(`Due date  ${date(invoice.dueAt)}`, 38, 704, 9);
+      if (invoice.status === 'DRAFT')
+        text('DRAFT - NOT ISSUED', 38, 686, 9, true, '0.78 0.06 0.18');
       text('BILL TO', 330, 744, 8, true, '0.78 0.06 0.18');
-      text(invoice.customerSnapshot?.displayName ?? 'Customer', 330, 727, 10, true);
-      let customerY = 712;
+      if (invoice.customerSnapshot?.customerNumber)
+        text(`Customer ID: ${invoice.customerSnapshot.customerNumber}`, 330, 735, 8, true);
+      text(invoice.customerSnapshot?.displayName ?? 'Customer', 330, 720, 10, true);
+      let customerY = 705;
       for (const value of [
+        invoice.customerSnapshot?.shopName ? `Shop: ${invoice.customerSnapshot.shopName}` : null,
         invoice.customerSnapshot?.address,
         invoice.customerSnapshot?.email,
         invoice.customerSnapshot?.phone,
@@ -137,8 +144,11 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
           customerY -= 11;
         }
       }
-      if (customerY === 712) text('Address and contact not provided', 330, 712, 8);
-      y = 662;
+      if (customerY === 705) {
+        text('Address and contact not provided', 330, 705, 8);
+        customerY -= 11;
+      }
+      y = Math.min(invoice.status === 'DRAFT' ? 642 : 662, customerY - 15);
     } else {
       y = 742;
     }

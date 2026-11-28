@@ -122,6 +122,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const [customerId, setCustomerId] = useState('');
   const [invoiceCustomerId, setInvoiceCustomerId] = useState('');
   const [invoiceCustomerSearch, setInvoiceCustomerSearch] = useState('');
+  const [invoiceBillingAddress, setInvoiceBillingAddress] = useState('');
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [invoiceLines, setInvoiceLines] = useState([
@@ -569,15 +570,13 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                           >
                             View
                           </Link>
-                          {i.status !== 'DRAFT' && (
-                            <a
-                              className="ml-3 font-semibold text-red-700 underline"
-                              href={`/api/v1/invoices/${i.id}/pdf`}
-                              download={`${i.invoiceNumber}.pdf`}
-                            >
-                              PDF
-                            </a>
-                          )}
+                          <a
+                            className="ml-3 font-semibold text-red-700 underline"
+                            href={`/api/v1/invoices/${i.id}/pdf`}
+                            download={`${i.invoiceNumber}.pdf`}
+                          >
+                            PDF
+                          </a>
                           {role === 'CUSTOMER' && !['PAID', 'VOID', 'DRAFT'].includes(i.status) && (
                             <Button
                               className="ml-2"
@@ -800,7 +799,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                     customerId: invoiceCustomerId,
                     issuedAt: new Date(`${invoiceDate}T00:00:00+05:30`).toISOString(),
                     dueAt: new Date(`${dueDate}T23:59:59.999+05:30`).toISOString(),
-                    billingAddress: String(form.get('billingAddress') ?? '').trim() || undefined,
+                    billingAddress: invoiceBillingAddress.trim(),
                     notes: String(form.get('notes') ?? '').trim() || undefined,
                     paymentTerms: String(form.get('paymentTerms') ?? '').trim() || undefined,
                     paymentInstructions:
@@ -821,8 +820,9 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                   onChange={(event) => {
                     setInvoiceCustomerSearch(event.target.value);
                     setInvoiceCustomerId('');
+                    setInvoiceBillingAddress('');
                   }}
-                  placeholder="Search name, email or phone"
+                  placeholder="Customer ID, name, shop, address, email or phone"
                 />
                 <label className="block text-sm">
                   Customer
@@ -834,7 +834,12 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                       const customer = invoiceCustomers.data?.items.find(
                         (item) => item.id === event.target.value,
                       );
-                      if (customer) setInvoiceCustomerSearch(customer.displayName);
+                      if (customer) {
+                        setInvoiceCustomerSearch(customer.displayName);
+                        setInvoiceBillingAddress(customer.shopAddress ?? '');
+                      } else {
+                        setInvoiceBillingAddress('');
+                      }
                     }}
                     required
                   >
@@ -860,7 +865,18 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                   defaultValue={todayInIndia()}
                   required
                 />
-                <Field label="Billing address (optional)" name="billingAddress" />
+                <label className="block space-y-1.5 text-sm font-medium text-slate-700">
+                  Billing address (optional)
+                  <textarea
+                    className="field min-h-24 w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-normal"
+                    name="billingAddress"
+                    value={invoiceBillingAddress}
+                    onChange={(event) => setInvoiceBillingAddress(event.target.value)}
+                    placeholder="Uses the customer's shop address by default"
+                    maxLength={1_000}
+                    rows={3}
+                  />
+                </label>
               </div>
 
               <section className="mt-6">

@@ -11,6 +11,7 @@
     "build:client": "tsc -b client && vite build --config client/vite.config.ts",
     "build:server": "tsc -p server/tsconfig.json",
     "test:server": "vitest run server/tests",
+    "migrate:customer-ids": "tsx server/scripts/backfill-customer-ids.ts",
     "seed:dev": "tsx server/scripts/seed-dev.ts",
     "auth:create-admin": "tsx server/scripts/create-admin.ts",
     "auth:reset-admin": "tsx server/scripts/reset-admin.ts",

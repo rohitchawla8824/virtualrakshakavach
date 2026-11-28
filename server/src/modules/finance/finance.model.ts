@@ -25,7 +25,9 @@ const invoiceLineSchema = new Schema(
 );
 const invoiceCustomerSnapshotSchema = new Schema(
   {
+    customerNumber: { type: String, trim: true, maxlength: 32 },
     displayName: { type: String, required: true, trim: true, maxlength: 160 },
+    shopName: { type: String, trim: true, maxlength: 160 },
     email: { type: String, trim: true, lowercase: true, maxlength: 254 },
     phone: { type: String, trim: true, maxlength: 32 },
     address: { type: String, trim: true, maxlength: 1_000 },

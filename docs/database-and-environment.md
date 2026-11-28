@@ -61,7 +61,8 @@ names by default.
 | `authSessions`       | User, session family, hashed refresh token, expiry/revocation/rotation metadata                                                                                                | Unique refresh hash; user/active lookup; expiry TTL              |
 | `oneTimeTokens`      | User, invitation/password-reset/email-change purpose, hashed token, optional target email and expiry                                                                           | Unique token hash; purpose/expiry lookup; expiry TTL             |
 | `employees`          | User reference, display name, optional phone, permissions, status                                                                                                              | Unique user; status/name                                         |
-| `customers`          | Optional user reference, display name/contact, assigned employee refs, primary employee ref, status                                                                            | User; employee assignments; primary employee                     |
+| `customers`          | Immutable unique Customer ID, optional user reference and email/contact, display name/shop details, assigned employees, status                                                 | Sparse unique Customer ID; user; employee assignments            |
+| `customerCounters`   | Atomic global Customer ID sequence                                                                                                                                             | Unique counter document ID                                       |
 | `categories`         | Name, PRODUCT/SERVICE kind, active/archived status                                                                                                                             | Unique name/kind; status/kind                                    |
 | `products`           | Name, PHYSICAL/SERVICE type, category/SKU, description/image URL, integer paise purchase/selling price, physical stock quantity, INR currency, active/inactive/archived status | Sparse unique SKU; category/status                               |
 | `plans`              | Name/description, standard or custom duration days, integer paise price, INR currency, status                                                                                  | Name/status                                                      |
@@ -81,6 +82,14 @@ names by default.
 Password hashes use bcrypt and are excluded from normal Mongoose projections. Access JWTs are short
 lived; refresh secrets are opaque, rotate on use, and only their SHA-256 hashes are stored. Session
 families have an absolute expiry. Invitation and reset token records store one-way hashes only.
+
+### Customer ID backfill
+
+Back up the database and pause customer writes before deploying the Customer ID change. Run
+`npm run migrate:customer-ids` with the target `MONGODB_URI` configured. The idempotent script assigns
+IDs to existing customers that do not have one, advances the atomic counter beyond existing IDs, and
+creates the sparse unique index. Verify migration completion before resuming customer writes. Do not
+delete or recreate the counter collection; gaps in the sequence are harmless.
 
 Amounts are represented in integer paise. Schema indexes are declared close to the models. Cross-
 document consistency, authorization, immutable transaction workflows, and business validation belong

@@ -70,6 +70,9 @@ erDiagram
 Relationships are initial schema definitions and indexes, not finalized business workflows. Important invariants:
 
 - `User` holds login identity and status; Customer and Employee hold role-specific profiles.
+- Customer profiles use an immutable, globally unique `VRK` customer number. Email is optional
+  contact information for new records without login; it remains the login identifier for existing
+  linked customer accounts and other user accounts.
 - Catalogue products use PHYSICAL/SERVICE types, INR integer-paise purchase/selling prices,
   non-negative physical stock, optional HTTPS image URLs, and active/inactive/archived states.
 - Product and category changes are recorded in audit history. Invoice line item name/price fields
@@ -115,10 +118,11 @@ Relationships are initial schema definitions and indexes, not finalized business
   are HttpOnly, SameSite Strict, and Secure in production. Refresh secrets and one-time links are
   stored only as hashes. A server-validated HMAC-bound CSRF token is required for cookie-authenticated
   state changes. Sessions expire and are revocable server-side.
-- Email is the primary login identifier and phone is optional. Admin creates Employee accounts, and
-  Admin or any Employee can create Customer accounts, using temporary passwords hashed immediately.
-  Both account types must change the password at first sign-in; protected APIs reject the account
-  until then. Employee-created customers are assigned to that Employee as primary.
+- Email is the primary login identifier for user accounts and phone is optional. Admin creates
+  Employee accounts. Admin or any Employee can create customer records with generated Customer IDs
+  and optional contact emails; new customer records do not receive login accounts. Existing linked
+  customer accounts remain active. Employee-created customers are assigned to that Employee as
+  primary.
 - Cookie-based state changes require CSRF protection; production requires HTTPS, strict CORS,
   security headers, input validation, rate limits, secret management, and least-privilege database
   access.
@@ -135,10 +139,11 @@ Relationships are initial schema definitions and indexes, not finalized business
 - Razorpay is planned in sandbox/test mode first. Live credentials and activation require client
   approval. Email and in-app reminders are initial channels; SMS/WhatsApp depend on later provider
   and consent decisions.
-- Customer records are staff-provisioned with temporary passwords, soft-archived, employee-assignment
-  scoped, and exposed to customers through the authenticated profile only. Previously issued
-  invitation tokens remain redeemable only until expiry. Customer email changes require a 24-hour
-  confirmation link to the proposed address and revoke existing sessions after confirmation.
+- Customer records are staff-provisioned, soft-archived, employee-assignment scoped, and only
+  exposed to customers through an already-linked authenticated profile. Previously issued
+  invitation tokens remain redeemable only until expiry. Email changes for linked customer login
+  accounts require a 24-hour confirmation link and revoke existing sessions after confirmation;
+  contact emails on records without login can be edited directly by authorized staff.
 - Full route scope is in [API Specification](api-specification.md); unapproved request payloads and
   tax behavior are intentionally not invented here.
 

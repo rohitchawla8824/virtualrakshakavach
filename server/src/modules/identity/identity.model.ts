@@ -33,12 +33,22 @@ employeeSchema.index({ status: 1, displayName: 1 }, { name: 'employees_status_na
 const customerSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', unique: true, sparse: true },
+    customerNumber: { type: String, trim: true, immutable: true, match: /^VRK\d{6,}$/ },
     displayName: { type: String, required: true, trim: true, maxlength: 160 },
+    shopName: { type: String, trim: true, maxlength: 160 },
+    shopAddress: { type: String, trim: true, maxlength: 1000 },
     email: { type: String, trim: true, lowercase: true, maxlength: 254 },
     phone: { type: String, trim: true, maxlength: 32 },
     assignedEmployeeIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Employee' }], default: [] },
     primaryEmployeeId: { type: Schema.Types.ObjectId, ref: 'Employee' },
     status: { type: String, enum: ['ACTIVE', 'INACTIVE'], default: 'ACTIVE', required: true },
+  },
+  { timestamps: true, versionKey: false },
+);
+const customerCounterSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    value: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
   },
   { timestamps: true, versionKey: false },
 );
@@ -96,6 +106,10 @@ oneTimeTokenSchema.index(
 );
 customerSchema.index({ email: 1 }, { name: 'customers_email' });
 customerSchema.index(
+  { customerNumber: 1 },
+  { unique: true, sparse: true, name: 'customers_number_unique' },
+);
+customerSchema.index(
   { assignedEmployeeIds: 1, status: 1 },
   { name: 'customers_employee_assignment' },
 );
@@ -104,5 +118,6 @@ customerSchema.index({ primaryEmployeeId: 1 }, { name: 'customers_primary_employ
 export const UserModel = model('User', userSchema);
 export const EmployeeModel = model('Employee', employeeSchema);
 export const CustomerModel = model('Customer', customerSchema);
+export const CustomerCounterModel = model('CustomerCounter', customerCounterSchema);
 export const AuthSessionModel = model('AuthSession', authSessionSchema);
 export const OneTimeTokenModel = model('OneTimeToken', oneTimeTokenSchema);

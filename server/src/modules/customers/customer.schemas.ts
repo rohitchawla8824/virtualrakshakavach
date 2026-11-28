@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { passwordSchema } from '../auth/auth.schemas.js';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const phone = z.string().trim().max(32).optional();
@@ -28,9 +27,10 @@ export const relatedListQuerySchema = z
 export const createCustomerSchema = z
   .object({
     displayName: z.string().trim().min(1).max(160),
-    email: z.string().trim().email().max(254),
+    shopName: z.string().trim().max(160).optional(),
+    shopAddress: z.string().trim().max(1_000).optional(),
+    email: z.union([z.string().trim().email().max(254), z.literal('')]).optional(),
     phone,
-    temporaryPassword: passwordSchema,
     assignedEmployeeIds: z.array(objectId).max(50).optional(),
     primaryEmployeeId: objectId.optional(),
   })
@@ -38,9 +38,19 @@ export const createCustomerSchema = z
 export const updateCustomerSchema = z
   .object({
     displayName: z.string().trim().min(1).max(160).optional(),
+    shopName: z.union([z.string().trim().max(160), z.null()]).optional(),
+    shopAddress: z.union([z.string().trim().max(1_000), z.null()]).optional(),
+    email: z.union([z.string().trim().email().max(254), z.null()]).optional(),
     phone: z.union([z.string().trim().max(32), z.null()]).optional(),
     assignedEmployeeIds: z.array(objectId).max(50).optional(),
     primaryEmployeeId: z.union([objectId, z.null()]).optional(),
+  })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0, 'At least one editable field is required.');
+export const updateOwnCustomerSchema = z
+  .object({
+    displayName: z.string().trim().min(1).max(160).optional(),
+    phone: z.union([z.string().trim().max(32), z.null()]).optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, 'At least one editable field is required.');

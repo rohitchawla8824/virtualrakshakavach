@@ -16,6 +16,7 @@ import {
 function publicCustomer(value: Record<string, unknown>) {
   const fields = { ...value };
   const id = String(fields._id);
+  const hasLogin = Boolean(fields.userId);
   delete fields._id;
   delete fields.userId;
   delete fields.__v;
@@ -27,6 +28,7 @@ function publicCustomer(value: Record<string, unknown>) {
   return {
     id,
     ...fields,
+    hasLogin,
     ...(Array.isArray(fields.assignedEmployeeIds)
       ? { assignedEmployeeIds: fields.assignedEmployeeIds.map(mapEmployee) }
       : {}),

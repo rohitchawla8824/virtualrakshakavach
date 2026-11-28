@@ -152,15 +152,13 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           </Badge>
         </div>
         <div className="flex flex-wrap gap-2">
-          {invoice.status !== 'DRAFT' && (
-            <a
-              className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold"
-              href={`/api/v1/invoices/${invoice.id}/pdf`}
-              download={`${invoice.invoiceNumber}.pdf`}
-            >
-              <Download size={16} /> Download PDF
-            </a>
-          )}
+          <a
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold"
+            href={`/api/v1/invoices/${invoice.id}/pdf`}
+            download={`${invoice.invoiceNumber}.pdf`}
+          >
+            <Download size={16} /> Download PDF
+          </a>
           <Button variant="secondary" onClick={() => window.print()}>
             <Printer size={16} /> Print invoice
           </Button>
@@ -202,6 +200,9 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           <div className="text-right">
             <p className="text-3xl font-bold tracking-wide text-red-700">INVOICE</p>
             <p className="mt-1 text-sm font-semibold">{invoice.invoiceNumber}</p>
+            {invoice.status === 'DRAFT' && (
+              <p className="mt-1 text-xs font-bold uppercase text-red-700">Draft - Not issued</p>
+            )}
           </div>
         </header>
 
@@ -219,7 +220,17 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           </div>
           <div>
             <p className="mb-2 text-xs font-bold uppercase tracking-widest text-red-700">Bill to</p>
+            {invoice.customerSnapshot?.customerNumber && (
+              <p className="mb-1 text-xs font-semibold text-[#C8102E]">
+                Customer ID: {invoice.customerSnapshot.customerNumber}
+              </p>
+            )}
             <p className="font-semibold">{invoice.customerSnapshot?.displayName ?? 'Customer'}</p>
+            {invoice.customerSnapshot?.shopName && (
+              <p className="mt-1 text-sm font-medium text-slate-700">
+                Shop: {invoice.customerSnapshot.shopName}
+              </p>
+            )}
             {invoice.customerSnapshot?.address && (
               <p className="mt-1 whitespace-pre-line text-sm text-slate-600">
                 {invoice.customerSnapshot.address}

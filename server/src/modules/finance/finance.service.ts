@@ -273,7 +273,7 @@ export async function createInvoice(
       throw new AuthError(400, 'INVALID_INVOICE_TOTAL', error.message);
     }
     const customer = await CustomerModel.findOne({ _id: input.customerId, status: 'ACTIVE' })
-      .select('displayName email phone')
+      .select('customerNumber displayName shopName shopAddress email phone')
       .session(session)
       .lean();
     if (!customer) throw notFound();
@@ -285,10 +285,14 @@ export async function createInvoice(
           invoiceNumber: number,
           customerId: input.customerId,
           customerSnapshot: {
+            customerNumber: customer.customerNumber,
             displayName: customer.displayName,
+            shopName: customer.shopName,
             email: customer.email,
             phone: customer.phone,
-            ...(input.billingAddress ? { address: input.billingAddress } : {}),
+            ...((input.billingAddress ?? customer.shopAddress) !== undefined
+              ? { address: input.billingAddress ?? customer.shopAddress }
+              : {}),
           },
           issuedAt,
           dueAt,
@@ -787,8 +791,20 @@ export async function getInvoice(invoiceId: string, auth: AuthContext) {
   ]);
   const paidPaise = Math.max(0, amounts.get(String(invoice._id)) ?? 0);
   const outstandingPaise = calculateOutstanding(invoice.totalPaise, [paidPaise]);
+  const customerNumber =
+    invoice.customerSnapshot?.customerNumber ??
+    (await CustomerModel.findById(invoice.customerId).select('customerNumber').lean())
+      ?.customerNumber;
   return {
     ...invoice,
+    ...(invoice.customerSnapshot && customerNumber
+      ? {
+          customerSnapshot: {
+            ...invoice.customerSnapshot,
+            customerNumber: invoice.customerSnapshot.customerNumber ?? customerNumber,
+          },
+        }
+      : {}),
     taxablePaise: invoice.taxablePaise ?? invoice.subtotalPaise - invoice.discountPaise,
     paidPaise,
     outstandingPaise,

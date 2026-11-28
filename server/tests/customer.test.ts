@@ -2,8 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { app } from '../src/app.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
-import { verifyPassword } from '../src/modules/auth/auth.crypto.js';
-import { CustomerModel, EmployeeModel, UserModel } from '../src/modules/identity/identity.model.js';
+import {
+  CustomerCounterModel,
+  CustomerModel,
+  EmployeeModel,
+  UserModel,
+} from '../src/modules/identity/identity.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
 import {
   archiveCustomer,
@@ -15,6 +19,8 @@ import {
 import {
   createCustomerSchema,
   customerListQuerySchema,
+  updateCustomerSchema,
+  updateOwnCustomerSchema,
 } from '../src/modules/customers/customer.schemas.js';
 
 vi.mock('../src/modules/auth/auth.service.js', async (importOriginal) => {
@@ -65,7 +71,15 @@ describe('customer management service', () => {
     });
 
     expect(CustomerModel.find).toHaveBeenCalledWith(
-      expect.objectContaining({ assignedEmployeeIds: employee.employeeId, status: 'ACTIVE' }),
+      expect.objectContaining({
+        assignedEmployeeIds: employee.employeeId,
+        status: 'ACTIVE',
+        $or: expect.arrayContaining([
+          { customerNumber: expect.any(RegExp) },
+          { shopName: expect.any(RegExp) },
+          { shopAddress: expect.any(RegExp) },
+        ]),
+      }),
     );
     expect(query.skip).toHaveBeenCalledWith(10);
     expect(result.pagination).toEqual({ page: 2, limit: 10, total: 0, pages: 0 });
@@ -105,57 +119,64 @@ describe('customer management service', () => {
     expect(findSpy).not.toHaveBeenCalled();
   });
 
-  it('lets every employee create a customer with a hashed temporary password', async () => {
-    const temporaryPassword = 'Temporary Customer 2026!';
-    const user = {
-      _id: '665f00000000000000000004',
-      id: '665f00000000000000000004',
-      email: 'asha@example.test',
-      status: 'INVITED',
-      save: vi.fn().mockResolvedValue(undefined),
-    };
-    const customer = {
-      _id: '665f00000000000000000005',
-      id: '665f00000000000000000005',
-    };
-    vi.spyOn(UserModel, 'exists').mockResolvedValue(null);
-    vi.spyOn(CustomerModel, 'exists').mockResolvedValue(null);
-    const createUser = vi.spyOn(UserModel, 'create').mockResolvedValue(user as never);
-    const createProfile = vi.spyOn(CustomerModel, 'create').mockResolvedValue(customer as never);
+  it('creates profiles with concurrent unique IDs, optional email, and no new login account', async () => {
+    const ensureCounter = vi
+      .spyOn(CustomerCounterModel, 'updateOne')
+      .mockResolvedValue({} as never);
+    const allocateNumber = vi
+      .spyOn(CustomerCounterModel, 'findOneAndUpdate')
+      .mockResolvedValueOnce({ value: 1 } as never)
+      .mockResolvedValueOnce({ value: 2 } as never);
+    const createProfile = vi
+      .spyOn(CustomerModel, 'create')
+      .mockResolvedValueOnce({
+        _id: '665f00000000000000000004',
+        id: '665f00000000000000000004',
+        customerNumber: 'VRK000001',
+      } as never)
+      .mockResolvedValueOnce({
+        _id: '665f00000000000000000005',
+        id: '665f00000000000000000005',
+        customerNumber: 'VRK000002',
+        email: 'asha@example.test',
+      } as never);
+    const createUser = vi.spyOn(UserModel, 'create');
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
-    const result = await createCustomer(
-      {
-        displayName: 'Asha Rao',
-        email: 'asha@example.test',
-        temporaryPassword,
-      },
-      { ...employee, permissions: [] },
-    );
+    const [withoutEmail, withEmail] = await Promise.all([
+      createCustomer({ displayName: 'Asha Rao' }, admin),
+      createCustomer({ displayName: 'Asha Stores', email: 'asha@example.test' }, admin),
+    ]);
 
-    expect(createUser).toHaveBeenCalledWith(
+    expect([withoutEmail.customerId, withEmail.customerId].sort()).toEqual([
+      'VRK000001',
+      'VRK000002',
+    ]);
+    expect(withEmail.email).toBe('asha@example.test');
+    expect(ensureCounter).toHaveBeenCalledTimes(2);
+    expect(allocateNumber).toHaveBeenCalledTimes(2);
+    expect(allocateNumber).toHaveBeenCalledWith(
+      { _id: 'customer-number' },
+      { $inc: { value: 1 } },
+      { returnDocument: 'after' },
+    );
+    expect(createProfile).toHaveBeenNthCalledWith(
+      1,
       expect.objectContaining({
-        email: 'asha@example.test',
-        role: 'CUSTOMER',
-        status: 'INVITED',
-        mustChangePassword: true,
-        passwordHash: expect.stringMatching(/^\$2/),
+        customerNumber: 'VRK000001',
+        displayName: 'Asha Rao',
+        email: undefined,
       }),
     );
-    const createInput = createUser.mock.calls[0]?.[0] as { passwordHash: string };
-    await expect(verifyPassword(temporaryPassword, createInput.passwordHash)).resolves.toBe(true);
-    expect(user.status).toBe('ACTIVE');
-    expect(user.save).toHaveBeenCalledOnce();
-    expect(createProfile).toHaveBeenCalledWith(
+    expect(createProfile).toHaveBeenNthCalledWith(
+      2,
       expect.objectContaining({
-        userId: user._id,
+        customerNumber: 'VRK000002',
+        displayName: 'Asha Stores',
         email: 'asha@example.test',
-        assignedEmployeeIds: [employee.employeeId],
-        primaryEmployeeId: employee.employeeId,
       }),
     );
-    expect(result).toEqual({ customerId: customer.id, email: user.email });
-    expect(result).not.toHaveProperty('passwordHash');
+    expect(createUser).not.toHaveBeenCalled();
   });
 
   it('prevents employees from archiving customer accounts', async () => {
@@ -203,6 +224,8 @@ describe('customer management service', () => {
       '665f00000000000000000008',
       {
         displayName: 'Updated customer',
+        shopName: 'Updated Store',
+        shopAddress: 'New Sample Address',
         assignedEmployeeIds: [employeeId],
         primaryEmployeeId: employeeId,
       },
@@ -215,6 +238,8 @@ describe('customer management service', () => {
       {
         $set: {
           displayName: 'Updated customer',
+          shopName: 'Updated Store',
+          shopAddress: 'New Sample Address',
           assignedEmployeeIds: [employeeId],
           primaryEmployeeId: employeeId,
         },
@@ -277,15 +302,48 @@ describe('customer API access boundaries', () => {
     expect(
       createCustomerSchema.safeParse({ displayName: 'Asha', email: 'not-an-email' }).success,
     ).toBe(false);
+    expect(createCustomerSchema.safeParse({ displayName: 'Asha' }).success).toBe(true);
     expect(
       createCustomerSchema.safeParse({ displayName: 'Asha', email: 'asha@example.test' }).success,
+    ).toBe(true);
+    expect(
+      createCustomerSchema.safeParse({
+        displayName: 'Asha',
+        shopName: 'Asha General Store',
+        shopAddress: '12 Sample Road',
+      }).success,
+    ).toBe(true);
+    expect(
+      createCustomerSchema.safeParse({
+        displayName: 'Asha',
+        shopName: 'S'.repeat(161),
+      }).success,
     ).toBe(false);
     expect(
       createCustomerSchema.safeParse({
         displayName: 'Asha',
-        email: 'asha@example.test',
-        temporaryPassword: 'Strong temporary password 2026!',
+        email: 'invalid-email',
+      }).success,
+    ).toBe(false);
+    expect(
+      updateCustomerSchema.safeParse({
+        shopName: 'Asha General Store',
+        shopAddress: '12 Sample Road',
       }).success,
     ).toBe(true);
+    expect(
+      updateCustomerSchema.safeParse({
+        shopAddress: 'A'.repeat(1_001),
+      }).success,
+    ).toBe(false);
+    expect(
+      updateOwnCustomerSchema.safeParse({
+        email: 'contact@example.test',
+      }).success,
+    ).toBe(false);
+    expect(CustomerModel.schema.path('customerNumber').options.immutable).toBe(true);
+    expect(
+      CustomerModel.schema.indexes().find(([fields]) => 'customerNumber' in fields)?.[1],
+    ).toMatchObject({ unique: true, sparse: true, name: 'customers_number_unique' });
   });
 });

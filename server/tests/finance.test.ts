@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import mongoose from 'mongoose';
 import { app } from '../src/app.js';
-import { InvoiceModel, PaymentModel } from '../src/modules/finance/finance.model.js';
+import {
+  InvoiceCounterModel,
+  InvoiceModel,
+  PaymentModel,
+  TaxConfigurationModel,
+} from '../src/modules/finance/finance.model.js';
+import { CustomerModel } from '../src/modules/identity/identity.model.js';
+import { ProductModel } from '../src/modules/catalogue/catalogue.model.js';
+import { AuditLogModel } from '../src/modules/operations/operations.model.js';
 import {
   allocateFifo,
   calculateInvoiceLines,
@@ -35,6 +44,86 @@ const employeeWithoutFinance: AuthContext = {
   permissions: [],
 };
 describe('financial calculations and safeguards', () => {
+  it('uses the customer shop address by default in the immutable invoice snapshot', async () => {
+    const customerId = '665f00000000000000000021';
+    const productId = '665f00000000000000000022';
+    const customerSnapshot = {
+      displayName: 'Synthetic Customer',
+      shopName: 'Synthetic Shop',
+      shopAddress: '12 Sample Road',
+      email: 'customer@example.test',
+      phone: '9000000000',
+    };
+    const accessQuery = {
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue({ _id: customerId }),
+    };
+    const customerQuery = {
+      select: vi.fn().mockReturnThis(),
+      session: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue(customerSnapshot),
+    };
+    vi.spyOn(CustomerModel, 'findOne')
+      .mockReturnValueOnce(accessQuery as never)
+      .mockReturnValueOnce(customerQuery as never);
+    const product = {
+      _id: new mongoose.Types.ObjectId(productId),
+      name: 'Synthetic Service',
+      description: 'Test service',
+      kind: 'SERVICE',
+      sellingPricePaise: 1_000,
+    };
+    vi.spyOn(ProductModel, 'find').mockReturnValue({
+      session: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue([product]),
+    } as never);
+    vi.spyOn(TaxConfigurationModel, 'find').mockReturnValue({
+      session: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue([]),
+    } as never);
+    vi.spyOn(InvoiceCounterModel, 'updateOne').mockResolvedValue({} as never);
+    vi.spyOn(InvoiceCounterModel, 'findOneAndUpdate').mockResolvedValue({ value: 1 } as never);
+    const session = {
+      withTransaction: vi.fn(async (callback: () => Promise<unknown>) => callback()),
+      endSession: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.spyOn(mongoose, 'startSession').mockResolvedValue(session as never);
+    const invoice = { _id: '665f00000000000000000023' };
+    const createInvoiceRecord = vi
+      .spyOn(InvoiceModel, 'create')
+      .mockResolvedValue([invoice] as never);
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
+    const admin: AuthContext = {
+      userId: '665f00000000000000000024',
+      sessionId: 'invoice-shop-snapshot-test',
+      role: 'ADMIN',
+      permissions: [],
+    };
+
+    await createInvoice(
+      {
+        customerId,
+        dueAt: '2026-12-10T00:00:00.000Z',
+        lines: [{ productId, quantity: 1 }],
+        discountPaise: 0,
+        action: 'DRAFT',
+      },
+      admin,
+    );
+
+    expect(createInvoiceRecord).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          customerSnapshot: expect.objectContaining({
+            displayName: 'Synthetic Customer',
+            shopName: 'Synthetic Shop',
+            address: '12 Sample Road',
+          }),
+        }),
+      ],
+      { session },
+    );
+  });
   it('allocates a full invoice payment exactly', () =>
     expect(planPaymentAllocation('SUCCEEDED', 10_000, open)).toEqual({
       allocations: [{ invoiceId: 'a', amountPaise: 10_000 }],
@@ -111,7 +200,11 @@ describe('financial calculations and safeguards', () => {
       paidPaise: 2_500,
       outstandingPaise: 7_000,
       paymentStatus: 'PARTIALLY_PAID',
-      customerSnapshot: { displayName: 'Synthetic Invoice Customer' },
+      customerSnapshot: {
+        customerNumber: 'VRK000001',
+        displayName: 'Synthetic Invoice Customer',
+        shopName: 'Synthetic Safety Shop',
+      },
       lines: Array.from({ length: 60 }, (_, index) => ({
         nameSnapshot: `Service ${index + 1}`,
         descriptionSnapshot: 'A synthetic item description for invoice pagination testing.',
@@ -124,6 +217,8 @@ describe('financial calculations and safeguards', () => {
     expect(pdf).toMatch(/\/Count [3-9]/);
     expect(pdf.match(/\(Description\) Tj/g)?.length).toBeGreaterThan(1);
     expect(pdf).toContain('(PAYMENT STATUS: PARTIALLY PAID)');
+    expect(pdf).toContain('(Customer ID: VRK000001)');
+    expect(pdf).toContain('(Shop: Synthetic Safety Shop)');
     expect(pdf).toContain('(Authorized signature)');
   });
   it('rejects over-allocation and invalid duplicate invoice allocations', () => {
@@ -222,8 +317,12 @@ describe('financial calculations and safeguards', () => {
     const lines = InvoiceModel.schema.path('lines') as {
       schema: { path: (key: string) => unknown };
     };
+    const customerSnapshot = InvoiceModel.schema.path('customerSnapshot') as {
+      schema: { path: (key: string) => unknown };
+    };
     expect(lines.schema.path('nameSnapshot')).toBeDefined();
     expect(lines.schema.path('unitPricePaise')).toBeDefined();
+    expect(customerSnapshot.schema.path('shopName')).toBeDefined();
     const response = await request(app).get('/api/v1/invoices');
     expect(response.status).toBe(401);
   });
