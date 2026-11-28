@@ -10,7 +10,7 @@ export type Invoice = {
     address?: string;
   };
   lines: Array<{
-    productId?: string;
+    catalogueItemIdSnapshot?: string;
     nameSnapshot: string;
     descriptionSnapshot?: string;
     quantity: number;

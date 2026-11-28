@@ -250,7 +250,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
             <tbody>
               {invoice.lines.map((item, index) => (
                 <tr
-                  key={`${item.productId ?? item.nameSnapshot}-${index}`}
+                  key={`${item.catalogueItemIdSnapshot ?? item.nameSnapshot}-${index}`}
                   className="border-b border-slate-200 align-top"
                 >
                   <td className="px-3 py-3 font-semibold">{item.nameSnapshot}</td>
