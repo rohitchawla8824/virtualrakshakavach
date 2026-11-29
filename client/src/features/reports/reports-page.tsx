@@ -1,10 +1,17 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, CalendarDays, Download, FileText, RefreshCw, TrendingUp } from 'lucide-react';
+import { CalendarDays, Download, FileText, RefreshCw, TrendingUp } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge, Button, EmptyState, ErrorState, Panel, Skeleton } from '@/components/ui/primitives';
+import { BackButton } from '@/components/ui/back-button';
 import { useToasts } from '@/components/ui/use-toasts';
-import { downloadReportCsv, downloadReportPdf, fetchReport, type ReportFilters, type ReportId } from './report-api';
+import {
+  downloadReportCsv,
+  downloadReportPdf,
+  fetchReport,
+  type ReportFilters,
+  type ReportId,
+} from './report-api';
 
 const choices: Array<{ id: ReportId; title: string; description: string }> = [
   {
@@ -218,12 +225,7 @@ export function ReportsPage() {
   const chartEnabled = report === 'collections' || report === 'product-sales';
   return (
     <main className="mx-auto w-full max-w-[1600px] space-y-5 px-4 py-6 sm:px-7 lg:px-10">
-      <Link
-        to="/admin"
-        className="inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-[#C8102E]"
-      >
-        <ArrowLeft size={16} /> Admin overview
-      </Link>
+      <BackButton fallbackTo="/admin" />
       <header className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-[#17181C] p-6 text-white shadow-sm sm:p-8">
         <div>
           <p className="text-xs font-bold uppercase tracking-[.18em] text-rose-300">

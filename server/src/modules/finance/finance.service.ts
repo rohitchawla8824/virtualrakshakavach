@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import mongoose, { Types } from 'mongoose';
 import { AuthError } from '../auth/auth.errors.js';
 import type { AuthContext } from '../auth/auth.types.js';
-import { CustomerModel } from '../identity/identity.model.js';
+import { CustomerModel, EmployeeModel, UserModel } from '../identity/identity.model.js';
 import { ProductModel } from '../catalogue/catalogue.model.js';
 import { AuditLogModel } from '../operations/operations.model.js';
 import { enqueueForCustomer, enqueueForActiveAdmins } from '../operations/notification.service.js';
@@ -26,9 +26,24 @@ const denied = () =>
   new AuthError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
 const notFound = () =>
   new AuthError(404, 'FINANCIAL_RECORD_NOT_FOUND', 'The requested financial record was not found.');
+const UPI_ID = 'virtualrakshakavach@aubank';
+const UPI_PAYEE_NAME = 'VIRTUAL RAKSHA KAVACH';
 function formatPaise(amountPaise: number) {
   const amount = BigInt(amountPaise);
   return `₹${new Intl.NumberFormat('en-IN').format(amount / 100n)}.${String(amount % 100n).padStart(2, '0')}`;
+}
+function customerUpiPaymentLink(invoiceNumber: string, outstandingPaise: number) {
+  const amount = BigInt(outstandingPaise);
+  const query = [
+    ['pa', UPI_ID],
+    ['pn', UPI_PAYEE_NAME],
+    ['am', `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`],
+    ['cu', 'INR'],
+    ['tn', invoiceNumber],
+  ]
+    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+    .join('&');
+  return `upi://pay?${query}`;
 }
 function permission(auth: AuthContext, key: string) {
   if (auth.role === 'CUSTOMER' || (auth.role === 'EMPLOYEE' && !auth.permissions.includes(key)))
@@ -53,7 +68,9 @@ function paymentProofType(data: Buffer) {
     return 'image/webp';
   return undefined;
 }
-function isDuplicateKeyError(error: unknown): error is { code: number } {
+function isDuplicateKeyError(
+  error: unknown,
+): error is { code: number; keyPattern?: Record<string, unknown> } {
   return (
     typeof error === 'object' &&
     error !== null &&
@@ -61,10 +78,35 @@ function isDuplicateKeyError(error: unknown): error is { code: number } {
     (error as { code?: unknown }).code === 11000
   );
 }
+function isInstallationChargeDuplicate(error: unknown) {
+  return (
+    isDuplicateKeyError(error) &&
+    (error.keyPattern?.installationChargeCustomerId !== undefined ||
+      (typeof error === 'object' &&
+        error !== null &&
+        'message' in error &&
+        typeof error.message === 'string' &&
+        error.message.includes('invoices_installation_charge_customer_unique')))
+  );
+}
+function installationChargeAlreadyInvoiced() {
+  return new AuthError(
+    409,
+    'INSTALLATION_CHARGE_ALREADY_INVOICED',
+    'This customer’s installation charge has already been invoiced.',
+  );
+}
 async function accessibleCustomer(
   customerId: string,
   auth: AuthContext,
-  requiredPermission: 'invoices:create' | 'payments:record' | 'refunds:request' | false = false,
+  requiredPermission:
+    | 'invoices:create'
+    | 'payments:record'
+    | 'refunds:request'
+    | 'payments:verify'
+    | 'finance:read'
+    | false = false,
+  allowInactive = false,
 ) {
   if (!Types.ObjectId.isValid(customerId)) throw notFound();
   if (auth.role === 'CUSTOMER') {
@@ -75,12 +117,15 @@ async function accessibleCustomer(
       !(await CustomerModel.exists({
         _id: customerId,
         assignedEmployeeIds: auth.employeeId,
-        status: 'ACTIVE',
+        ...(!allowInactive ? { status: 'ACTIVE' } : {}),
       }))
     )
       throw notFound();
   }
-  const customer = await CustomerModel.findOne({ _id: customerId, status: 'ACTIVE' })
+  const customer = await CustomerModel.findOne({
+    _id: customerId,
+    ...(!allowInactive ? { status: 'ACTIVE' } : {}),
+  })
     .select('_id')
     .lean();
   if (!customer) throw notFound();
@@ -188,6 +233,7 @@ export async function createInvoice(
       description?: string;
       taxConfigurationId?: string;
     }>;
+    installationChargePaise?: number;
     discountPaise: number;
     taxConfigurationId?: string;
     billingAddress?: string;
@@ -211,275 +257,357 @@ export async function createInvoice(
     );
   const period = indiaPeriod(issuedAt);
   await ensureInvoiceCounter(period);
-  return inTransaction(async (session) => {
-    const ids = input.lines.map((line) => new Types.ObjectId(line.productId));
-    const products = await ProductModel.find({ _id: { $in: ids }, status: 'ACTIVE' })
-      .session(session)
-      .lean();
-    const byId = new Map(products.map((p) => [String(p._id), p]));
-    const taxIds = [
-      ...new Set(
-        input.lines
-          .map((line) => line.taxConfigurationId ?? input.taxConfigurationId)
-          .filter((taxId): taxId is string => Boolean(taxId)),
-      ),
-    ];
-    const taxes = await TaxConfigurationModel.find({ _id: { $in: taxIds }, active: true })
-      .session(session)
-      .lean();
-    const taxById = new Map(taxes.map((tax) => [String(tax._id), tax]));
-    const productsForLines = input.lines.map((item) => {
-      const product = byId.get(item.productId);
-      if (!product)
-        throw new AuthError(
-          400,
-          'PRODUCT_UNAVAILABLE',
-          'Invoice contains an unavailable product or service.',
-        );
-      return { item, product };
-    });
-    if (taxes.length !== taxIds.length)
-      throw new AuthError(400, 'TAX_CONFIG_UNAVAILABLE', 'Choose an active tax configuration.');
-    const grossAmounts = productsForLines.map(({ item, product }) => {
-      const price = item.unitPricePaise ?? product.sellingPricePaise;
-      const gross = BigInt(price) * BigInt(item.quantity);
-      if (gross > BigInt(Number.MAX_SAFE_INTEGER))
-        throw new AuthError(400, 'TOTAL_TOO_LARGE', 'Invoice line exceeds supported range.');
-      return { item, product, grossPaise: Number(gross) };
-    });
-    const lineDiscountTotal = grossAmounts.reduce(
-      (sum, line) => sum + BigInt(line.item.discountPaise ?? 0),
-      0n,
-    );
-    const grossTotal = grossAmounts.reduce((sum, line) => sum + BigInt(line.grossPaise), 0n);
-    const invoiceDiscount = BigInt(input.discountPaise);
-    const taxableBeforeInvoiceDiscount = grossTotal - lineDiscountTotal;
-    if (
-      invoiceDiscount > taxableBeforeInvoiceDiscount ||
-      grossTotal > BigInt(Number.MAX_SAFE_INTEGER)
-    )
-      throw new AuthError(400, 'INVALID_INVOICE_TOTAL', 'Discount or invoice total is invalid.');
-    let remainingDiscount = invoiceDiscount;
-    let remainingDiscountBase = taxableBeforeInvoiceDiscount;
-    const preparedLines = grossAmounts.map(({ item, product, grossPaise }, index) => {
-      const explicitDiscount = BigInt(item.discountPaise ?? 0);
-      if (explicitDiscount > BigInt(grossPaise))
-        throw new AuthError(400, 'INVALID_INVOICE_TOTAL', 'Line discount exceeds its amount.');
-      const available = BigInt(grossPaise) - explicitDiscount;
-      const globalDiscount =
-        index === grossAmounts.length - 1
-          ? remainingDiscount
-          : remainingDiscountBase === 0n
-            ? 0n
-            : (remainingDiscount * available) / remainingDiscountBase;
-      remainingDiscount -= globalDiscount;
-      remainingDiscountBase -= available;
-      const taxId = item.taxConfigurationId ?? input.taxConfigurationId;
-      const tax = taxId ? taxById.get(taxId) : undefined;
-      const totalDiscount = explicitDiscount + globalDiscount;
-      return {
-        item,
-        product,
-        grossPaise,
-        discountPaise: Number(totalDiscount),
-        tax,
-      };
-    });
-    let calculated;
-    try {
-      calculated = calculateInvoiceLines(
-        preparedLines.map(({ item, product, discountPaise, tax }) => ({
-          quantity: item.quantity,
-          unitPricePaise: item.unitPricePaise ?? product.sellingPricePaise,
-          discountPaise,
-          taxRateBps: tax?.rateBps ?? 0,
-          taxMode: (tax?.mode as 'EXCLUSIVE' | 'INCLUSIVE' | undefined) ?? 'EXCLUSIVE',
-        })),
-      );
-    } catch (error) {
-      if (!(error instanceof RangeError)) throw error;
-      throw new AuthError(400, 'INVALID_INVOICE_TOTAL', error.message);
-    }
-    const customer = await CustomerModel.findOne({ _id: input.customerId, status: 'ACTIVE' })
-      .select('customerNumber displayName shopName shopAddress email phone')
-      .session(session)
-      .lean();
-    if (!customer) throw notFound();
-    const number = await nextInvoiceNumber(session, period);
-    const action = input.action ?? 'ISSUE';
-    const invoice = await InvoiceModel.create(
-      [
-        {
-          invoiceNumber: number,
-          customerId: input.customerId,
-          customerSnapshot: {
-            customerNumber: customer.customerNumber,
-            displayName: customer.displayName.toUpperCase(),
-            shopName: customer.shopName,
-            email: customer.email,
-            phone: customer.phone,
-            ...((input.billingAddress ?? customer.shopAddress) !== undefined
-              ? { address: input.billingAddress ?? customer.shopAddress }
-              : {}),
+  try {
+    return await inTransaction(async (session) => {
+      const ids = input.lines.map((line) => new Types.ObjectId(line.productId));
+      const products = await ProductModel.find({ _id: { $in: ids }, status: 'ACTIVE' })
+        .session(session)
+        .lean();
+      const byId = new Map(products.map((p) => [String(p._id), p]));
+      const taxIds = [
+        ...new Set(
+          input.lines
+            .map((line) => line.taxConfigurationId ?? input.taxConfigurationId)
+            .filter((taxId): taxId is string => Boolean(taxId)),
+        ),
+      ];
+      const taxes = await TaxConfigurationModel.find({ _id: { $in: taxIds }, active: true })
+        .session(session)
+        .lean();
+      const taxById = new Map(taxes.map((tax) => [String(tax._id), tax]));
+      const productsForLines = input.lines.map((item) => {
+        const product = byId.get(item.productId);
+        if (!product)
+          throw new AuthError(
+            400,
+            'PRODUCT_UNAVAILABLE',
+            'Invoice contains an unavailable product or service.',
+          );
+        return { item, product };
+      });
+      if (taxes.length !== taxIds.length)
+        throw new AuthError(400, 'TAX_CONFIG_UNAVAILABLE', 'Choose an active tax configuration.');
+      const sourceLines: Array<{
+        item: {
+          productId?: string;
+          quantity: number;
+          unitPricePaise?: number;
+          discountPaise?: number;
+          description?: string;
+          taxConfigurationId?: string;
+        };
+        product?: (typeof products)[number];
+        isInstallationCharge?: boolean;
+      }> = productsForLines.map(({ item, product }) => ({ item, product }));
+      if (input.installationChargePaise !== undefined)
+        sourceLines.push({
+          item: {
+            quantity: 1,
+            unitPricePaise: input.installationChargePaise,
+            discountPaise: 0,
+            description: 'Installation Charge',
+            ...(input.taxConfigurationId ? { taxConfigurationId: input.taxConfigurationId } : {}),
           },
-          issuedAt,
-          dueAt,
-          lines: preparedLines.map(({ item, product, tax }, index) => ({
-            catalogueItemIdSnapshot: product._id,
-            nameSnapshot: product.name,
-            descriptionSnapshot: item.description ?? product.description,
-            quantity: calculated.lines[index].quantity,
-            unitPricePaise: calculated.lines[index].unitPricePaise,
-            subtotalPaise: calculated.lines[index].subtotalPaise,
-            discountPaise: calculated.lines[index].discountPaise,
-            taxLabel: tax?.name,
-            taxRateBps: tax?.rateBps ?? 0,
-            taxMode: tax?.mode,
-            taxPaise: calculated.lines[index].taxPaise,
-            lineTotalPaise: calculated.lines[index].totalPaise,
-          })),
-          subtotalPaise: calculated.subtotalPaise,
-          discountPaise: calculated.discountPaise,
-          taxablePaise: calculated.taxablePaise,
-          taxPaise: calculated.taxPaise,
-          totalPaise: calculated.totalPaise,
-          notes: input.notes,
-          paymentTerms: input.paymentTerms,
-          paymentInstructions: input.paymentInstructions,
-          taxRateBps: 0,
-          taxMode: 'EXCLUSIVE',
-          taxLabel: preparedLines.some((line) => line.tax)
-            ? [...new Set(preparedLines.flatMap((line) => (line.tax ? [line.tax.name] : [])))].join(
-                ', ',
-              )
-            : undefined,
-          currency: 'INR',
-          status: action === 'DRAFT' ? 'DRAFT' : 'ISSUED',
-          taxConfigurationStatus: taxIds.length ? 'PENDING_APPROVAL' : 'NOT_CONFIGURED',
+          isInstallationCharge: true,
+        });
+      const grossAmounts = sourceLines.map(({ item, product, isInstallationCharge }) => {
+        const price = item.unitPricePaise ?? product?.sellingPricePaise;
+        if (price === undefined)
+          throw new AuthError(400, 'PRODUCT_UNAVAILABLE', 'Invoice contains an unavailable item.');
+        const gross = BigInt(price) * BigInt(item.quantity);
+        if (gross > BigInt(Number.MAX_SAFE_INTEGER))
+          throw new AuthError(400, 'TOTAL_TOO_LARGE', 'Invoice line exceeds supported range.');
+        return {
+          item,
+          product,
+          grossPaise: Number(gross),
+          unitPricePaise: price,
+          isInstallationCharge,
+        };
+      });
+      const lineDiscountTotal = grossAmounts.reduce(
+        (sum, line) => sum + BigInt(line.item.discountPaise ?? 0),
+        0n,
+      );
+      const grossTotal = grossAmounts.reduce((sum, line) => sum + BigInt(line.grossPaise), 0n);
+      const invoiceDiscount = BigInt(input.discountPaise);
+      const taxableBeforeInvoiceDiscount = grossTotal - lineDiscountTotal;
+      if (
+        invoiceDiscount > taxableBeforeInvoiceDiscount ||
+        grossTotal > BigInt(Number.MAX_SAFE_INTEGER)
+      )
+        throw new AuthError(400, 'INVALID_INVOICE_TOTAL', 'Discount or invoice total is invalid.');
+      let remainingDiscount = invoiceDiscount;
+      let remainingDiscountBase = taxableBeforeInvoiceDiscount;
+      const preparedLines = grossAmounts.map(
+        ({ item, product, grossPaise, unitPricePaise, isInstallationCharge }, index) => {
+          const explicitDiscount = BigInt(item.discountPaise ?? 0);
+          if (explicitDiscount > BigInt(grossPaise))
+            throw new AuthError(400, 'INVALID_INVOICE_TOTAL', 'Line discount exceeds its amount.');
+          const available = BigInt(grossPaise) - explicitDiscount;
+          const globalDiscount =
+            index === grossAmounts.length - 1
+              ? remainingDiscount
+              : remainingDiscountBase === 0n
+                ? 0n
+                : (remainingDiscount * available) / remainingDiscountBase;
+          remainingDiscount -= globalDiscount;
+          remainingDiscountBase -= available;
+          const taxId = item.taxConfigurationId ?? input.taxConfigurationId;
+          const tax = taxId ? taxById.get(taxId) : undefined;
+          const totalDiscount = explicitDiscount + globalDiscount;
+          return {
+            item,
+            product,
+            grossPaise,
+            unitPricePaise,
+            discountPaise: Number(totalDiscount),
+            tax,
+            isInstallationCharge,
+          };
         },
-      ],
-      { session },
-    );
-    if (action === 'ISSUE') {
-      for (const line of preparedLines) {
-        if (line.product.kind !== 'PHYSICAL') continue;
-        const stockQuantity = line.product.stockQuantity ?? 0;
-        if (stockQuantity < line.item.quantity)
-          throw new AuthError(
-            409,
-            'INSUFFICIENT_STOCK',
-            `Insufficient stock for ${line.product.name}.`,
-          );
-        const stock = await ProductModel.updateOne(
-          { _id: line.product._id, stockQuantity: { $gte: line.item.quantity } },
-          { $inc: { stockQuantity: -line.item.quantity } },
-          { session },
+      );
+      let calculated;
+      try {
+        calculated = calculateInvoiceLines(
+          preparedLines.map(({ item, unitPricePaise, discountPaise, tax }) => ({
+            quantity: item.quantity,
+            unitPricePaise,
+            discountPaise,
+            taxRateBps: tax?.rateBps ?? 0,
+            taxMode: (tax?.mode as 'EXCLUSIVE' | 'INCLUSIVE' | undefined) ?? 'EXCLUSIVE',
+          })),
         );
-        if (!stock.modifiedCount)
-          throw new AuthError(
-            409,
-            'INSUFFICIENT_STOCK',
-            'Stock changed while creating the invoice. Please retry.',
-          );
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        throw new AuthError(400, 'INVALID_INVOICE_TOTAL', error.message);
       }
-    }
-    await AuditLogModel.create(
-      [
-        {
-          actorUserId: auth.userId,
-          action: action === 'DRAFT' ? 'INVOICE_DRAFT_CREATED' : 'INVOICE_CREATED',
+      const customer = await CustomerModel.findOne({ _id: input.customerId, status: 'ACTIVE' })
+        .select(
+          'customerNumber displayName shopName shopAddress email phone installationChargePaise',
+        )
+        .session(session)
+        .lean();
+      if (!customer) throw notFound();
+      const action = input.action ?? 'ISSUE';
+      if (input.installationChargePaise !== undefined) {
+        const existingChargeInvoice = await InvoiceModel.exists({
+          customerId: customer._id,
+          status: { $nin: ['DRAFT', 'VOID'] },
+          $or: [
+            { installationChargeCustomerId: customer._id },
+            { 'lines.chargeType': 'INSTALLATION_CHARGE' },
+          ],
+        }).session(session);
+        if (existingChargeInvoice) throw installationChargeAlreadyInvoiced();
+      }
+      const number = await nextInvoiceNumber(session, period);
+      const invoice = await InvoiceModel.create(
+        [
+          {
+            invoiceNumber: number,
+            customerId: input.customerId,
+            ...(input.installationChargePaise !== undefined && action === 'ISSUE'
+              ? { installationChargeCustomerId: customer._id }
+              : {}),
+            customerSnapshot: {
+              customerNumber: customer.customerNumber,
+              displayName: customer.displayName.toUpperCase(),
+              shopName: customer.shopName,
+              email: customer.email,
+              phone: customer.phone,
+              ...((input.billingAddress ?? customer.shopAddress) !== undefined
+                ? { address: input.billingAddress ?? customer.shopAddress }
+                : {}),
+            },
+            issuedAt,
+            dueAt,
+            lines: preparedLines.map(({ item, product, tax, isInstallationCharge }, index) => ({
+              ...(product
+                ? { catalogueItemIdSnapshot: product._id }
+                : isInstallationCharge
+                  ? { chargeType: 'INSTALLATION_CHARGE' }
+                  : {}),
+              nameSnapshot: product?.name ?? (isInstallationCharge ? 'Installation Charge' : ''),
+              descriptionSnapshot: item.description ?? product?.description,
+              quantity: calculated.lines[index].quantity,
+              unitPricePaise: calculated.lines[index].unitPricePaise,
+              subtotalPaise: calculated.lines[index].subtotalPaise,
+              discountPaise: calculated.lines[index].discountPaise,
+              taxLabel: tax?.name,
+              taxRateBps: tax?.rateBps ?? 0,
+              taxMode: tax?.mode,
+              taxPaise: calculated.lines[index].taxPaise,
+              lineTotalPaise: calculated.lines[index].totalPaise,
+            })),
+            subtotalPaise: calculated.subtotalPaise,
+            discountPaise: calculated.discountPaise,
+            taxablePaise: calculated.taxablePaise,
+            taxPaise: calculated.taxPaise,
+            totalPaise: calculated.totalPaise,
+            notes: input.notes,
+            paymentTerms: input.paymentTerms,
+            paymentInstructions: input.paymentInstructions,
+            taxRateBps: 0,
+            taxMode: 'EXCLUSIVE',
+            taxLabel: preparedLines.some((line) => line.tax)
+              ? [
+                  ...new Set(preparedLines.flatMap((line) => (line.tax ? [line.tax.name] : []))),
+                ].join(', ')
+              : undefined,
+            currency: 'INR',
+            status: action === 'DRAFT' ? 'DRAFT' : 'ISSUED',
+            taxConfigurationStatus: taxIds.length ? 'PENDING_APPROVAL' : 'NOT_CONFIGURED',
+          },
+        ],
+        { session },
+      );
+      if (action === 'ISSUE') {
+        for (const line of preparedLines) {
+          if (!line.product || line.product.kind !== 'PHYSICAL') continue;
+          const stockQuantity = line.product.stockQuantity ?? 0;
+          if (stockQuantity < line.item.quantity)
+            throw new AuthError(
+              409,
+              'INSUFFICIENT_STOCK',
+              `Insufficient stock for ${line.product.name}.`,
+            );
+          const stock = await ProductModel.updateOne(
+            { _id: line.product._id, stockQuantity: { $gte: line.item.quantity } },
+            { $inc: { stockQuantity: -line.item.quantity } },
+            { session },
+          );
+          if (!stock.modifiedCount)
+            throw new AuthError(
+              409,
+              'INSUFFICIENT_STOCK',
+              'Stock changed while creating the invoice. Please retry.',
+            );
+        }
+      }
+      await AuditLogModel.create(
+        [
+          {
+            actorUserId: auth.userId,
+            action: action === 'DRAFT' ? 'INVOICE_DRAFT_CREATED' : 'INVOICE_CREATED',
+            entityType: 'Invoice',
+            entityId: invoice[0]._id,
+            metadata: { invoiceNumber: number, totalPaise: calculated.totalPaise },
+          },
+        ],
+        { session },
+      );
+      if (action === 'ISSUE')
+        await enqueueForCustomer({
+          customerId: input.customerId,
+          type: 'INVOICE_GENERATED',
+          message: `Invoice ${invoice[0].invoiceNumber} was generated for ${formatPaise(calculated.totalPaise)}.`,
           entityType: 'Invoice',
           entityId: invoice[0]._id,
-          metadata: { invoiceNumber: number, totalPaise: calculated.totalPaise },
-        },
-      ],
-      { session },
-    );
-    if (action === 'ISSUE')
-      await enqueueForCustomer({
-        customerId: input.customerId,
-        type: 'INVOICE_GENERATED',
-        message: `Invoice ${invoice[0].invoiceNumber} was generated for ${formatPaise(calculated.totalPaise)}.`,
-        entityType: 'Invoice',
-        entityId: invoice[0]._id,
-        deduplicationKey: `invoice-generated:${invoice[0]._id}`,
-        session,
-      });
-    return invoice[0];
-  });
+          deduplicationKey: `invoice-generated:${invoice[0]._id}`,
+          session,
+        });
+      return invoice[0];
+    });
+  } catch (error) {
+    if (isInstallationChargeDuplicate(error)) throw installationChargeAlreadyInvoiced();
+    throw error;
+  }
 }
 
 export async function issueInvoice(invoiceId: string, auth: AuthContext) {
   if (auth.role === 'CUSTOMER') throw denied();
   permission(auth, 'invoices:create');
   if (!Types.ObjectId.isValid(invoiceId)) throw notFound();
-  return inTransaction(async (session) => {
-    const invoice = await InvoiceModel.findById(invoiceId).session(session);
-    if (!invoice) throw notFound();
-    await accessibleCustomer(String(invoice.customerId), auth, 'invoices:create');
-    if (invoice.status !== 'DRAFT')
-      throw new AuthError(409, 'INVOICE_NOT_DRAFT', 'Only a draft invoice can be issued.');
-    if (invoice.dueAt < invoice.issuedAt)
-      throw new AuthError(
-        400,
-        'INVALID_INVOICE_DATES',
-        'Invoice due date cannot be before its date.',
+  try {
+    return await inTransaction(async (session) => {
+      const invoice = await InvoiceModel.findById(invoiceId).session(session);
+      if (!invoice) throw notFound();
+      await accessibleCustomer(String(invoice.customerId), auth, 'invoices:create');
+      if (invoice.status !== 'DRAFT')
+        throw new AuthError(409, 'INVOICE_NOT_DRAFT', 'Only a draft invoice can be issued.');
+      if (invoice.dueAt < invoice.issuedAt)
+        throw new AuthError(
+          400,
+          'INVALID_INVOICE_DATES',
+          'Invoice due date cannot be before its date.',
+        );
+      const hasInstallationCharge = invoice.lines.some(
+        (line) => line.chargeType === 'INSTALLATION_CHARGE',
       );
-    const productIds = invoice.lines.flatMap((line) =>
-      line.catalogueItemIdSnapshot ? [line.catalogueItemIdSnapshot] : [],
-    );
-    const products = await ProductModel.find({ _id: { $in: productIds }, status: 'ACTIVE' })
-      .session(session)
-      .lean();
-    const byId = new Map(products.map((product) => [String(product._id), product]));
-    for (const line of invoice.lines) {
-      if (!line.catalogueItemIdSnapshot)
-        throw new AuthError(
-          409,
-          'DRAFT_PRODUCT_UNAVAILABLE',
-          'A draft item is no longer available.',
+      if (hasInstallationCharge) {
+        const existingChargeInvoice = await InvoiceModel.exists({
+          customerId: invoice.customerId,
+          _id: { $ne: invoice._id },
+          status: { $nin: ['DRAFT', 'VOID'] },
+          $or: [
+            { installationChargeCustomerId: invoice.customerId },
+            { 'lines.chargeType': 'INSTALLATION_CHARGE' },
+          ],
+        }).session(session);
+        if (existingChargeInvoice) throw installationChargeAlreadyInvoiced();
+        invoice.installationChargeCustomerId = invoice.customerId;
+      }
+      const productIds = invoice.lines.flatMap((line) =>
+        line.catalogueItemIdSnapshot ? [line.catalogueItemIdSnapshot] : [],
+      );
+      const products = await ProductModel.find({ _id: { $in: productIds }, status: 'ACTIVE' })
+        .session(session)
+        .lean();
+      const byId = new Map(products.map((product) => [String(product._id), product]));
+      for (const line of invoice.lines) {
+        if (line.chargeType === 'INSTALLATION_CHARGE') continue;
+        if (!line.catalogueItemIdSnapshot)
+          throw new AuthError(
+            409,
+            'DRAFT_PRODUCT_UNAVAILABLE',
+            'A draft item is no longer available.',
+          );
+        const product = byId.get(String(line.catalogueItemIdSnapshot));
+        if (!product)
+          throw new AuthError(
+            409,
+            'DRAFT_PRODUCT_UNAVAILABLE',
+            'A draft item is no longer available.',
+          );
+        if (product.kind !== 'PHYSICAL') continue;
+        const stock = await ProductModel.updateOne(
+          { _id: product._id, status: 'ACTIVE', stockQuantity: { $gte: line.quantity } },
+          { $inc: { stockQuantity: -line.quantity } },
+          { session },
         );
-      const product = byId.get(String(line.catalogueItemIdSnapshot));
-      if (!product)
-        throw new AuthError(
-          409,
-          'DRAFT_PRODUCT_UNAVAILABLE',
-          'A draft item is no longer available.',
-        );
-      if (product.kind !== 'PHYSICAL') continue;
-      const stock = await ProductModel.updateOne(
-        { _id: product._id, status: 'ACTIVE', stockQuantity: { $gte: line.quantity } },
-        { $inc: { stockQuantity: -line.quantity } },
+        if (!stock.modifiedCount)
+          throw new AuthError(409, 'INSUFFICIENT_STOCK', `Insufficient stock for ${product.name}.`);
+      }
+      invoice.status = 'ISSUED';
+      await invoice.save({ session });
+      await AuditLogModel.create(
+        [
+          {
+            actorUserId: auth.userId,
+            action: 'INVOICE_ISSUED',
+            entityType: 'Invoice',
+            entityId: invoice._id,
+            metadata: { invoiceNumber: invoice.invoiceNumber, totalPaise: invoice.totalPaise },
+          },
+        ],
         { session },
       );
-      if (!stock.modifiedCount)
-        throw new AuthError(409, 'INSUFFICIENT_STOCK', `Insufficient stock for ${product.name}.`);
-    }
-    invoice.status = 'ISSUED';
-    await invoice.save({ session });
-    await AuditLogModel.create(
-      [
-        {
-          actorUserId: auth.userId,
-          action: 'INVOICE_ISSUED',
-          entityType: 'Invoice',
-          entityId: invoice._id,
-          metadata: { invoiceNumber: invoice.invoiceNumber, totalPaise: invoice.totalPaise },
-        },
-      ],
-      { session },
-    );
-    await enqueueForCustomer({
-      customerId: String(invoice.customerId),
-      type: 'INVOICE_GENERATED',
-      message: `Invoice ${invoice.invoiceNumber} was issued for ${formatPaise(invoice.totalPaise)}.`,
-      entityType: 'Invoice',
-      entityId: invoice._id,
-      deduplicationKey: `invoice-generated:${invoice._id}`,
-      session,
+      await enqueueForCustomer({
+        customerId: String(invoice.customerId),
+        type: 'INVOICE_GENERATED',
+        message: `Invoice ${invoice.invoiceNumber} was issued for ${formatPaise(invoice.totalPaise)}.`,
+        entityType: 'Invoice',
+        entityId: invoice._id,
+        deduplicationKey: `invoice-generated:${invoice._id}`,
+        session,
+      });
+      return invoice;
     });
-    return invoice;
-  });
+  } catch (error) {
+    if (isInstallationChargeDuplicate(error)) throw installationChargeAlreadyInvoiced();
+    throw error;
+  }
 }
 
 export async function voidInvoice(invoiceId: string, reason: string, auth: AuthContext) {
@@ -492,7 +620,12 @@ export async function voidInvoice(invoiceId: string, reason: string, auth: AuthC
     await accessibleCustomer(String(invoice.customerId), auth, 'invoices:create');
     if (!['DRAFT', 'ISSUED', 'OVERDUE'].includes(invoice.status))
       throw new AuthError(409, 'INVOICE_NOT_CANCELLABLE', 'This invoice cannot be cancelled.');
-    if (invoice.status !== 'DRAFT' && invoice.lines.some((line) => !line.catalogueItemIdSnapshot))
+    if (
+      invoice.status !== 'DRAFT' &&
+      invoice.lines.some(
+        (line) => line.chargeType !== 'INSTALLATION_CHARGE' && !line.catalogueItemIdSnapshot,
+      )
+    )
       throw new AuthError(
         409,
         'INVOICE_ITEMS_NOT_RESTORABLE',
@@ -515,6 +648,7 @@ export async function voidInvoice(invoiceId: string, reason: string, auth: AuthC
       }
     }
     invoice.status = 'VOID';
+    invoice.set('installationChargeCustomerId', undefined);
     invoice.cancellationReason = reason;
     invoice.cancelledAt = new Date();
     invoice.cancelledByUserId = new Types.ObjectId(auth.userId);
@@ -608,8 +742,26 @@ export async function listInvoices(
       .lean(),
     InvoiceModel.countDocuments(filter),
   ]);
+  const paidByInvoice =
+    auth.role === 'CUSTOMER' && auth.customerId
+      ? await amountByInvoice(
+          auth.customerId,
+          items.map((invoice) => invoice._id),
+        )
+      : new Map<string, number>();
   return {
-    items,
+    items: items.map((invoice) => {
+      if (auth.role !== 'CUSTOMER') return invoice;
+      const paidPaise = Math.max(0, paidByInvoice.get(String(invoice._id)) ?? 0);
+      const outstandingPaise = calculateOutstanding(invoice.totalPaise, [paidPaise]);
+      return {
+        ...invoice,
+        paidPaise,
+        outstandingPaise,
+        paymentStatus:
+          outstandingPaise === 0 ? 'PAID' : paidPaise > 0 ? 'PARTIALLY_PAID' : 'UNPAID',
+      };
+    }),
     pagination: { page: args.page, limit: args.limit, total, pages: Math.ceil(total / args.limit) },
   };
 }
@@ -665,6 +817,10 @@ export async function recordPayment(
         invoiceId: String(i._id),
         outstandingPaise: calculateOutstanding(i.totalPaise, [map.get(String(i._id)) ?? 0]),
       }));
+      const outstandingById = new Map(
+        outstanding.map((invoice) => [invoice.invoiceId, invoice.outstandingPaise]),
+      );
+      const invoiceById = new Map(invoices.map((invoice) => [String(invoice._id), invoice]));
       let allocations: Array<{ invoiceId: string; amountPaise: number }>;
       try {
         allocations = planPaymentAllocation(
@@ -680,6 +836,25 @@ export async function recordPayment(
           error instanceof Error ? error.message : 'Payment allocation is invalid.',
         );
       }
+      const receiptBalanceSnapshots =
+        input.status === 'SUCCEEDED'
+          ? allocations.map((allocation) => {
+              const invoice = invoiceById.get(allocation.invoiceId);
+              const previousOutstandingPaise = outstandingById.get(allocation.invoiceId);
+              if (!invoice || previousOutstandingPaise === undefined)
+                throw new AuthError(
+                  409,
+                  'INVALID_ALLOCATION',
+                  'Payment allocation references an unavailable invoice.',
+                );
+              return {
+                invoiceId: invoice._id,
+                invoiceNumber: invoice.invoiceNumber,
+                previousOutstandingPaise,
+                remainingOutstandingPaise: previousOutstandingPaise - allocation.amountPaise,
+              };
+            })
+          : [];
       const created = await PaymentModel.create(
         [
           {
@@ -698,6 +873,7 @@ export async function recordPayment(
                   : new Date()
                 : undefined,
             createdByUserId: auth.userId,
+            receiptBalanceSnapshots,
           },
         ],
         { session },
@@ -932,6 +1108,12 @@ export async function decidePaymentSubmission(
         }).session(session))
       )
         throw notFound();
+      let receiptBalanceSnapshots: Array<{
+        invoiceId: Types.ObjectId;
+        invoiceNumber: string;
+        previousOutstandingPaise: number;
+        remainingOutstandingPaise: number;
+      }> = [];
       if (input.approve) {
         const verifiedAmountPaise = input.verifiedAmountPaise;
         if (!Number.isSafeInteger(verifiedAmountPaise) || (verifiedAmountPaise ?? 0) < 1)
@@ -956,6 +1138,14 @@ export async function decidePaymentSubmission(
             'PAYMENT_EXCEEDS_BALANCE',
             'Verified amount cannot exceed the current invoice balance.',
           );
+        receiptBalanceSnapshots = [
+          {
+            invoiceId: invoice._id,
+            invoiceNumber: invoice.invoiceNumber,
+            previousOutstandingPaise: outstanding,
+            remainingOutstandingPaise: outstanding - verifiedAmountPaise!,
+          },
+        ];
       }
 
       const status = input.approve ? 'APPROVED' : 'REJECTED';
@@ -996,6 +1186,7 @@ export async function decidePaymentSubmission(
               submissionId: pending._id,
               receivedAt: pending.receivedAt,
               createdByUserId: auth.userId,
+              receiptBalanceSnapshots,
             },
           ],
           { session },
@@ -1156,6 +1347,7 @@ export async function getInvoice(invoiceId: string, auth: AuthContext) {
     auth.role === 'EMPLOYEE' && !auth.permissions.includes('finance:read')
       ? 'invoices:create'
       : false,
+    true,
   );
   const [amounts, allocations] = await Promise.all([
     amountByInvoice(String(invoice.customerId), [invoice._id]),
@@ -1169,6 +1361,10 @@ export async function getInvoice(invoiceId: string, auth: AuthContext) {
   ]);
   const paidPaise = Math.max(0, amounts.get(String(invoice._id)) ?? 0);
   const outstandingPaise = calculateOutstanding(invoice.totalPaise, [paidPaise]);
+  const upiPaymentLink =
+    auth.role === 'CUSTOMER' && outstandingPaise > 0 && !['DRAFT', 'VOID'].includes(invoice.status)
+      ? customerUpiPaymentLink(invoice.invoiceNumber, outstandingPaise)
+      : undefined;
   const customerNumber =
     invoice.customerSnapshot?.customerNumber ??
     (await CustomerModel.findById(invoice.customerId).select('customerNumber').lean())
@@ -1186,6 +1382,7 @@ export async function getInvoice(invoiceId: string, auth: AuthContext) {
     taxablePaise: invoice.taxablePaise ?? invoice.subtotalPaise - invoice.discountPaise,
     paidPaise,
     outstandingPaise,
+    ...(upiPaymentLink ? { upiPaymentLink } : {}),
     paymentStatus: outstandingPaise === 0 ? 'PAID' : paidPaise > 0 ? 'PARTIALLY_PAID' : 'UNPAID',
     paymentHistory: allocations,
   };
@@ -1194,8 +1391,118 @@ export async function getPayment(paymentId: string, auth: AuthContext) {
   if (!Types.ObjectId.isValid(paymentId)) throw notFound();
   const payment = await PaymentModel.findById(paymentId).lean();
   if (!payment) throw notFound();
-  await accessibleCustomer(String(payment.customerId), auth);
+  await accessibleCustomer(String(payment.customerId), auth, false, true);
   return payment;
+}
+
+export async function getPaymentReceipt(paymentId: string, auth: AuthContext) {
+  if (!Types.ObjectId.isValid(paymentId)) throw notFound();
+  const payment = await PaymentModel.findById(paymentId).select('+submissionId').lean();
+  if (!payment) throw notFound();
+  const employeeReceiptPermission =
+    auth.role === 'EMPLOYEE'
+      ? auth.permissions.includes('finance:read')
+        ? 'finance:read'
+        : auth.permissions.includes('payments:verify')
+          ? 'payments:verify'
+          : undefined
+      : false;
+  if (employeeReceiptPermission === undefined) throw denied();
+  await accessibleCustomer(String(payment.customerId), auth, employeeReceiptPermission, true);
+  if (payment.status !== 'SUCCEEDED')
+    throw new AuthError(
+      409,
+      'PAYMENT_RECEIPT_NOT_AVAILABLE',
+      'A receipt is available only for a successful payment.',
+    );
+  const [customer, allocations, submission, verifier] = await Promise.all([
+    CustomerModel.findById(payment.customerId)
+      .select('customerNumber displayName shopName shopAddress')
+      .lean(),
+    PaymentAllocationModel.find({ paymentId: payment._id })
+      .populate({ path: 'invoiceId', select: 'invoiceNumber customerSnapshot' })
+      .lean(),
+    payment.submissionId
+      ? PaymentSubmissionModel.findById(payment.submissionId)
+          .select('status verifiedAt verifiedByUserId')
+          .lean()
+      : Promise.resolve(null),
+    payment.createdByUserId
+      ? UserModel.findById(payment.createdByUserId).select('role').lean()
+      : Promise.resolve(null),
+  ]);
+  if (payment.method === 'UPI' && submission?.status !== 'APPROVED')
+    throw new AuthError(
+      409,
+      'PAYMENT_RECEIPT_NOT_AVAILABLE',
+      'A UPI receipt is available only after staff verification.',
+    );
+  const verifierUserId = submission?.verifiedByUserId ?? payment.createdByUserId;
+  const employee =
+    verifier?.role === 'EMPLOYEE' && verifierUserId
+      ? await EmployeeModel.findOne({ userId: verifierUserId }).select('displayName').lean()
+      : null;
+  const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+    value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
+  const field = (record: Record<string, unknown> | undefined, key: string) => record?.[key];
+  const customerData = customer as {
+    customerNumber?: string;
+    displayName?: string;
+    shopName?: string;
+    shopAddress?: string;
+  } | null;
+  const firstInvoice = allocations
+    .map((allocation) => asRecord(allocation.invoiceId))
+    .find((invoice) => asRecord(field(invoice, 'customerSnapshot')) !== undefined);
+  const invoiceCustomer = asRecord(field(firstInvoice, 'customerSnapshot'));
+  const customerNumber = field(invoiceCustomer, 'customerNumber') ?? customerData?.customerNumber;
+  const displayName =
+    field(invoiceCustomer, 'displayName') ?? customerData?.displayName ?? 'Customer';
+  const shopName = field(invoiceCustomer, 'shopName') ?? customerData?.shopName;
+  const address = field(invoiceCustomer, 'address') ?? customerData?.shopAddress;
+  const customerSnapshot = {
+    ...(typeof customerNumber === 'string' ? { customerNumber } : {}),
+    displayName: typeof displayName === 'string' ? displayName.toUpperCase() : 'CUSTOMER',
+    ...(typeof shopName === 'string' ? { shopName } : {}),
+    ...(typeof address === 'string' ? { address } : {}),
+  };
+  const balanceByInvoice = new Map(
+    (payment.receiptBalanceSnapshots ?? []).map((snapshot) => [
+      String(snapshot.invoiceId),
+      snapshot,
+    ]),
+  );
+  return {
+    receiptNumber: `VRK-RCP-${String(payment._id).toUpperCase()}`,
+    customer: customerSnapshot,
+    payment: {
+      amountPaise: payment.amountPaise,
+      method: payment.method,
+      ...(payment.reference ? { reference: payment.reference } : {}),
+      receivedAt: payment.receivedAt ?? payment.createdAt,
+      status: payment.status,
+      verifiedAt: submission?.verifiedAt ?? undefined,
+      verificationStatus: submission ? 'VERIFIED' : 'RECORDED',
+      verifiedByName:
+        employee?.displayName ??
+        (verifier?.role === 'ADMIN' ? 'Authorized Admin' : 'Authorized staff'),
+      verifiedByRole:
+        verifier?.role === 'ADMIN' ? 'Admin' : verifier?.role === 'EMPLOYEE' ? 'Employee' : 'Staff',
+    },
+    allocations: allocations.map((allocation) => {
+      const invoice = asRecord(allocation.invoiceId);
+      const balanceSnapshot = balanceByInvoice.get(
+        String(field(invoice, '_id') ?? allocation.invoiceId),
+      );
+      const invoiceNumber = field(invoice, 'invoiceNumber');
+      return {
+        ...(typeof invoiceNumber === 'string' ? { invoiceNumber } : {}),
+        amountPaise: allocation.amountPaise,
+        previousOutstandingPaise: balanceSnapshot?.previousOutstandingPaise,
+        remainingOutstandingPaise: balanceSnapshot?.remainingOutstandingPaise,
+      };
+    }),
+  };
 }
 
 export async function createRefund(

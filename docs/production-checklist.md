@@ -18,8 +18,9 @@ limits. Completing the preview steps below does **not** make the service product
 - [ ] Confirm the Pages Function `/api/v1/*` routes only to the configured HTTPS Render origin.
 - [ ] Confirm `_routes.json` invokes Pages Functions only for `/api/*` and static assets bypass them.
 - [ ] Test Pages route refreshes (login, reset, dashboards) on the deployed static host.
-- [ ] Confirm the client-supplied UPI QR image is present at `client/public/upi-qr.png`; do not
-      generate or substitute a QR image.
+- [ ] Confirm the exact client-supplied UPI QR image is present at
+      `client/public/images/virtual-raksha-kavach-upi-qr.jpeg`; do not generate, replace, crop, or
+      distort it.
 
 ### Environment and transport security
 

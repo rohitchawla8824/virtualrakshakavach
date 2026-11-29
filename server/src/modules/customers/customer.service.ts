@@ -21,6 +21,7 @@ type CustomerCreateInput = {
   shopAddress?: string;
   email?: string;
   phone?: string;
+  installationChargePaise?: number;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
 };
@@ -31,6 +32,7 @@ type CustomerUpdateInput = {
   shopAddress?: string | null;
   email?: string | null;
   phone?: string | null;
+  installationChargePaise?: number;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string | null;
 };
@@ -104,6 +106,19 @@ function assertPaiseTotal(values: number[]) {
       'The financial summary exceeds the supported range.',
     );
   return Number(total);
+}
+
+async function installationChargeBilled(customerId: string) {
+  return Boolean(
+    await InvoiceModel.exists({
+      customerId,
+      status: { $nin: ['DRAFT', 'VOID'] },
+      $or: [
+        { installationChargeCustomerId: customerId },
+        { 'lines.chargeType': 'INSTALLATION_CHARGE' },
+      ],
+    }),
+  );
 }
 
 async function findAccessibleCustomer(customerId: string, auth: AuthContext) {
@@ -211,7 +226,7 @@ export async function listCustomers(
   const [items, total] = await Promise.all([
     CustomerModel.find(filter)
       .select(
-        'customerNumber userId displayName shopName shopAddress email phone assignedEmployeeIds primaryEmployeeId status createdAt updatedAt',
+        'customerNumber userId displayName shopName shopAddress email phone installationChargePaise assignedEmployeeIds primaryEmployeeId status createdAt updatedAt',
       )
       .populate('assignedEmployeeIds', 'displayName status')
       .populate('primaryEmployeeId', 'displayName status')
@@ -221,13 +236,44 @@ export async function listCustomers(
       .lean(),
     CustomerModel.countDocuments(filter),
   ]);
-  return pageResult(items, total, query.page, query.limit);
+  const customerIds = items.map((item) => item._id);
+  const billedCustomerIds = customerIds.length
+    ? await InvoiceModel.distinct('customerId', {
+        customerId: { $in: customerIds },
+        status: { $nin: ['DRAFT', 'VOID'] },
+        $or: [
+          { installationChargeCustomerId: { $in: customerIds } },
+          { 'lines.chargeType': 'INSTALLATION_CHARGE' },
+        ],
+      })
+    : [];
+  const billed = new Set(billedCustomerIds.map(String));
+  return pageResult(
+    items.map((item) => ({
+      ...item,
+      installationChargePaise: item.installationChargePaise ?? 0,
+      installationChargeBilled: billed.has(String(item._id)),
+    })),
+    total,
+    query.page,
+    query.limit,
+  );
 }
 
 export async function getCustomer(customerId: string, auth: AuthContext) {
   const customer = await findAccessibleCustomer(customerId, auth);
-  const financialSummary = await getFinancialSummary(customer._id.toString());
-  return { customer, financialSummary };
+  const [financialSummary, isInstallationChargeBilled] = await Promise.all([
+    getFinancialSummary(customer._id.toString()),
+    installationChargeBilled(String(customer._id)),
+  ]);
+  return {
+    customer: {
+      ...customer,
+      installationChargePaise: customer.installationChargePaise ?? 0,
+      installationChargeBilled: isInstallationChargeBilled,
+    },
+    financialSummary,
+  };
 }
 
 export async function getOwnCustomer(auth: AuthContext) {
@@ -276,6 +322,7 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
           shopAddress: input.shopAddress,
           email,
           phone: input.phone,
+          installationChargePaise: input.installationChargePaise ?? 0,
           userId: user._id,
           assignedEmployeeIds,
           primaryEmployeeId,
@@ -294,7 +341,11 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
       action: 'CUSTOMER_ACCOUNT_CREATED',
       entityType: 'Customer',
       entityId: customerId,
-      metadata: { customerNumber: allocatedCustomerNumber, userId: user._id },
+      metadata: {
+        customerNumber: allocatedCustomerNumber,
+        userId: user._id,
+        installationChargePaise: input.installationChargePaise ?? 0,
+      },
     });
     const activation = await createCustomerInvitation(String(user._id), email);
     return { customerId: allocatedCustomerNumber, email, ...activation };
@@ -422,12 +473,16 @@ export async function updateCustomer(
   if (auth.role === 'CUSTOMER') throw forbidden();
   if (auth.role === 'EMPLOYEE') {
     requireEmployeePermission(auth, 'customers:update');
+    if ('installationChargePaise' in input)
+      requireEmployeePermission(auth, 'installation-charges:update');
     if ('assignedEmployeeIds' in input || 'primaryEmployeeId' in input) throw forbidden();
   }
   const current = await findAccessibleCustomer(customerId, auth);
   const update: Record<string, unknown> = {};
   const unset: Record<string, ''> = {};
   if (input.displayName !== undefined) update.displayName = input.displayName.trim().toUpperCase();
+  if (input.installationChargePaise !== undefined)
+    update.installationChargePaise = input.installationChargePaise;
   if (input.email !== undefined) {
     if (current.userId)
       throw new AuthError(
@@ -488,44 +543,6 @@ export async function updateCustomer(
   return customer;
 }
 
-export async function updateOwnCustomer(input: CustomerUpdateInput, auth: AuthContext) {
-  if (auth.role !== 'CUSTOMER' || !auth.customerId) throw forbidden();
-  if (
-    'assignedEmployeeIds' in input ||
-    'primaryEmployeeId' in input ||
-    'shopName' in input ||
-    'shopAddress' in input ||
-    'email' in input
-  )
-    throw forbidden();
-  const update: Record<string, unknown> = {};
-  const unset: Record<string, ''> = {};
-  if (input.displayName !== undefined) update.displayName = input.displayName.trim().toUpperCase();
-  if (input.phone !== undefined) {
-    if (input.phone === null) unset.phone = '';
-    else update.phone = input.phone;
-  }
-  const change: Record<string, unknown> = {};
-  if (Object.keys(update).length) change.$set = update;
-  if (Object.keys(unset).length) change.$unset = unset;
-  const customer = await CustomerModel.findOneAndUpdate(
-    { _id: auth.customerId, userId: auth.userId, status: 'ACTIVE' },
-    change,
-    { returnDocument: 'after', runValidators: true },
-  )
-    .select('_id userId customerNumber displayName shopName shopAddress email phone status')
-    .lean();
-  if (!customer) throw notFound();
-  await AuditLogModel.create({
-    actorUserId: auth.userId,
-    action: 'CUSTOMER_SELF_UPDATED',
-    entityType: 'Customer',
-    entityId: customer._id,
-    metadata: { fields: Object.keys(update) },
-  });
-  return customer;
-}
-
 export async function archiveCustomer(customerId: string, auth: AuthContext) {
   if (auth.role !== 'ADMIN') throw forbidden();
   const customer = await CustomerModel.findById(customerId);
@@ -547,6 +564,47 @@ export async function archiveCustomer(customerId: string, auth: AuthContext) {
     entityId: customer._id,
   });
   return customer;
+}
+
+export async function setCustomerStatus(customerId: string, status: 'ACTIVE' | 'INACTIVE', auth: AuthContext) {
+  if (auth.role === 'CUSTOMER') throw forbidden();
+  if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:update');
+  const accessible = await findAccessibleCustomer(customerId, auth);
+  const customer = await CustomerModel.findById(accessible._id);
+  if (!customer) throw notFound();
+  if (customer.status === status) return customer;
+  const previousStatus = customer.status;
+  customer.status = status;
+  await customer.save();
+  if (customer.userId) {
+    const user = await UserModel.findById(customer.userId);
+    if (user) {
+      if (status === 'INACTIVE') {
+        user.status = 'SUSPENDED';
+        await user.save();
+        await AuthSessionModel.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+      } else if (user.status === 'SUSPENDED') {
+        user.status = 'ACTIVE';
+        await user.save();
+      }
+    }
+  }
+  await AuditLogModel.create({ actorUserId: auth.userId, action: status === 'ACTIVE' ? 'CUSTOMER_ACTIVATED' : 'CUSTOMER_DEACTIVATED', entityType: 'Customer', entityId: customer._id, metadata: { changes: { status: { from: previousStatus, to: status } } } });
+  return customer;
+}
+
+export async function requestCustomerPasswordReset(customerId: string, auth: AuthContext) {
+  if (auth.role === 'CUSTOMER') throw forbidden();
+  if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:update');
+  const customer = await findAccessibleCustomer(customerId, auth);
+  if (!customer.userId || customer.status !== 'ACTIVE')
+    throw new AuthError(409, 'CUSTOMER_LOGIN_UNAVAILABLE', 'An active customer login is required to reset its password.');
+  const user = await UserModel.findOne({ _id: customer.userId, role: 'CUSTOMER', status: 'ACTIVE' }).select('email');
+  if (!user?.email) throw new AuthError(409, 'CUSTOMER_LOGIN_UNAVAILABLE', 'An active customer login is required to reset its password.');
+  const { issuePasswordReset } = await import('../auth/auth.service.js');
+  const sent = await issuePasswordReset(user.email);
+  if (sent) await AuditLogModel.create({ actorUserId: auth.userId, action: 'CUSTOMER_PASSWORD_RESET_REQUESTED', entityType: 'Customer', entityId: customer._id, metadata: { delivery: 'EMAIL' } });
+  return { sent };
 }
 
 export async function requestCustomerEmailChange(

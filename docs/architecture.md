@@ -72,6 +72,9 @@ Relationships are initial schema definitions and indexes, not finalized business
 - `User` holds login identity and status; Customer and Employee hold role-specific profiles.
 - Customer profiles use an immutable, globally unique `VRK-000001` customer number. Email is
   optional contact information; customer login uses the Customer ID and password.
+- Each customer has a configurable non-negative installation charge stored as integer paise. It is
+  only billed when an authorized staff member adds it to an invoice, and an issued charge is
+  recorded as a one-time invoice snapshot.
 - Catalogue products use PHYSICAL/SERVICE types, INR integer-paise purchase/selling prices,
   non-negative physical stock, optional HTTPS image URLs, and active/inactive/archived states.
 - Product and category changes are recorded in audit history. Invoice line item name/price fields
@@ -93,7 +96,11 @@ Relationships are initial schema definitions and indexes, not finalized business
 - Successful payment records are not silently edited or deleted. Corrections use auditable reversal
   or refund entries. Refunds require admin approval.
 - Invoice numbers use an atomic monthly counter in Asia/Kolkata. Invoice lines preserve name and
-  unit-price snapshots; invoice totals are recalculated from current server catalogue values.
+  unit-price snapshots; catalogue lines use current server values while customer installation
+  lines use the explicitly submitted amount.
+- Installation charges are separate invoice lines; a unique invoice marker prevents a second
+  active issued charge for the same customer. Voiding an unpaid invoice preserves its snapshots
+  and releases the one-time billing marker.
 - Manual CASH and bank-transfer payments use a unique idempotency key. Payment, allocation,
   stock, invoice-status, and audit mutations are committed together in a MongoDB transaction.
 - Customer UPI submissions remain pending until an authorized Admin or assigned Employee verifies
@@ -115,6 +122,14 @@ Relationships are initial schema definitions and indexes, not finalized business
 
 - Roles: Admin, Employee, Customer. Backend authorization checks role, explicit permission,
   customer ownership, and employee assignment for every protected record operation.
+- Employees start with no module permissions. Only Admin routes can list employees, change employee
+  profiles or permission sets, change account status, or request password resets. Employee profile
+  views are read-only; employee self-edit routes are not exposed. Deactivation synchronizes Employee
+  and User status, revokes active sessions, and retains audit and financial history.
+- Customer profile fields are read-only in the Customer Portal. Staff edits require
+  `customers:update`; installation-charge changes additionally require
+  `installation-charges:update`. Customer and employee names are normalized to uppercase by backend
+  persistence rules. Customer deactivation suspends the linked User and revokes active sessions.
 - Customer identity is derived from the authenticated principal, never an arbitrary request
   `customerId`.
 - Authentication uses a short-lived JWT access cookie plus a rotating opaque refresh cookie. Both
@@ -140,11 +155,14 @@ Relationships are initial schema definitions and indexes, not finalized business
 - Module groups: auth/users, customers, employees, products/services/categories, plans,
   subscriptions, invoices, payments/allocations/refunds, ledger, notifications, reports, settings,
   audit logs, and retained historical webhook events.
-- Customer UPI payments use the client-provided static QR and `virtualrakshakavach@aubank`, with
-  staff verification before ledger allocation. The actual QR asset must be supplied at
-  `client/public/upi-qr.png`; no generated substitute is permitted. Legacy Razorpay transaction
-  data remains historical only. Email and in-app reminders are initial channels; SMS/WhatsApp depend
-  on later provider and consent decisions.
+- Customer UPI payments use the client-provided static QR at
+  `client/public/images/virtual-raksha-kavach-upi-qr.jpeg`, UPI ID
+  `virtualrakshakavach@aubank`, and payee `VIRTUAL RAKSHA KAVACH`. The server generates a payment
+  link from the current invoice outstanding balance. Customer claims remain pending until staff
+  verification; the 30-minute message is an expected window, not an approval deadline. Do not
+  crop, distort, or replace the supplied QR. Legacy Razorpay transaction data remains historical
+  only. Email and in-app reminders are initial channels; SMS/WhatsApp depend on later provider and
+  consent decisions.
 - Customer records are staff-provisioned, soft-archived, employee-assignment scoped, and exposed to
   customers only through an authenticated profile linked to their session. Invitation tokens are
   stored hashed, single-use, and expire after 24 hours. Email changes for linked customer login

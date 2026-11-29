@@ -4,25 +4,28 @@ import { Types } from 'mongoose';
 import { app } from '../src/app.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
 import {
+  AuthSessionModel,
   CustomerCounterModel,
   CustomerModel,
   EmployeeModel,
   UserModel,
 } from '../src/modules/identity/identity.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
+import { InvoiceModel } from '../src/modules/finance/finance.model.js';
 import {
   archiveCustomer,
   createCustomer,
   getCustomer,
   listCustomers,
   updateCustomer,
+  setCustomerStatus,
 } from '../src/modules/customers/customer.service.js';
 import { createCustomerInvitation } from '../src/modules/auth/auth.service.js';
+import { customerRouter } from '../src/modules/customers/customer.routes.js';
 import {
   createCustomerSchema,
   customerListQuerySchema,
   updateCustomerSchema,
-  updateOwnCustomerSchema,
 } from '../src/modules/customers/customer.schemas.js';
 
 vi.mock('../src/modules/auth/auth.service.js', async (importOriginal) => {
@@ -71,6 +74,7 @@ describe('customer management service', () => {
     const query = chain([]);
     vi.spyOn(CustomerModel, 'find').mockReturnValue(query as never);
     vi.spyOn(CustomerModel, 'countDocuments').mockResolvedValue(0);
+    vi.spyOn(InvoiceModel, 'distinct').mockResolvedValue([] as never);
 
     const result = await listCustomers(employee, {
       q: 'Asha',
@@ -108,6 +112,15 @@ describe('customer management service', () => {
     const findSpy = vi.spyOn(CustomerModel, 'findOne');
     await expect(
       updateCustomer('665f00000000000000000008', { displayName: 'Changed name' }, restricted),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+    expect(findSpy).not.toHaveBeenCalled();
+  });
+
+  it('requires a separate installation charge permission before loading customer data', async () => {
+    const restricted = { ...employee, permissions: ['customers:read', 'customers:update'] };
+    const findSpy = vi.spyOn(CustomerModel, 'findOne');
+    await expect(
+      updateCustomer('665f00000000000000000008', { installationChargePaise: 5000 }, restricted),
     ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
     expect(findSpy).not.toHaveBeenCalled();
   });
@@ -150,8 +163,11 @@ describe('customer management service', () => {
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
     const [withoutEmail, withEmail] = await Promise.all([
-      createCustomer({ displayName: 'Asha Rao' }, admin),
-      createCustomer({ displayName: 'Asha Stores', email: 'asha@example.test' }, admin),
+      createCustomer({ displayName: 'Asha Rao', installationChargePaise: 0 }, admin),
+      createCustomer(
+        { displayName: 'Asha Stores', email: 'asha@example.test', installationChargePaise: 50_000 },
+        admin,
+      ),
     ]);
 
     expect([withoutEmail.customerId, withEmail.customerId].sort()).toEqual([
@@ -183,6 +199,14 @@ describe('customer management service', () => {
     expect(createdProfiles.find((profile) => profile.displayName === 'ASHA STORES')?.email).toBe(
       'asha@example.test',
     );
+    expect(
+      createdProfiles.find((profile) => profile.displayName === 'ASHA RAO')
+        ?.installationChargePaise,
+    ).toBe(0);
+    expect(
+      createdProfiles.find((profile) => profile.displayName === 'ASHA STORES')
+        ?.installationChargePaise,
+    ).toBe(50_000);
     expect(createUser).toHaveBeenCalledTimes(2);
     expect(createCustomerInvitation).toHaveBeenCalledTimes(2);
   });
@@ -218,6 +242,22 @@ describe('customer management service', () => {
     expect(findOneSpy).not.toHaveBeenCalled();
   });
 
+  it('lets an authorized employee deactivate an assigned customer and revokes sessions', async () => {
+    const id = '665f00000000000000000008';
+    const accessible = chain({ _id: id, userId: '665f00000000000000000020', status: 'ACTIVE' });
+    vi.spyOn(CustomerModel, 'findOne').mockReturnValue(accessible as never);
+    const customerDoc = { _id: id, userId: '665f00000000000000000020', status: 'ACTIVE', save: vi.fn().mockResolvedValue(undefined) };
+    vi.spyOn(CustomerModel, 'findById').mockResolvedValue(customerDoc as never);
+    const userDoc = { _id: customerDoc.userId, status: 'ACTIVE', save: vi.fn().mockResolvedValue(undefined) };
+    vi.spyOn(UserModel, 'findById').mockResolvedValue(userDoc as never);
+    const revoke = vi.spyOn(AuthSessionModel, 'updateMany').mockResolvedValue({ modifiedCount: 1 } as never);
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
+
+    await expect(setCustomerStatus(id, 'INACTIVE', employee)).resolves.toMatchObject({ status: 'INACTIVE' });
+    expect(userDoc.status).toBe('SUSPENDED');
+    expect(revoke).toHaveBeenCalledOnce();
+  });
+
   it('allows Admin to update the profile and a valid primary assignment', async () => {
     const employeeId = '665f00000000000000000003';
     const currentQuery = chain({
@@ -244,6 +284,7 @@ describe('customer management service', () => {
         displayName: 'Updated customer',
         shopName: 'Updated Store',
         shopAddress: 'New Sample Address',
+        installationChargePaise: 0,
         assignedEmployeeIds: [employeeId],
         primaryEmployeeId: employeeId,
       },
@@ -258,6 +299,7 @@ describe('customer management service', () => {
           displayName: 'UPDATED CUSTOMER',
           shopName: 'Updated Store',
           shopAddress: 'New Sample Address',
+          installationChargePaise: 0,
           assignedEmployeeIds: [employeeId],
           primaryEmployeeId: employeeId,
         },
@@ -313,6 +355,13 @@ describe('customer API access boundaries', () => {
     expect(response.body.error.code).toBe('UNAUTHENTICATED');
   });
 
+  it('does not expose a customer self-profile mutation endpoint', async () => {
+    const routePaths = customerRouter.stack.flatMap((layer) =>
+      layer.route?.methods.patch ? [layer.route.path] : [],
+    );
+    expect(routePaths).not.toContain('/me');
+  });
+
   it('rejects invalid search, pagination and customer input', async () => {
     expect(
       customerListQuerySchema.safeParse({ page: '0', limit: '500', unexpected: 'x' }).success,
@@ -321,6 +370,12 @@ describe('customer API access boundaries', () => {
       createCustomerSchema.safeParse({ displayName: 'Asha', email: 'not-an-email' }).success,
     ).toBe(false);
     expect(createCustomerSchema.safeParse({ displayName: 'Asha' }).success).toBe(true);
+    expect(
+      createCustomerSchema.safeParse({ displayName: 'Asha', installationChargePaise: 0 }).success,
+    ).toBe(true);
+    expect(
+      createCustomerSchema.safeParse({ displayName: 'Asha', installationChargePaise: -1 }).success,
+    ).toBe(false);
     expect(
       createCustomerSchema.safeParse({ displayName: 'Asha', email: 'asha@example.test' }).success,
     ).toBe(true);
@@ -354,15 +409,13 @@ describe('customer API access boundaries', () => {
         shopAddress: 'A'.repeat(1_001),
       }).success,
     ).toBe(false);
-    expect(
-      updateOwnCustomerSchema.safeParse({
-        email: 'contact@example.test',
-      }).success,
-    ).toBe(false);
+    expect(updateCustomerSchema.safeParse({ installationChargePaise: 0 }).success).toBe(true);
+    expect(updateCustomerSchema.safeParse({ installationChargePaise: -1 }).success).toBe(false);
     expect(CustomerModel.schema.path('customerNumber').options.immutable).toBe(true);
     expect(new CustomerModel({ displayName: 'Shree Balaji Traders' }).displayName).toBe(
       'SHREE BALAJI TRADERS',
     );
+    expect(new CustomerModel({ displayName: 'Customer' }).installationChargePaise).toBe(0);
     expect(
       new CustomerModel({ displayName: 'Customer', shopName: 'Shree Balaji Traders' }).shopName,
     ).toBe('Shree Balaji Traders');

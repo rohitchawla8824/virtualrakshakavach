@@ -47,6 +47,72 @@ const date = (value: Date) =>
     dateStyle: 'medium',
     timeZone: 'Asia/Kolkata',
   }).format(value);
+function wordsBelowThousand(value: number) {
+  const ones = [
+    'Zero',
+    'One',
+    'Two',
+    'Three',
+    'Four',
+    'Five',
+    'Six',
+    'Seven',
+    'Eight',
+    'Nine',
+    'Ten',
+    'Eleven',
+    'Twelve',
+    'Thirteen',
+    'Fourteen',
+    'Fifteen',
+    'Sixteen',
+    'Seventeen',
+    'Eighteen',
+    'Nineteen',
+  ];
+  const tens = [
+    '',
+    '',
+    'Twenty',
+    'Thirty',
+    'Forty',
+    'Fifty',
+    'Sixty',
+    'Seventy',
+    'Eighty',
+    'Ninety',
+  ];
+  const words: string[] = [];
+  let remainder = value;
+  if (remainder >= 100) {
+    words.push(`${ones[Math.floor(remainder / 100)]} Hundred`);
+    remainder %= 100;
+  }
+  if (remainder >= 20) {
+    words.push(tens[Math.floor(remainder / 10)]);
+    remainder %= 10;
+  }
+  if (remainder > 0) words.push(ones[remainder]);
+  return words.join(' ');
+}
+function amountInWords(paise: number) {
+  const amount = BigInt(paise);
+  let rupees = amount / 100n;
+  const paisePart = Number(amount % 100n);
+  const labels = ['', 'Thousand', 'Lakh', 'Crore', 'Arab', 'Kharab', 'Neel', 'Padma', 'Shankh'];
+  const groups = [Number(rupees % 1_000n)];
+  rupees /= 1_000n;
+  while (rupees > 0n) {
+    groups.push(Number(rupees % 100n));
+    rupees /= 100n;
+  }
+  const rupeeWords = groups
+    .map((group, index) => (group ? `${wordsBelowThousand(group)} ${labels[index]}`.trim() : ''))
+    .filter(Boolean)
+    .reverse()
+    .join(' ');
+  return `${rupeeWords || 'Zero'} Rupees${paisePart ? ` and ${wordsBelowThousand(paisePart)} Paise` : ''} Only`;
+}
 function wrap(value: string, width: number) {
   const words = value.split(/\s+/).filter(Boolean);
   const lines: string[] = [];
@@ -107,11 +173,20 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
     commands.push(
       '0.07 0.07 0.08 rg 0 792 595 50 re f',
       '0.78 0.06 0.18 rg 0 786 595 3 re f',
-      ...(image ? ['q 38 0 0 38 38 798 cm /Logo Do Q'] : []),
+      ...(image && dimensions
+        ? (() => {
+            const scale = Math.min(38 / dimensions.width, 38 / dimensions.height);
+            const width = dimensions.width * scale;
+            const height = dimensions.height * scale;
+            return [
+              `q ${width} 0 0 ${height} ${38 + (38 - width) / 2} ${798 + (38 - height) / 2} cm /Logo Do Q`,
+            ];
+          })()
+        : []),
     );
     text('VIRTUAL RAKSHA KAVACH', image ? 86 : 38, 820, 13, true, '0.98 0.98 0.99');
     text(
-      'Business address and contact details are not configured',
+      'Registered business address and contact details are not configured',
       image ? 86 : 38,
       804,
       7,
@@ -131,7 +206,7 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
       text('BILL TO', 330, 744, 8, true, '0.78 0.06 0.18');
       if (invoice.customerSnapshot?.customerNumber)
         text(`Customer ID: ${invoice.customerSnapshot.customerNumber}`, 330, 735, 8, true);
-      text(invoice.customerSnapshot?.displayName ?? 'Customer', 330, 720, 10, true);
+      text((invoice.customerSnapshot?.displayName ?? 'Customer').toUpperCase(), 330, 720, 10, true);
       let customerY = 705;
       for (const value of [
         invoice.customerSnapshot?.shopName ? `Shop: ${invoice.customerSnapshot.shopName}` : null,
@@ -206,14 +281,21 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
   const due = invoice.outstandingPaise ?? Math.max(0, invoice.totalPaise - paid);
   const paymentStatus =
     invoice.paymentStatus ?? (due === 0 ? 'PAID' : paid > 0 ? 'PARTIALLY PAID' : 'UNPAID');
-  const summaryLines = [
+  const summaryLines: Array<[string, string]> = [
     ['Subtotal', money(invoice.subtotalPaise)],
     ['Discount', `- ${money(invoice.discountPaise)}`],
     [
       'Taxable amount',
       money(invoice.taxablePaise ?? invoice.subtotalPaise - invoice.discountPaise),
     ],
-    [invoice.taxLabel ? `Tax (${invoice.taxLabel})` : 'Tax', money(invoice.taxPaise)],
+    ...(invoice.taxPaise > 0
+      ? [
+          [
+            invoice.taxLabel ? `Configured tax (${invoice.taxLabel})` : 'Configured tax',
+            money(invoice.taxPaise),
+          ] as [string, string],
+        ]
+      : []),
     ['Grand total', money(invoice.totalPaise)],
     ['Amount paid', money(paid)],
     ['Balance due', money(due)],
@@ -229,6 +311,9 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
     summaryY -= 18;
   }
   y = summaryY - 5;
+  if (y - 28 < 72) startContinuedPage();
+  text(`Amount in words: ${amountInWords(invoice.totalPaise)}`, 38, y, 8, true);
+  y -= 18;
   text(`PAYMENT STATUS: ${paymentStatus.replaceAll('_', ' ')}`, 38, y, 9, true, '0.78 0.06 0.18');
   y -= 18;
   const details = [
@@ -248,10 +333,21 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
     }
     y -= 5;
   }
-  if (invoice.taxConfigurationStatus === 'PENDING_APPROVAL') {
+  if (invoice.taxConfigurationStatus !== 'NOT_CONFIGURED') {
     if (y < 110) startContinuedPage();
     text(
-      'Tax configuration pending client/accountant approval; not a GST tax invoice.',
+      'GST applicability and invoice compliance are pending approval; this is not a GST tax invoice.',
+      38,
+      y,
+      7,
+      false,
+      '0.38 0.38 0.41',
+    );
+    y -= 20;
+  } else {
+    if (y < 110) startContinuedPage();
+    text(
+      'GST is not configured; this is not a GST tax invoice.',
       38,
       y,
       7,

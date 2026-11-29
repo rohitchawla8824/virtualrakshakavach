@@ -12,6 +12,7 @@ import {
 import {
   createPaymentSubmission,
   decidePaymentSubmission,
+  getInvoice,
   getPaymentSubmissionProof,
   listPaymentSubmissions,
 } from '../src/modules/finance/finance.service.js';
@@ -110,6 +111,50 @@ function stubSubmissionPrerequisites(existingReference = false) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('UPI payment submissions', () => {
+  it('builds the customer UPI link from the current invoice balance with encoded parameters', async () => {
+    const invoiceObjectId = new Types.ObjectId(invoiceId);
+    const invoice = {
+      _id: invoiceObjectId,
+      customerId: new Types.ObjectId(customerId),
+      invoiceNumber: 'VRK 2026/01',
+      customerSnapshot: { customerNumber: 'VRK-000031', displayName: 'TEST CUSTOMER' },
+      status: 'PARTIALLY_PAID',
+      totalPaise: 150_000,
+      subtotalPaise: 150_000,
+      discountPaise: 0,
+      taxPaise: 0,
+      issuedAt: new Date('2026-11-01T00:00:00.000Z'),
+      dueAt: new Date('2026-11-30T00:00:00.000Z'),
+      lines: [],
+    };
+    vi.spyOn(InvoiceModel, 'findById').mockReturnValue({
+      lean: vi.fn().mockResolvedValue(invoice),
+    } as never);
+    vi.spyOn(CustomerModel, 'findOne').mockReturnValue(
+      leanQuery({ _id: new Types.ObjectId(customerId) }) as never,
+    );
+    vi.spyOn(PaymentAllocationModel, 'aggregate').mockReturnValue(
+      aggregateQuery([{ _id: invoiceObjectId, paise: 25_000 }]) as never,
+    );
+    vi.spyOn(RefundModel, 'aggregate').mockReturnValue(aggregateQuery([]) as never);
+    const history = {
+      populate: vi.fn(),
+      sort: vi.fn(),
+      lean: vi.fn().mockResolvedValue([]),
+    };
+    history.populate.mockReturnValue(history);
+    history.sort.mockReturnValue(history);
+    vi.spyOn(PaymentAllocationModel, 'find').mockReturnValue(history as never);
+
+    const result = await getInvoice(invoiceId, customer);
+
+    expect(result.paidPaise).toBe(25_000);
+    expect(result.outstandingPaise).toBe(125_000);
+    expect(result.upiPaymentLink).toBe(
+      'upi://pay?pa=virtualrakshakavach%40aubank&pn=VIRTUAL%20RAKSHA%20KAVACH&am=1250.00&cu=INR&tn=VRK%202026%2F01',
+    );
+  });
+
   it('validates multipart paise values and requires staff-confirmed amounts for approval', () => {
     const submission = {
       invoiceId,

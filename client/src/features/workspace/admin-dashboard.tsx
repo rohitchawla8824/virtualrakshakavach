@@ -9,14 +9,13 @@ import {
   CalendarDays,
   Check,
   ChevronRight,
-  CircleDollarSign,
   Clock3,
   CreditCard,
+  IndianRupee,
   LayoutDashboard,
   LoaderCircle,
   LogOut,
   Menu,
-  Package,
   Plus,
   ReceiptText,
   ShieldCheck,
@@ -43,12 +42,6 @@ const sections = [
     icon: Users,
   },
   {
-    to: '/admin/catalogue',
-    label: 'Products & services',
-    description: 'Catalogue, categories and stock',
-    icon: Package,
-  },
-  {
     to: '/admin/subscriptions',
     label: 'Subscriptions',
     description: 'Plans, renewals and expiry',
@@ -72,11 +65,19 @@ const sections = [
     description: 'Business performance and exports',
     icon: BarChart3,
   },
+  {
+    to: '/admin/employees',
+    label: 'Employee Management',
+    description: 'Employee profiles, permissions and account access',
+    icon: Users,
+  },
 ];
 const employeePermissions = [
+  ['dashboard:read', 'View employee dashboard'],
   ['customers:read', 'View assigned customers'],
   ['customers:create', 'Create customer records and login accounts'],
   ['customers:update', 'Update customer details'],
+  ['installation-charges:update', 'Update installation charges'],
   ['subscriptions:read', 'View subscriptions'],
   ['subscriptions:assign', 'Assign subscriptions'],
   ['subscriptions:manage', 'Manage subscription plans'],
@@ -85,7 +86,7 @@ const employeePermissions = [
   ['payments:record', 'Record payments'],
   ['payments:verify', 'Verify customer UPI payments'],
   ['refunds:request', 'Request refunds'],
-  ['products:read', 'View products'],
+  ['products:read', 'Select products for invoices'],
 ] as const;
 
 function indiaDay(date: Date) {
@@ -170,7 +171,7 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
   const [phone, setPhone] = useState('');
   const [temporaryPassword, setTemporaryPassword] = useState('');
   const [passwordConfirmation, setPasswordConfirmation] = useState('');
-  const [permissions, setPermissions] = useState<string[]>(['customers:read']);
+  const [permissions, setPermissions] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [created, setCreated] = useState<{ employeeId: string; email: string }>();
   const [error, setError] = useState('');
@@ -316,10 +317,7 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
             </p>
             <fieldset className="rounded-2xl border border-slate-200 p-4">
               <legend className="px-1 text-sm font-semibold">Employee permissions</legend>
-              <p className="mb-3 text-xs text-slate-500">
-                All employees can create customer accounts. Grant only the additional access this
-                account needs.
-              </p>
+              <p className="mb-3 text-xs text-slate-500">Employees start with no module permissions. Grant only the access this account needs.</p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {employeePermissions.map(([permission, label]) => (
                   <label
@@ -533,12 +531,19 @@ export function AdminDashboardPage() {
               <Plus size={17} />
               <span className="hidden sm:inline">Add employee</span>
             </button>
+            <Button
+              variant="secondary"
+              className="hidden lg:inline-flex"
+              onClick={() => void logout()}
+            >
+              <LogOut size={16} /> Logout
+            </Button>
             <ActionMenu
               className="lg:hidden"
               label="Open account actions"
               items={[
                 {
-                  label: 'Sign out',
+                  label: 'Logout',
                   icon: LogOut,
                   onSelect: () => void logout(),
                   destructive: true,
@@ -591,7 +596,7 @@ export function AdminDashboardPage() {
             label="Collected · 30 days"
             value={collections.data ? money(metric(collections.data, 'amountPaise')) : undefined}
             detail="Successful payments received"
-            icon={CircleDollarSign}
+            icon={IndianRupee}
             loading={collections.isLoading}
             accent
           />

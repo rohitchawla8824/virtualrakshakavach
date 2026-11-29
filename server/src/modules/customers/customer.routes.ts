@@ -4,6 +4,8 @@ import { validateRequest } from '../../middleware/validate-request.js';
 import {
   activateExistingCustomerAccountController,
   archiveCustomerController,
+  setCustomerStatusController,
+  resetCustomerPasswordController,
   createCustomerController,
   getCustomerController,
   getOwnCustomerController,
@@ -13,7 +15,6 @@ import {
   requestCustomerEmailChangeController,
   requestOwnEmailChangeController,
   updateCustomerController,
-  updateOwnCustomerController,
 } from './customer.controller.js';
 import {
   createCustomerSchema,
@@ -21,10 +22,10 @@ import {
   customerOwnRecordParamsSchema,
   customerListQuerySchema,
   customerRecordParamsSchema,
+  customerStatusSchema,
   emailChangeSchema,
   relatedListQuerySchema,
   updateCustomerSchema,
-  updateOwnCustomerSchema,
 } from './customer.schemas.js';
 import { authenticateUser, requireCsrf } from '../auth/auth.middleware.js';
 
@@ -48,6 +49,18 @@ customerRouter.post(
   validateRequest({ body: createCustomerSchema }),
   createCustomerController,
 );
+customerRouter.patch(
+  '/:customerId/status',
+  requireCsrf,
+  validateRequest({ params: customerIdParamsSchema, body: customerStatusSchema }),
+  setCustomerStatusController,
+);
+customerRouter.post(
+  '/:customerId/password-reset',
+  requireCsrf,
+  validateRequest({ params: customerIdParamsSchema }),
+  resetCustomerPasswordController,
+);
 customerRouter.post(
   '/:customerId/activation',
   requireCsrf,
@@ -60,12 +73,6 @@ customerRouter.get(
   '/me/:kind',
   validateRequest({ params: customerOwnRecordParamsSchema, query: relatedListQuerySchema }),
   listOwnCustomerRecordsController,
-);
-customerRouter.patch(
-  '/me',
-  requireCsrf,
-  validateRequest({ body: updateOwnCustomerSchema }),
-  updateOwnCustomerController,
 );
 customerRouter.post(
   '/me/email-change',

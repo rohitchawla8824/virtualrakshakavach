@@ -10,6 +10,8 @@ export type CustomerRecord = {
   email?: string;
   hasLogin?: boolean;
   phone?: string;
+  installationChargePaise?: number;
+  installationChargeBilled?: boolean;
   status: 'ACTIVE' | 'INACTIVE';
   assignedEmployeeIds?: (EmployeeOption | string)[];
   primaryEmployeeId?: EmployeeOption | string | null;
@@ -71,12 +73,6 @@ export type EmployeeProfile = {
 };
 export const fetchOwnEmployeeProfile = () =>
   authenticatedApiRequest<{ profile: EmployeeProfile }>('/employees/me');
-export const updateOwnEmployeeProfile = (input: { displayName?: string; phone?: string | null }) =>
-  authenticatedApiRequest<{ profile: EmployeeProfile }>('/employees/me', {
-    method: 'PATCH',
-    body: JSON.stringify(input),
-  });
-
 export function fetchCustomerRecords(
   customerId: string | undefined,
   kind: 'subscriptions' | 'invoices' | 'payments',
@@ -100,6 +96,7 @@ export function createCustomer(input: {
   shopAddress?: string;
   email?: string;
   phone?: string;
+  installationChargePaise?: number;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
 }) {
@@ -123,18 +120,12 @@ export function updateCustomer(
     shopAddress?: string | null;
     email?: string | null;
     phone?: string | null;
+    installationChargePaise?: number;
     assignedEmployeeIds?: string[];
     primaryEmployeeId?: string | null;
   },
 ) {
   return authenticatedApiRequest<{ customer: CustomerRecord }>(`/customers/${customerId}`, {
-    method: 'PATCH',
-    body: JSON.stringify(input),
-  });
-}
-
-export function updateOwnCustomer(input: { displayName?: string; phone?: string | null }) {
-  return authenticatedApiRequest<{ customer: CustomerRecord }>('/customers/me', {
     method: 'PATCH',
     body: JSON.stringify(input),
   });
@@ -146,19 +137,23 @@ export function archiveCustomer(customerId: string) {
   });
 }
 
+export function setCustomerStatus(customerId: string, status: 'ACTIVE' | 'INACTIVE') {
+  return authenticatedApiRequest<{ customer: CustomerRecord }>(`/customers/${customerId}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  });
+}
+
+export function resetCustomerPassword(customerId: string) {
+  return authenticatedApiRequest<{ message: string }>(`/customers/${customerId}/password-reset`, {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
 export function requestCustomerEmailChange(customerId: string, email: string) {
   return authenticatedApiRequest<{ result: string; message: string }>(
     `/customers/${customerId}/email-change`,
     { method: 'POST', body: JSON.stringify({ email }) },
-  );
-}
-
-export function requestOwnEmailChange(email: string) {
-  return authenticatedApiRequest<{ result: string; message: string }>(
-    '/customers/me/email-change',
-    {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    },
   );
 }

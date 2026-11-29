@@ -2,7 +2,6 @@ import type { RequestHandler } from 'express';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { AuthError } from '../auth/auth.errors.js';
-import { CustomerModel } from '../identity/identity.model.js';
 import {
   createInvoice,
   createPaymentSubmission,
@@ -12,6 +11,7 @@ import {
   getPaymentSubmissionProof,
   getInvoice,
   getPayment,
+  getPaymentReceipt,
   issueInvoice,
   ledger,
   listInvoices,
@@ -23,7 +23,7 @@ import {
   setTaxConfiguration,
   voidInvoice,
 } from './finance.service.js';
-import { textPdf } from './finance.pdf.js';
+import { paymentReceiptPdf } from './finance.pdf.js';
 import { invoicePdf } from './invoice.pdf.js';
 function auth(req: Parameters<RequestHandler>[0]) {
   if (!req.auth) throw new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
@@ -49,16 +49,6 @@ function json(value: unknown): unknown {
   for (const [key, item] of Object.entries(out)) out[key] = json(item);
   return out;
 }
-const date = (value: unknown) =>
-  value instanceof Date
-    ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }).format(
-        value,
-      )
-    : '';
-const money = (paise: number) => {
-  const value = BigInt(paise);
-  return `INR ${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
-};
 async function pdfLogo() {
   try {
     return await readFile(resolve(process.cwd(), 'client', 'public', 'virtuallogo.jpeg'));
@@ -127,37 +117,13 @@ export const getPaymentController: RequestHandler = async (req, res) => {
 export const recordPaymentController: RequestHandler = async (req, res) =>
   res.status(201).json({ payment: json(await recordPayment(req.body, auth(req))) });
 export const receiptPdfController: RequestHandler = async (req, res) => {
-  const p = await getPayment(String(req.params.paymentId), auth(req));
-  const customer = await CustomerModel.findById(p.customerId)
-    .select('customerNumber displayName')
-    .lean();
-  const allocations = await (
-    await import('./finance.model.js')
-  ).PaymentAllocationModel.find({ paymentId: p._id })
-    .populate('invoiceId', 'invoiceNumber')
-    .lean();
-  const lines = [
-    `PAYMENT RECEIPT`,
-    `Receipt reference: ${p._id}`,
-    `Date: ${date(p.receivedAt ?? p.createdAt)}`,
-    `Customer: ${customer?.displayName?.toUpperCase() ?? 'Customer'}`,
-    `Customer ID: ${customer?.customerNumber ?? '—'}`,
-    '',
-    'PAYMENT DETAILS',
-    `Method: ${p.method}`,
-    `Status: ${p.status}`,
-    `Amount: ${money(p.amountPaise)}`,
-    `Reference: ${p.reference ?? '—'}`,
-    'Allocations:',
-    ...allocations.map(
-      (a) =>
-        `${(a.invoiceId as unknown as { invoiceNumber?: string })?.invoiceNumber ?? 'Invoice'}: ${money(a.amountPaise)}`,
-    ),
-  ];
+  const receipt = await getPaymentReceipt(String(req.params.paymentId), auth(req));
   res
     .type('application/pdf')
-    .setHeader('Content-Disposition', `inline; filename="receipt-${p._id}.pdf"`)
-    .send(textPdf(lines, await pdfLogo()));
+    .setHeader('Content-Disposition', `inline; filename="${receipt.receiptNumber}.pdf"`)
+    .setHeader('Cache-Control', 'private, no-store')
+    .setHeader('X-Content-Type-Options', 'nosniff')
+    .send(paymentReceiptPdf(receipt, await pdfLogo()));
 };
 export const customerLedgerController: RequestHandler = async (req, res) =>
   res.json(json(await ledger(auth(req), String(req.params.customerId))));

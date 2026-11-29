@@ -78,6 +78,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const [invoiceCustomerId, setInvoiceCustomerId] = useState('');
   const [invoiceCustomerSearch, setInvoiceCustomerSearch] = useState('');
   const [invoiceBillingAddress, setInvoiceBillingAddress] = useState('');
+  const [includeInstallationCharge, setIncludeInstallationCharge] = useState(false);
+  const [installationChargeAmount, setInstallationChargeAmount] = useState('0.00');
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [invoiceLines, setInvoiceLines] = useState([
@@ -136,6 +138,9 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
       }),
     enabled: invoiceOpen && canInvoice,
   });
+  const selectedInvoiceCustomer = invoiceCustomers.data?.items.find(
+    (item) => item.id === invoiceCustomerId,
+  );
   const ownCustomer = useQuery({
     queryKey: ['own-customer'],
     queryFn: fetchOwnCustomer,
@@ -200,6 +205,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
     mutationFn: (input: unknown) => createInvoice(input),
     onSuccess: ({ invoice }) => {
       refresh();
+      void qc.invalidateQueries({ queryKey: ['invoice-customers'] });
+      void qc.invalidateQueries({ queryKey: ['customers'] });
       setInvoiceOpen(false);
       show(invoice.status === 'DRAFT' ? 'Invoice draft saved.' : 'Invoice issued.', 'success');
       const prefix =
@@ -317,6 +324,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                 ]);
                 setInvoiceCustomerId('');
                 setInvoiceCustomerSearch('');
+                setIncludeInstallationCharge(false);
+                setInstallationChargeAmount('0.00');
                 setInvoiceOpen(true);
               }}
             >
@@ -501,6 +510,15 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                           >
                             View
                           </Link>
+                          {role === 'CUSTOMER' &&
+                            ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'].includes(i.status) && (
+                              <Link
+                                className="ml-3 font-semibold text-red-700 underline"
+                                to={`/portal/invoices/${i.id}#pay-now`}
+                              >
+                                Pay Now
+                              </Link>
+                            )}
                           <a
                             className="ml-3 font-semibold text-red-700 underline"
                             href={`/api/v1/invoices/${i.id}/pdf`}
@@ -745,14 +763,16 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                         <td className="px-4 py-3">{p.method}</td>
                         <td className="px-4 py-3">{p.status}</td>
                         <td className="px-4 py-3">
-                          <a
-                            className="font-semibold text-red-700 underline"
-                            href={`/api/v1/payments/${p.id}/receipt.pdf`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            Receipt
-                          </a>
+                          {p.status === 'SUCCEEDED' && (
+                            <a
+                              className="font-semibold text-red-700 underline"
+                              href={`/api/v1/payments/${p.id}/receipt.pdf`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Receipt
+                            </a>
+                          )}
                           {canRefund &&
                             p.status === 'SUCCEEDED' &&
                             p.method !== 'RAZORPAY_SANDBOX' && (
@@ -849,6 +869,9 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                       String(form.get('paymentInstructions') ?? '').trim() || undefined,
                     lines,
                     discountPaise: 0,
+                    ...(includeInstallationCharge
+                      ? { installationChargePaise: rupeesToPaise(installationChargeAmount) }
+                      : {}),
                     action,
                   });
                 } catch (error) {
@@ -864,6 +887,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                     setInvoiceCustomerSearch(event.target.value);
                     setInvoiceCustomerId('');
                     setInvoiceBillingAddress('');
+                    setIncludeInstallationCharge(false);
                   }}
                   placeholder="Customer ID, name, shop, address, email or phone"
                 />
@@ -880,8 +904,13 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                       if (customer) {
                         setInvoiceCustomerSearch(customer.displayName);
                         setInvoiceBillingAddress(customer.shopAddress ?? '');
+                        setIncludeInstallationCharge(false);
+                        setInstallationChargeAmount(
+                          moneyInput(customer.installationChargePaise ?? 0),
+                        );
                       } else {
                         setInvoiceBillingAddress('');
+                        setIncludeInstallationCharge(false);
                       }
                     }}
                     required
@@ -921,6 +950,43 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                   />
                 </label>
               </div>
+
+              {selectedInvoiceCustomer && (
+                <section className="mt-5 rounded-xl border border-slate-200 p-4">
+                  <label className="flex items-start gap-3">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={includeInstallationCharge}
+                      disabled={selectedInvoiceCustomer.installationChargeBilled === true}
+                      onChange={(event) => setIncludeInstallationCharge(event.target.checked)}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold">Add installation charge</span>
+                      <span className="mt-1 block text-sm text-slate-500">
+                        Suggested amount:{' '}
+                        {money(selectedInvoiceCustomer.installationChargePaise ?? 0)}
+                        {selectedInvoiceCustomer.installationChargeBilled
+                          ? ' · Already invoiced'
+                          : ' · Not added unless selected'}
+                      </span>
+                    </span>
+                  </label>
+                  {includeInstallationCharge &&
+                    selectedInvoiceCustomer.installationChargeBilled !== true && (
+                      <Field
+                        className="mt-3 max-w-xs"
+                        label="Installation Charge amount (₹)"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputMode="decimal"
+                        value={installationChargeAmount}
+                        onChange={(event) => setInstallationChargeAmount(event.target.value)}
+                      />
+                    )}
+                </section>
+              )}
 
               <section className="mt-6">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

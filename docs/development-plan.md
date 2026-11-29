@@ -31,7 +31,8 @@ and explicitly labelled development-only sample presentation data. Phase 3 added
 infrastructure, schemas/indexes, validation, and API hardening. Phase 4 added session authentication
 and authorization. Phase 5 includes customer management APIs, employee assignment scoping, customer self-service,
 financial-history read views, permission-aware customer actions, and staff-created customer records
-with immutable generated Customer IDs and optional contact emails. Customer login uses Customer ID
+with immutable generated Customer IDs, customer-specific integer-paise installation charges, and
+optional contact emails. Customer login uses Customer ID
 and password; accounts are invited through hashed, single-use activation links. Public customer
 signup is disabled. Admin-created employee accounts use hashed temporary passwords and required
 first-login password changes. Employees need `customers:create` to create customer accounts; only
@@ -40,7 +41,8 @@ Phase 6 adds catalogue models, permission-checked APIs, product/category audit h
 snapshot protection, and responsive catalogue screens. Phase 7 adds plans, customer periods, renewal
 and cancellation history, invoice association, expiry reconciliation and deduplicated in-app expiry
 notifications. Phase 8 adds invoice drafts and issue/cancellation audit events, immutable
-customer/product snapshots, integer-paise totals and balances, monthly numbering, optional configurable
+customer/product/installation-charge snapshots, one-time installation-charge billing protection,
+integer-paise totals and balances, monthly numbering, optional configurable
 taxes pending approval, A4 PDF/print, manual payment allocation, customer ledger, reserved refund
 approvals, PDF receipts, overdue reconciliation, and role-scoped finance screens. Phase 9 adds static
 UPI payment instructions, customer transaction submissions, optional bounded proof uploads,

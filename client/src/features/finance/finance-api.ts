@@ -13,6 +13,7 @@ export type Invoice = {
   };
   lines: Array<{
     catalogueItemIdSnapshot?: string;
+    chargeType?: 'INSTALLATION_CHARGE';
     nameSnapshot: string;
     descriptionSnapshot?: string;
     quantity: number;
@@ -37,6 +38,7 @@ export type Invoice = {
   paymentStatus?: string;
   paymentTerms?: string;
   paymentInstructions?: string;
+  upiPaymentLink?: string;
   notes?: string;
   taxConfigurationStatus?: string;
   taxLabel?: string;
@@ -70,12 +72,23 @@ export type PaymentSubmission = {
   verifiedAt?: string;
   createdAt: string;
 };
-type InvoiceListResponse = {
+export type InvoiceListResponse = {
   items: Invoice[];
   pagination: { page: number; limit: number; total: number; pages: number };
 };
 export const fetchInvoices = () =>
   authenticatedApiRequest<InvoiceListResponse>('/invoices?limit=100');
+export async function fetchAllInvoices() {
+  const first = await authenticatedApiRequest<InvoiceListResponse>('/invoices?page=1&limit=100');
+  const items = [...first.items];
+  for (let page = 2; page <= first.pagination.pages; page += 1) {
+    const next = await authenticatedApiRequest<InvoiceListResponse>(
+      `/invoices?page=${page}&limit=100`,
+    );
+    items.push(...next.items);
+  }
+  return { items, pagination: { ...first.pagination, page: 1, limit: items.length } };
+}
 export const fetchFilteredInvoices = (params: URLSearchParams) =>
   authenticatedApiRequest<InvoiceListResponse>(`/invoices?${params.toString()}`);
 export const fetchInvoice = (id: string) =>
@@ -92,6 +105,21 @@ export const voidInvoice = (id: string, reason: string) =>
   });
 export const fetchPayments = () =>
   authenticatedApiRequest<{ items: Payment[] }>('/payments?limit=100');
+export async function fetchAllPayments() {
+  const first = await authenticatedApiRequest<{
+    items: Payment[];
+    pagination: { page: number; limit: number; total: number; pages: number };
+  }>('/payments?page=1&limit=100');
+  const items = [...first.items];
+  for (let page = 2; page <= first.pagination.pages; page += 1) {
+    const next = await authenticatedApiRequest<{
+      items: Payment[];
+      pagination: { page: number; limit: number; total: number; pages: number };
+    }>(`/payments?page=${page}&limit=100`);
+    items.push(...next.items);
+  }
+  return { items, pagination: { ...first.pagination, page: 1, limit: items.length } };
+}
 export const fetchPaymentDetails = (id: string) =>
   authenticatedApiRequest<{
     allocations: Array<{ invoiceId: { id: string; invoiceNumber: string }; amountPaise: number }>;

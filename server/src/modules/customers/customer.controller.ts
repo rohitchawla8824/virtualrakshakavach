@@ -3,6 +3,8 @@ import { AuthError } from '../auth/auth.errors.js';
 import {
   activateExistingCustomerAccount,
   archiveCustomer,
+  setCustomerStatus,
+  requestCustomerPasswordReset,
   createCustomer,
   getCustomer,
   getOwnCustomer,
@@ -11,7 +13,6 @@ import {
   requestCustomerEmailChange,
   requestOwnEmailChange,
   updateCustomer,
-  updateOwnCustomer,
 } from './customer.service.js';
 
 function publicCustomer(value: Record<string, unknown>) {
@@ -100,18 +101,26 @@ export const updateCustomerController: RequestHandler = async (request, response
   });
 };
 
-export const updateOwnCustomerController: RequestHandler = async (request, response) => {
-  const customer = await updateOwnCustomer(request.body, customerAuth(request));
-  response.status(200).json({
-    customer: publicCustomer(customer as unknown as Record<string, unknown>),
-  });
-};
 
 export const archiveCustomerController: RequestHandler = async (request, response) => {
   const customer = await archiveCustomer(String(request.params.customerId), customerAuth(request));
   response.status(200).json({
     customer: publicCustomer(customer.toObject() as unknown as Record<string, unknown>),
   });
+};
+
+export const setCustomerStatusController: RequestHandler = async (request, response) => {
+  const customer = await setCustomerStatus(String(request.params.customerId), request.body.status, customerAuth(request));
+  response.status(200).json({ customer: publicCustomer(customer as unknown as Record<string, unknown>) });
+};
+
+export const resetCustomerPasswordController: RequestHandler = async (request, response) => {
+  const result = await requestCustomerPasswordReset(String(request.params.customerId), customerAuth(request));
+  if (!result.sent) {
+    response.status(503).json({ code: 'EMAIL_DELIVERY_UNAVAILABLE', message: 'Password reset email could not be sent. Check the configured email service.' });
+    return;
+  }
+  response.status(202).json({ message: 'Password reset link sent to the customer email.' });
 };
 
 export const requestCustomerEmailChangeController: RequestHandler = async (request, response) => {

@@ -23,6 +23,7 @@ import { paymentFingerprint } from '../src/modules/finance/finance.service.js';
 import {
   createInvoice,
   getInvoice,
+  getPaymentReceipt,
   issueInvoice,
   listInvoices,
   listPayments,
@@ -30,7 +31,7 @@ import {
   voidInvoice,
 } from '../src/modules/finance/finance.service.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
-import { textPdf } from '../src/modules/finance/finance.pdf.js';
+import { paymentReceiptPdf, textPdf } from '../src/modules/finance/finance.pdf.js';
 import { invoicePdf } from '../src/modules/finance/invoice.pdf.js';
 import {
   recordPaymentSchema,
@@ -100,6 +101,9 @@ describe('financial calculations and safeguards', () => {
       session: vi.fn().mockReturnThis(),
       lean: vi.fn().mockResolvedValue([]),
     } as never);
+    vi.spyOn(InvoiceModel, 'exists').mockReturnValue({
+      session: vi.fn().mockResolvedValue(null),
+    } as never);
     vi.spyOn(InvoiceCounterModel, 'updateOne').mockResolvedValue({} as never);
     vi.spyOn(InvoiceCounterModel, 'findOneAndUpdate').mockResolvedValue({ value: 1 } as never);
     const session = {
@@ -124,6 +128,7 @@ describe('financial calculations and safeguards', () => {
         customerId,
         dueAt: '2026-12-10T00:00:00.000Z',
         lines: [{ productId, quantity: 1 }],
+        installationChargePaise: 0,
         discountPaise: 0,
         action: 'DRAFT',
       },
@@ -142,6 +147,62 @@ describe('financial calculations and safeguards', () => {
       ],
       { session },
     );
+    expect(createInvoiceRecord).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          lines: expect.arrayContaining([
+            expect.objectContaining({
+              chargeType: 'INSTALLATION_CHARGE',
+              nameSnapshot: 'Installation Charge',
+              unitPricePaise: 0,
+              lineTotalPaise: 0,
+            }),
+          ]),
+        }),
+      ],
+      { session },
+    );
+  });
+  it('prevents issuing a second installation charge invoice for a customer', async () => {
+    const invoiceId = new mongoose.Types.ObjectId('665f00000000000000000023');
+    const customerId = new mongoose.Types.ObjectId(customerProfileId);
+    const invoice = {
+      _id: invoiceId,
+      customerId,
+      status: 'DRAFT',
+      issuedAt: new Date('2026-12-01T00:00:00.000Z'),
+      dueAt: new Date('2026-12-10T00:00:00.000Z'),
+      lines: [{ chargeType: 'INSTALLATION_CHARGE' }],
+      save: vi.fn(),
+    };
+    vi.spyOn(InvoiceModel, 'findById').mockReturnValue({
+      session: vi.fn().mockResolvedValue(invoice),
+    } as never);
+    vi.spyOn(InvoiceModel, 'exists').mockReturnValue({
+      session: vi.fn().mockResolvedValue({ _id: 'already-billed' }),
+    } as never);
+    vi.spyOn(CustomerModel, 'findOne').mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        lean: vi.fn().mockResolvedValue({ _id: customerId }),
+      }),
+    } as never);
+    const session = {
+      withTransaction: vi.fn(async (callback: () => Promise<unknown>) => callback()),
+      endSession: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.spyOn(mongoose, 'startSession').mockResolvedValue(session as never);
+    const admin: AuthContext = {
+      userId: '665f00000000000000000024',
+      sessionId: 'duplicate-installation-charge-test',
+      role: 'ADMIN',
+      permissions: [],
+    };
+
+    await expect(issueInvoice(String(invoiceId), admin)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'INSTALLATION_CHARGE_ALREADY_INVOICED',
+    });
+    expect(invoice.save).not.toHaveBeenCalled();
   });
   it('allocates a full invoice payment exactly', () =>
     expect(planPaymentAllocation('SUCCEEDED', 10_000, open)).toEqual({
@@ -225,7 +286,7 @@ describe('financial calculations and safeguards', () => {
         shopName: 'Synthetic Safety Shop',
       },
       lines: Array.from({ length: 60 }, (_, index) => ({
-        nameSnapshot: `Service ${index + 1}`,
+        nameSnapshot: index === 0 ? 'Installation Charge' : `Service ${index + 1}`,
         descriptionSnapshot: 'A synthetic item description for invoice pagination testing.',
         quantity: 1,
         unitPricePaise: 1_000,
@@ -238,7 +299,93 @@ describe('financial calculations and safeguards', () => {
     expect(pdf).toContain('(PAYMENT STATUS: PARTIALLY PAID)');
     expect(pdf).toContain('(Customer ID: VRK-000001)');
     expect(pdf).toContain('(Shop: Synthetic Safety Shop)');
+    expect(pdf).toContain('(Installation Charge)');
     expect(pdf).toContain('(Authorized signature)');
+  });
+  it('keeps invoice PDFs clearly separate from GST tax invoices', () => {
+    const pdf = invoicePdf({
+      invoiceNumber: 'VRK-202611-000002',
+      status: 'ISSUED',
+      issuedAt: new Date('2026-11-01T00:00:00.000Z'),
+      dueAt: new Date('2026-11-10T00:00:00.000Z'),
+      subtotalPaise: 150_000,
+      discountPaise: 0,
+      taxPaise: 0,
+      totalPaise: 150_000,
+      taxConfigurationStatus: 'NOT_CONFIGURED',
+      customerSnapshot: { displayName: 'Synthetic Customer' },
+      lines: [
+        {
+          nameSnapshot: 'Service',
+          quantity: 1,
+          unitPricePaise: 150_000,
+          lineTotalPaise: 150_000,
+        },
+      ],
+    }).toString();
+    expect(pdf).toContain('(INVOICE)');
+    expect(pdf).toContain('(GST is not configured; this is not a GST tax invoice.)');
+    expect(pdf).toContain('(Amount in words: One Thousand Five Hundred Rupees Only)');
+    expect(pdf).not.toContain('(TAX INVOICE)');
+  });
+  it('creates a separate receipt PDF with verification and historical balance details', () => {
+    const pdf = paymentReceiptPdf({
+      receiptNumber: 'VRK-RCP-665F00000000000000000040',
+      customer: {
+        customerNumber: 'VRK-000001',
+        displayName: 'Synthetic Customer',
+        shopName: 'Synthetic Safety Shop',
+        address: '12 Sample Road',
+      },
+      payment: {
+        amountPaise: 2_500,
+        method: 'UPI',
+        reference: 'TEST-UTR-123',
+        receivedAt: new Date('2026-11-01T08:00:00.000Z'),
+        status: 'SUCCEEDED',
+        verificationStatus: 'VERIFIED',
+        verifiedAt: new Date('2026-11-01T08:15:00.000Z'),
+        verifiedByName: 'Synthetic Admin',
+        verifiedByRole: 'Admin',
+      },
+      allocations: [
+        {
+          invoiceNumber: 'VRK-INV-0001',
+          amountPaise: 2_500,
+          previousOutstandingPaise: 7_000,
+          remainingOutstandingPaise: 4_500,
+        },
+      ],
+    }).toString();
+    expect(pdf).toContain('(PAYMENT RECEIPT)');
+    expect(pdf).toContain('(VRK-INV-0001)');
+    expect(pdf).toContain('(Reference: TEST-UTR-123)');
+    expect(pdf).toContain('(Verification: VERIFIED)');
+    expect(pdf).toContain('(Authorized verification)');
+    expect(pdf).toContain('/MediaBox [0 0 595 842]');
+    expect(pdf).not.toContain('(Not captured)');
+  });
+  it('does not provide a receipt for a payment that is not successful', async () => {
+    const paymentId = '665f00000000000000000040';
+    const paymentQuery = {
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue({
+        _id: new mongoose.Types.ObjectId(paymentId),
+        customerId: new mongoose.Types.ObjectId(customerProfileId),
+        status: 'PENDING',
+        method: 'UPI',
+      }),
+    };
+    vi.spyOn(PaymentModel, 'findById').mockReturnValue(paymentQuery as never);
+    vi.spyOn(CustomerModel, 'findOne').mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        lean: vi.fn().mockResolvedValue({ _id: customerProfileId }),
+      }),
+    } as never);
+    await expect(getPaymentReceipt(paymentId, customerSession)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'PAYMENT_RECEIPT_NOT_AVAILABLE',
+    });
   });
   it('rejects over-allocation and invalid duplicate invoice allocations', () => {
     expect(() =>
@@ -308,9 +455,18 @@ describe('financial calculations and safeguards', () => {
             discountPaise: 200,
           },
         ],
+        installationChargePaise: 0,
         action: 'DRAFT',
       }).success,
     ).toBe(true);
+    expect(
+      createInvoiceSchema.safeParse({
+        customerId: '665f00000000000000000001',
+        dueAt: '2025-01-01T00:00:00Z',
+        lines: [{ productId: '665f00000000000000000002', quantity: 1 }],
+        installationChargePaise: -1,
+      }).success,
+    ).toBe(false);
   });
   it('fingerprints retries consistently and detects changed duplicate request data', () => {
     const input = {
@@ -341,7 +497,17 @@ describe('financial calculations and safeguards', () => {
     };
     expect(lines.schema.path('nameSnapshot')).toBeDefined();
     expect(lines.schema.path('unitPricePaise')).toBeDefined();
+    expect(lines.schema.path('chargeType')).toBeDefined();
     expect(customerSnapshot.schema.path('shopName')).toBeDefined();
+    expect(
+      InvoiceModel.schema
+        .indexes()
+        .find(([fields]) => 'installationChargeCustomerId' in fields)?.[1],
+    ).toMatchObject({
+      unique: true,
+      sparse: true,
+      name: 'invoices_installation_charge_customer_unique',
+    });
     const response = await request(app).get('/api/v1/invoices');
     expect(response.status).toBe(401);
   });

@@ -47,6 +47,9 @@ const invoiceFields = {
 export const createInvoiceSchema = z
   .object({ ...invoiceFields, action: z.enum(['DRAFT', 'ISSUE']).default('ISSUE') })
   .strict()
+  .extend({
+    installationChargePaise: z.number().int().safe().min(0).optional(),
+  })
   .refine((value) => !value.issuedAt || new Date(value.dueAt) >= new Date(value.issuedAt), {
     message: 'Due date cannot be before invoice date.',
     path: ['dueAt'],

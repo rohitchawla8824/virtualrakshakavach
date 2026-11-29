@@ -300,7 +300,7 @@ export async function loadPublicUser(userId: string) {
 
 export async function issuePasswordReset(email: string) {
   const user = await UserModel.findOne({ email: email.trim().toLowerCase(), status: 'ACTIVE' });
-  if (!user || !emailDeliveryConfigured()) return;
+  if (!user || !emailDeliveryConfigured()) return false;
   await OneTimeTokenModel.updateMany(
     { userId: user._id, purpose: 'PASSWORD_RESET', consumedAt: null },
     { $set: { consumedAt: new Date() } },
@@ -314,11 +314,13 @@ export async function issuePasswordReset(email: string) {
   });
   try {
     await sendAccountLink(email.trim().toLowerCase(), 'password reset', token);
+    return true;
   } catch (error) {
     logger.warn(
       { errorName: error instanceof Error ? error.name : 'UnknownError' },
       'Password reset delivery failed',
     );
+    return false;
   }
 }
 
@@ -578,11 +580,29 @@ export async function setAccountStatus(
       { userId: user._id, revokedAt: null },
       { $set: { revokedAt: new Date() } },
     );
+  let entityType = 'User';
+  let entityId = user._id;
+  if (user.role === 'EMPLOYEE') {
+    const employee = await EmployeeModel.findOneAndUpdate(
+      { userId: user._id },
+      { $set: { status: status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE' } },
+      { returnDocument: 'after' },
+    );
+    if (employee) { entityType = 'Employee'; entityId = employee._id; }
+  } else if (user.role === 'CUSTOMER') {
+    const customer = await CustomerModel.findOneAndUpdate(
+      { userId: user._id },
+      { $set: { status: status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE' } },
+      { returnDocument: 'after' },
+    );
+    if (customer) { entityType = 'Customer'; entityId = customer._id; }
+  }
   await AuditLogModel.create({
     actorUserId,
     action: status === 'ACTIVE' ? 'ACCOUNT_ACTIVATED' : 'ACCOUNT_DEACTIVATED',
-    entityType: 'User',
-    entityId: user._id,
+    entityType,
+    entityId,
+    metadata: { changes: { accountStatus: { to: status }, profileStatus: { to: status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE' } } },
   });
   return publicUser(user);
 }

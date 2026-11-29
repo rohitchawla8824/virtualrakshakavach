@@ -3,6 +3,7 @@ import { model, Schema } from 'mongoose';
 const invoiceLineSchema = new Schema(
   {
     catalogueItemIdSnapshot: { type: Schema.Types.ObjectId },
+    chargeType: { type: String, enum: ['INSTALLATION_CHARGE'] },
     nameSnapshot: { type: String, required: true, maxlength: 160 },
     descriptionSnapshot: { type: String, trim: true, maxlength: 2_000 },
     quantity: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
@@ -38,6 +39,7 @@ const invoiceSchema = new Schema(
   {
     invoiceNumber: { type: String, required: true, trim: true, maxlength: 64 },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
+    installationChargeCustomerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customerSnapshot: { type: invoiceCustomerSnapshotSchema },
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription' },
     sourceKey: { type: String, trim: true, maxlength: 128 },
@@ -92,6 +94,10 @@ invoiceSchema.index({ customerId: 1, issuedAt: -1 }, { name: 'invoices_customer_
 invoiceSchema.index({ status: 1, dueAt: 1 }, { name: 'invoices_status_due' });
 invoiceSchema.index({ issuedAt: -1, status: 1 }, { name: 'invoices_issued_status' });
 invoiceSchema.index(
+  { installationChargeCustomerId: 1 },
+  { unique: true, sparse: true, name: 'invoices_installation_charge_customer_unique' },
+);
+invoiceSchema.index(
   { sourceKey: 1 },
   { unique: true, sparse: true, name: 'invoices_source_key_unique' },
 );
@@ -104,6 +110,25 @@ const invoiceCounterSchema = new Schema(
   { timestamps: true, versionKey: false },
 );
 
+const paymentBalanceSnapshotSchema = new Schema(
+  {
+    invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice', required: true },
+    invoiceNumber: { type: String, trim: true, maxlength: 64 },
+    previousOutstandingPaise: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+    },
+    remainingOutstandingPaise: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+    },
+  },
+  { _id: false },
+);
 const paymentSchema = new Schema(
   {
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
@@ -128,6 +153,7 @@ const paymentSchema = new Schema(
     reference: { type: String, trim: true, maxlength: 120 },
     referenceKey: { type: String, trim: true, maxlength: 120, select: false },
     submissionId: { type: Schema.Types.ObjectId, ref: 'PaymentSubmission', select: false },
+    receiptBalanceSnapshots: { type: [paymentBalanceSnapshotSchema], default: [] },
     providerPaymentId: { type: String, trim: true, maxlength: 80, select: false },
     requestFingerprint: { type: String, select: false },
   },

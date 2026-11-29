@@ -7,7 +7,6 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Package,
   ShieldCheck,
   Users,
   Wallet,
@@ -37,10 +36,9 @@ const links = {
   ],
   CUSTOMER: [
     { to: '/portal', label: 'Dashboard', icon: LayoutDashboard },
-    { to: '/portal/products', label: 'My products', icon: Package },
     { to: '/portal/subscriptions', label: 'My subscriptions', icon: ShieldCheck },
     { to: '/portal/invoices', label: 'My invoices', icon: FileText },
-    { to: '/portal/payments', label: 'Payment history', icon: Wallet },
+    { to: '/portal/payments', label: 'Payments', icon: Wallet },
     { to: '/portal/profile', label: 'Personal profile', icon: UserRound },
   ],
 } satisfies Record<PortalRole, Array<{ to: string; label: string; icon: typeof Users }>>;
@@ -68,11 +66,12 @@ export function PortalLayout({ role }: { role: PortalRole }) {
   const visibleLinks = employee
     ? links.EMPLOYEE.filter((link) => {
         if (
-          link.to === '/employee' ||
           link.to === '/employee/profile' ||
-          link.to === '/employee/customers'
+          (link.to === '/employee' && user.data?.permissions?.includes('dashboard:read') === true)
         )
           return true;
+        if (link.to === '/employee/customers')
+          return user.data?.permissions?.includes('customers:read') === true;
         if (link.to === '/employee/subscriptions')
           return user.data?.permissions?.includes('subscriptions:read') === true;
         if (link.to === '/employee/invoices')
@@ -195,12 +194,13 @@ export function PortalLayout({ role }: { role: PortalRole }) {
               <Badge tone="slate">{employee ? 'Employee' : 'Customer'}</Badge>
             </div>
             <button
-              aria-label="Sign out"
-              title="Sign out"
-              className={`rounded-lg p-2 transition ${employee ? 'text-slate-400 hover:bg-white/10 hover:text-white' : 'text-slate-500 hover:bg-red-50 hover:text-[#C8102E]'}`}
+              aria-label="Logout"
+              title="Logout"
+              className={`flex shrink-0 items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${employee ? 'border-white/10 text-slate-300 hover:bg-white/10 hover:text-white' : 'border-slate-200 text-slate-600 hover:bg-red-50 hover:text-[#C8102E]'}`}
               onClick={() => void logout()}
             >
-              <LogOut size={18} />
+              <LogOut size={16} />
+              <span>Logout</span>
             </button>
           </div>
         </div>
@@ -241,7 +241,7 @@ export function PortalLayout({ role }: { role: PortalRole }) {
               items={[
                 { label: profileLabel, icon: profileIcon, to: profilePath },
                 {
-                  label: 'Sign out',
+                  label: 'Logout',
                   icon: LogOut,
                   onSelect: () => void logout(),
                   destructive: true,

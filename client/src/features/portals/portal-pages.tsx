@@ -1,7 +1,6 @@
-import { useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   CalendarClock,
@@ -13,20 +12,16 @@ import {
 } from 'lucide-react';
 import {
   Badge,
-  Button,
   EmptyState,
   ErrorState,
-  Field,
   Panel,
   Skeleton,
 } from '@/components/ui/primitives';
-import { useToasts } from '@/components/ui/use-toasts';
-import { getCurrentUser, updatePassword } from '@/features/auth/auth-api';
+import { getCurrentUser } from '@/features/auth/auth-api';
 import {
   fetchCustomers,
   fetchOwnCustomer,
   fetchOwnEmployeeProfile,
-  updateOwnEmployeeProfile,
 } from '@/features/customers/customer-api';
 import { fetchInvoices, fetchNotifications, fetchPayments } from '@/features/finance/finance-api';
 import { fetchSubscriptions } from '@/features/subscriptions/subscription-api';
@@ -121,15 +116,6 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
     role === 'CUSTOMER'
       ? (own.data?.financialSummary.outstandingPaise ?? 0)
       : unpaidInvoices.reduce((sum, item) => sum + item.totalPaise, 0);
-  const productRows = (invoices.data?.items ?? [])
-    .flatMap((invoice) =>
-      invoice.lines.map((line) => ({
-        ...line,
-        invoice: invoice.invoiceNumber,
-        issuedAt: invoice.issuedAt,
-      })),
-    )
-    .slice(0, 5);
   const loading =
     user.isLoading ||
     (role === 'CUSTOMER' && own.isLoading) ||
@@ -179,7 +165,17 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
             Your portal data is loaded from your authorized account records.
           </p>
         </div>
-        <Badge tone="green">Live account data</Badge>
+        <div className="flex items-center gap-3">
+          {role === 'CUSTOMER' && (
+            <Link
+              to="/portal/payments"
+              className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-action px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
+            >
+              <CreditCard size={16} /> Payments <ArrowRight size={16} />
+            </Link>
+          )}
+          <Badge tone="green">Live account data</Badge>
+        </div>
       </header>
       {role === 'EMPLOYEE' ? (
         <>
@@ -433,37 +429,6 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
           <div className="grid gap-6 xl:grid-cols-2">
             <Panel className="overflow-hidden">
               <div className="flex items-center justify-between border-b border-slate-100 p-5">
-                <h2 className="font-semibold">My products</h2>
-                <Link className="text-sm font-semibold text-[#C8102E]" to="/portal/products">
-                  View all
-                </Link>
-              </div>
-              {productRows.length ? (
-                <div className="divide-y divide-slate-100">
-                  {productRows.map((item, index) => (
-                    <div
-                      key={`${item.invoice}-${item.nameSnapshot}-${index}`}
-                      className="flex justify-between gap-3 px-5 py-4"
-                    >
-                      <div>
-                        <p className="font-semibold">{item.nameSnapshot}</p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          Invoice {item.invoice} · Qty {item.quantity}
-                        </p>
-                      </div>
-                      <span className="text-sm text-slate-500">{date(item.issuedAt)}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <EmptyState
-                  title="No purchased products yet"
-                  description="Products recorded on your invoices will appear here."
-                />
-              )}
-            </Panel>
-            <Panel className="overflow-hidden">
-              <div className="flex items-center justify-between border-b border-slate-100 p-5">
                 <h2 className="font-semibold">Recent invoices</h2>
                 <Link className="text-sm font-semibold text-[#C8102E]" to="/portal/invoices">
                   View all
@@ -524,74 +489,8 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
   );
 }
 
-export function PortalProductsPage() {
-  const invoices = useQuery({ queryKey: ['invoices'], queryFn: fetchInvoices });
-  const rows =
-    invoices.data?.items.flatMap((invoice) =>
-      invoice.lines.map((line, index) => ({
-        key: `${invoice.id}-${index}`,
-        ...line,
-        invoiceNumber: invoice.invoiceNumber,
-        issuedAt: invoice.issuedAt,
-      })),
-    ) ?? [];
-  return (
-    <main className="space-y-6">
-      <header>
-        <p className="text-xs font-bold uppercase tracking-[.18em] text-[#C8102E]">
-          Customer records
-        </p>
-        <h1 className="mt-2 text-3xl font-bold">My products</h1>
-        <p className="mt-2 text-sm text-slate-500">Product and service items from your invoices.</p>
-      </header>
-      {invoices.isLoading ? (
-        <Skeleton className="h-64" />
-      ) : invoices.isError ? (
-        <ErrorState retry={() => void invoices.refetch()} />
-      ) : (
-        <Panel className="overflow-hidden">
-          {rows.length ? (
-            <div className="divide-y divide-slate-100">
-              {rows.map((row) => (
-                <div
-                  key={row.key}
-                  className="flex flex-wrap items-center justify-between gap-3 p-5"
-                >
-                  <div>
-                    <p className="font-semibold">{row.nameSnapshot}</p>
-                    <p className="mt-1 text-sm text-slate-500">
-                      Invoice {row.invoiceNumber} · Quantity {row.quantity} · {date(row.issuedAt)}
-                    </p>
-                  </div>
-                  <p className="font-semibold">{money(row.lineTotalPaise)}</p>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              title="No products on your account"
-              description="Purchased items will be listed after they appear on an invoice."
-            />
-          )}
-        </Panel>
-      )}
-    </main>
-  );
-}
-
 export function EmployeeProfilePage() {
   const profile = useQuery({ queryKey: ['employee-profile'], queryFn: fetchOwnEmployeeProfile });
-  const qc = useQueryClient();
-  const { show, view } = useToasts();
-  const save = useMutation({
-    mutationFn: updateOwnEmployeeProfile,
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['employee-profile'] });
-      show('Profile updated.', 'success');
-    },
-    onError: (error) =>
-      show(error instanceof Error ? error.message : 'Could not update profile.', 'error'),
-  });
   if (profile.isLoading) return <Skeleton className="h-80" />;
   if (profile.isError || !profile.data) return <ErrorState retry={() => void profile.refetch()} />;
   const employee = profile.data.profile;
@@ -602,20 +501,15 @@ export function EmployeeProfilePage() {
           Employee account
         </p>
         <h1 className="mt-2 text-3xl font-bold">Profile & security</h1>
-        <p className="mt-2 text-sm text-slate-500">
-          Update your contact profile or change your account password.
-        </p>
+        <p className="mt-2 text-sm text-slate-500">Your profile is managed by an administrator.</p>
       </header>
-      {view}
-      <div className="grid gap-6 xl:grid-cols-2">
-        <ProfileForm
-          initialName={employee.displayName}
-          initialPhone={employee.phone ?? ''}
-          busy={save.isPending}
-          onSave={(displayName, phone) => save.mutate({ displayName, phone: phone || null })}
-        />
-        <PasswordForm />
-      </div>
+      <Panel className="p-5">
+        <h2 className="text-lg font-semibold">Personal details</h2>
+        <dl className="mt-4 grid gap-4 sm:grid-cols-2">
+          <div><dt className="text-xs text-slate-500">Name</dt><dd className="mt-1 font-medium">{employee.displayName}</dd></div>
+          <div><dt className="text-xs text-slate-500">Phone</dt><dd className="mt-1 font-medium">{employee.phone || 'Not provided'}</dd></div>
+        </dl>
+      </Panel>
       <Panel className="p-5">
         <h2 className="font-semibold">Your permissions</h2>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -633,118 +527,5 @@ export function EmployeeProfilePage() {
         </div>
       </Panel>
     </main>
-  );
-}
-
-function ProfileForm({
-  initialName,
-  initialPhone,
-  busy,
-  onSave,
-}: {
-  initialName: string;
-  initialPhone: string;
-  busy: boolean;
-  onSave: (name: string, phone: string) => void;
-}) {
-  const [name, setName] = useState(initialName);
-  const [phone, setPhone] = useState(initialPhone);
-  return (
-    <Panel className="p-5">
-      <h2 className="text-lg font-semibold">Personal details</h2>
-      <form
-        className="mt-4 space-y-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onSave(name, phone);
-        }}
-      >
-        <Field
-          label="Display name"
-          required
-          minLength={1}
-          maxLength={160}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <Field
-          label="Phone"
-          maxLength={32}
-          value={phone}
-          onChange={(event) => setPhone(event.target.value)}
-        />
-        <Button type="submit" disabled={busy}>
-          {busy ? 'Saving…' : 'Save profile'}
-        </Button>
-      </form>
-    </Panel>
-  );
-}
-
-function PasswordForm() {
-  const navigate = useNavigate();
-  const { show } = useToasts();
-  const [current, setCurrent] = useState('');
-  const [next, setNext] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const change = useMutation({
-    mutationFn: () => updatePassword(current, next),
-    onSuccess: () => {
-      show('Password changed. Sign in again with your new password.', 'success');
-      navigate('/login', { replace: true });
-    },
-    onError: (error) =>
-      show(error instanceof Error ? error.message : 'Could not change password.', 'error'),
-  });
-  return (
-    <Panel className="p-5">
-      <h2 className="text-lg font-semibold">Change password</h2>
-      <p className="mt-1 text-sm text-slate-500">
-        All active sessions will be signed out after a successful change.
-      </p>
-      <form
-        className="mt-4 space-y-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (next !== confirm) {
-            show('New passwords do not match.', 'error');
-            return;
-          }
-          change.mutate();
-        }}
-      >
-        <Field
-          label="Current password"
-          type="password"
-          autoComplete="current-password"
-          required
-          value={current}
-          onChange={(event) => setCurrent(event.target.value)}
-        />
-        <Field
-          label="New password"
-          type="password"
-          autoComplete="new-password"
-          required
-          minLength={12}
-          maxLength={128}
-          value={next}
-          onChange={(event) => setNext(event.target.value)}
-        />
-        <Field
-          label="Confirm new password"
-          type="password"
-          autoComplete="new-password"
-          required
-          minLength={12}
-          maxLength={128}
-          value={confirm}
-          onChange={(event) => setConfirm(event.target.value)}
-        />
-        <Button type="submit" disabled={change.isPending}>
-          {change.isPending ? 'Changing…' : 'Change password'}
-        </Button>
-      </form>
-    </Panel>
   );
 }

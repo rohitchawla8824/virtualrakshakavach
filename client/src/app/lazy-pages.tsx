@@ -28,9 +28,6 @@ export const CustomerManagementPage = lazy(() =>
     default: page.CustomerManagementPage,
   })),
 );
-export const CataloguePage = lazy(() =>
-  import('@/features/catalogue/catalogue-page').then((page) => ({ default: page.CataloguePage })),
-);
 export const SubscriptionsPage = lazy(() =>
   import('@/features/subscriptions/subscriptions-page').then((page) => ({
     default: page.SubscriptionsPage,
@@ -38,6 +35,11 @@ export const SubscriptionsPage = lazy(() =>
 );
 export const FinancePage = lazy(() =>
   import('@/features/finance/finance-page').then((page) => ({ default: page.FinancePage })),
+);
+export const CustomerPaymentsPage = lazy(() =>
+  import('@/features/finance/customer-payments-page').then((page) => ({
+    default: page.CustomerPaymentsPage,
+  })),
 );
 export const InvoiceDetailPage = lazy(() =>
   import('@/features/finance/invoice-detail-page').then((page) => ({
@@ -53,14 +55,16 @@ export const EmployeeProfilePage = lazy(() =>
 export const PortalDashboard = lazy(() =>
   import('@/features/portals/portal-pages').then((page) => ({ default: page.PortalDashboard })),
 );
-export const PortalProductsPage = lazy(() =>
-  import('@/features/portals/portal-pages').then((page) => ({ default: page.PortalProductsPage })),
-);
 export const ReportsPage = lazy(() =>
   import('@/features/reports/reports-page').then((page) => ({ default: page.ReportsPage })),
 );
 export const AdminDashboardPage = lazy(() =>
   import('@/features/workspace/admin-dashboard').then((page) => ({
     default: page.AdminDashboardPage,
+  })),
+);
+export const EmployeeManagementPage = lazy(() =>
+  import('@/features/workspace/employee-management-page').then((page) => ({
+    default: page.EmployeeManagementPage,
   })),
 );

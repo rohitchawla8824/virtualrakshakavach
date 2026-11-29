@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -25,9 +24,9 @@ import {
   Skeleton,
 } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
+import { BackButton } from '@/components/ui/back-button';
 import { getCurrentUser } from '@/features/auth/auth-api';
 import {
-  archiveCustomer,
   createCustomer,
   createCustomerAccount,
   fetchAssignableEmployees,
@@ -35,10 +34,10 @@ import {
   fetchCustomerRecords,
   fetchCustomers,
   fetchOwnCustomer,
+  resetCustomerPassword,
+  setCustomerStatus,
   requestCustomerEmailChange,
-  requestOwnEmailChange,
   updateCustomer,
-  updateOwnCustomer,
   type CustomerRecord,
   type CustomerAccountActivation,
   type EmployeeOption,
@@ -51,12 +50,14 @@ type CustomerFormValues = {
   shopAddress: string;
   email: string;
   phone: string;
+  installationChargePaise?: number;
   assignedEmployeeIds: string[];
   primaryEmployeeId: string;
 };
 type CustomerEditorProps = {
   role: WorkspaceRole;
   customer?: CustomerRecord;
+  installationChargeEditable: boolean;
   onClose: () => void;
   onSave: (values: CustomerFormValues, customer?: CustomerRecord) => Promise<void>;
 };
@@ -65,6 +66,20 @@ const formatRupees = (paise: unknown) =>
   typeof paise === 'number'
     ? new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100)
     : '—';
+
+function moneyInput(paise: number) {
+  const amount = BigInt(paise);
+  return `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`;
+}
+
+function rupeesToPaise(value: string) {
+  if (!/^\d{1,12}(\.\d{1,2})?$/.test(value))
+    throw new Error('Enter a valid installation charge with up to two decimal places.');
+  const [rupees, decimal = ''] = value.split('.');
+  const paise = BigInt(rupees) * 100n + BigInt(decimal.padEnd(2, '0'));
+  if (paise > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Installation charge is too large.');
+  return Number(paise);
+}
 
 const formatDate = (value: unknown) => {
   if (typeof value !== 'string') return '—';
@@ -96,7 +111,13 @@ function requestDiagnostic(error: unknown) {
     .join(' · ');
 }
 
-function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps) {
+function CustomerEditor({
+  role,
+  customer,
+  installationChargeEditable,
+  onClose,
+  onSave,
+}: CustomerEditorProps) {
   const isAdmin = role === 'ADMIN';
   const isCreate = !customer;
   const [displayName, setDisplayName] = useState(customer?.displayName ?? '');
@@ -104,6 +125,9 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
   const [shopAddress, setShopAddress] = useState(customer?.shopAddress ?? '');
   const [email, setEmail] = useState(customer?.email ?? '');
   const [phone, setPhone] = useState(customer?.phone ?? '');
+  const [installationCharge, setInstallationCharge] = useState(
+    moneyInput(customer?.installationChargePaise ?? 0),
+  );
   const [assignedEmployeeIds, setAssignedEmployeeIds] = useState(
     customer?.assignedEmployeeIds?.map(employeeId) ?? [],
   );
@@ -130,6 +154,9 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
           shopAddress,
           email,
           phone,
+          ...(installationChargeEditable
+            ? { installationChargePaise: rupeesToPaise(installationCharge) }
+            : {}),
           assignedEmployeeIds,
           primaryEmployeeId,
         },
@@ -229,6 +256,18 @@ function CustomerEditor({ role, customer, onClose, onSave }: CustomerEditorProps
                 />
               </label>
             </>
+          )}
+          {installationChargeEditable && (
+            <Field
+              label="Installation charge (₹)"
+              type="number"
+              min="0"
+              step="0.01"
+              inputMode="decimal"
+              value={installationCharge}
+              onChange={(event) => setInstallationCharge(event.target.value)}
+              placeholder="0.00"
+            />
           )}
         </div>
         {isAdmin && (
@@ -417,7 +456,6 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     role === 'ADMIN' ||
     (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:create') === true);
   const canUpdateCustomer =
-    ownPortal ||
     role === 'ADMIN' ||
     (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:update') === true);
   const [search, setSearch] = useState('');
@@ -450,16 +488,6 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
       ),
     enabled: tab !== 'overview' && (ownPortal || Boolean(customerId)),
   });
-  const archiveMutation = useMutation({
-    mutationFn: (id: string) => archiveCustomer(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['customers'] });
-      show('Customer archived and account access suspended.', 'success');
-      navigate('/admin/customers');
-    },
-    onError: (error) =>
-      show(error instanceof Error ? error.message : 'Customer could not be archived.', 'error'),
-  });
   const activateMutation = useMutation({
     mutationFn: (id: string) => createCustomerAccount(id),
     onSuccess: (account) => {
@@ -479,6 +507,34 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         'error',
       ),
   });
+  const customerStatusMutation = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'ACTIVE' | 'INACTIVE' }) =>
+      setCustomerStatus(id, status),
+    onSuccess: async (_, variables) => {
+      await queryClient.invalidateQueries({ queryKey: ['customers'] });
+      await detail.refetch();
+      show(
+        variables.status === 'INACTIVE'
+          ? 'Customer access deactivated and sessions revoked.'
+          : 'Customer access activated.',
+        'success',
+      );
+    },
+    onError: (error) =>
+      show(
+        error instanceof Error ? error.message : 'Customer access could not be changed.',
+        'error',
+      ),
+  });
+  const resetPasswordMutation = useMutation({
+    mutationFn: resetCustomerPassword,
+    onSuccess: () => show('Customer password reset link sent.', 'success'),
+    onError: (error) =>
+      show(
+        error instanceof Error ? error.message : 'Password reset email could not be sent.',
+        'error',
+      ),
+  });
 
   async function saveCustomer(values: CustomerFormValues, customer?: CustomerRecord) {
     if (!customer) {
@@ -488,6 +544,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         ...(values.shopName.trim() ? { shopName: values.shopName.trim() } : {}),
         ...(values.shopAddress.trim() ? { shopAddress: values.shopAddress.trim() } : {}),
         ...(values.phone ? { phone: values.phone } : {}),
+        ...(values.installationChargePaise !== undefined
+          ? { installationChargePaise: values.installationChargePaise }
+          : {}),
         ...(role === 'ADMIN'
           ? {
               assignedEmployeeIds: values.assignedEmployeeIds,
@@ -508,16 +567,16 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     }
 
     const changedEmail = values.email.trim().toLowerCase() !== (customer.email ?? '').toLowerCase();
-    if (ownPortal) {
-      await updateOwnCustomer({ displayName: values.displayName, phone: values.phone || null });
-      if (changedEmail) await requestOwnEmailChange(values.email);
-    } else {
+    {
       await updateCustomer(customer.id, {
         displayName: values.displayName,
         shopName: values.shopName.trim() || null,
         shopAddress: values.shopAddress.trim() || null,
         ...(!customer.hasLogin ? { email: values.email.trim() || null } : {}),
         phone: values.phone || null,
+        ...(values.installationChargePaise !== undefined
+          ? { installationChargePaise: values.installationChargePaise }
+          : {}),
         ...(role === 'ADMIN'
           ? {
               assignedEmployeeIds: values.assignedEmployeeIds,
@@ -529,14 +588,14 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         await requestCustomerEmailChange(customer.id, values.email);
     }
     show(
-      changedEmail && (ownPortal || customer.hasLogin)
+      changedEmail && customer.hasLogin
         ? 'Profile saved. Confirm the email change using the link sent to the new address.'
         : 'Customer profile updated.',
       'success',
     );
     setEditorOpen(false);
     void queryClient.invalidateQueries({ queryKey: ['customers'] });
-    void queryClient.invalidateQueries({ queryKey: ['customers', ownPortal ? 'me' : customer.id] });
+    void queryClient.invalidateQueries({ queryKey: ['customers', customer.id] });
   }
 
   const title = ownPortal
@@ -553,13 +612,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     <div className="min-h-screen bg-[#F5F5F6] text-slate-900">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-4 sm:px-7">
-          <Link
-            to={backPath}
-            aria-label="Back to dashboard"
-            className="rounded-xl p-2 text-slate-600 hover:bg-slate-100"
-          >
-            <ArrowLeft size={18} />
-          </Link>
+          <BackButton fallbackTo={backPath} />
           <div className="grid size-10 place-items-center rounded-xl bg-[#111111] text-white">
             <Users size={18} />
           </div>
@@ -803,6 +856,15 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                         {currentCustomer.shopAddress}
                       </p>
                     )}
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-medium text-slate-700">
+                        Installation charge:{' '}
+                        {formatRupees(currentCustomer?.installationChargePaise ?? 0)}
+                      </p>
+                      <Badge tone={currentCustomer?.installationChargeBilled ? 'green' : 'slate'}>
+                        {currentCustomer?.installationChargeBilled ? 'Billed' : 'Not invoiced'}
+                      </Badge>
+                    </div>
                   </div>
                 </div>
                 <div className="flex gap-2">
@@ -821,24 +883,46 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                       {activateMutation.isPending ? 'Creating…' : 'Create login'}
                     </Button>
                   )}
-                  {canUpdateCustomer && (
+                  {!ownPortal && canUpdateCustomer && (
                     <Button variant="secondary" onClick={() => setEditorOpen(true)}>
                       <Edit3 size={16} /> Edit profile
                     </Button>
                   )}
-                  {role === 'ADMIN' && currentCustomer?.status === 'ACTIVE' && customerId && (
-                    <Button
-                      variant="danger"
-                      disabled={archiveMutation.isPending}
-                      onClick={() => {
-                        if (
-                          window.confirm('Archive this customer and suspend their account access?')
-                        )
-                          archiveMutation.mutate(customerId);
-                      }}
-                    >
-                      <UserX size={16} /> Archive
-                    </Button>
+                  {!ownPortal && canUpdateCustomer && customerId && currentCustomer && (
+                    <>
+                      <Button
+                        variant={currentCustomer.status === 'ACTIVE' ? 'danger' : 'secondary'}
+                        disabled={customerStatusMutation.isPending}
+                        onClick={() => {
+                          const next = currentCustomer.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+                          if (
+                            window.confirm(
+                              `${next === 'INACTIVE' ? 'Deactivate' : 'Activate'} ${currentCustomer.displayName}'s customer account?`,
+                            )
+                          )
+                            customerStatusMutation.mutate({ id: currentCustomer.id, status: next });
+                        }}
+                      >
+                        <UserX size={16} />{' '}
+                        {currentCustomer.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                      </Button>
+                      {currentCustomer.status === 'ACTIVE' && currentCustomer.hasLogin && (
+                        <Button
+                          variant="secondary"
+                          disabled={resetPasswordMutation.isPending}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Send a secure password reset link to ${currentCustomer.email}?`,
+                              )
+                            )
+                              resetPasswordMutation.mutate(currentCustomer.id);
+                          }}
+                        >
+                          <ShieldCheck size={16} /> Reset password
+                        </Button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -1011,6 +1095,14 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
           key={currentCustomer?.id ?? 'new'}
           role={role}
           customer={currentCustomer}
+          installationChargeEditable={
+            role === 'ADMIN' ||
+            (role === 'EMPLOYEE' &&
+              (customerId
+                ? session.data?.permissions?.includes('customers:update') === true &&
+                  session.data?.permissions?.includes('installation-charges:update') === true
+                : session.data?.permissions?.includes('customers:create') === true))
+          }
           onClose={() => setEditorOpen(false)}
           onSave={saveCustomer}
         />

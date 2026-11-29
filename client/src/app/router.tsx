@@ -1,9 +1,10 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AuthGuard, PermissionGuard } from '@/features/auth/auth-guard';
 import {
-  CataloguePage,
   CustomerManagementPage,
+  CustomerPaymentsPage,
   AdminDashboardPage,
+  EmployeeManagementPage,
   EmailChangeConfirmPage,
   EmployeeProfilePage,
   FinancePage,
@@ -15,7 +16,6 @@ import {
   PasswordResetPage,
   PortalDashboard,
   PortalLayout,
-  PortalProductsPage,
   ReportsPage,
   SubscriptionsPage,
   WelcomePage,
@@ -38,10 +38,21 @@ export const router = createBrowserRouter([
       </AuthGuard>
     ),
     children: [
-      { index: true, element: <PortalDashboard role="EMPLOYEE" /> },
+      {
+        index: true,
+        element: (
+          <PermissionGuard anyOf={['dashboard:read']}>
+            <PortalDashboard role="EMPLOYEE" />
+          </PermissionGuard>
+        ),
+      },
       {
         path: 'customers',
-        element: <CustomerManagementPage role="EMPLOYEE" />,
+        element: (
+          <PermissionGuard anyOf={['customers:read']}>
+            <CustomerManagementPage role="EMPLOYEE" />
+          </PermissionGuard>
+        ),
       },
       {
         path: 'customers/:customerId',
@@ -92,7 +103,6 @@ export const router = createBrowserRouter([
         ),
       },
       { path: 'profile', element: <EmployeeProfilePage /> },
-      { path: 'catalogue', element: <CataloguePage role="EMPLOYEE" /> },
     ],
   },
   {
@@ -105,11 +115,10 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <PortalDashboard role="CUSTOMER" /> },
       { path: 'profile', element: <CustomerManagementPage role="CUSTOMER" /> },
-      { path: 'products', element: <PortalProductsPage /> },
       { path: 'subscriptions', element: <SubscriptionsPage role="CUSTOMER" /> },
       { path: 'invoices', element: <FinancePage role="CUSTOMER" /> },
       { path: 'invoices/:invoiceId', element: <InvoiceDetailPage role="CUSTOMER" /> },
-      { path: 'payments', element: <FinancePage role="CUSTOMER" /> },
+      { path: 'payments', element: <CustomerPaymentsPage /> },
     ],
   },
   {
@@ -153,14 +162,6 @@ export const router = createBrowserRouter([
     ),
   },
   {
-    path: '/admin/catalogue',
-    element: (
-      <AuthGuard role="ADMIN">
-        <CataloguePage role="ADMIN" />
-      </AuthGuard>
-    ),
-  },
-  {
     path: '/admin/customers',
     element: (
       <AuthGuard role="ADMIN">
@@ -173,6 +174,14 @@ export const router = createBrowserRouter([
     element: (
       <AuthGuard role="ADMIN">
         <CustomerManagementPage role="ADMIN" />
+      </AuthGuard>
+    ),
+  },
+  {
+    path: '/admin/employees',
+    element: (
+      <AuthGuard role="ADMIN">
+        <EmployeeManagementPage />
       </AuthGuard>
     ),
   },

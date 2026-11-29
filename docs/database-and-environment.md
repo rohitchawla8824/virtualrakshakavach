@@ -59,14 +59,14 @@ names by default.
 | `authSessions`       | User, session family, hashed refresh token, expiry/revocation/rotation metadata                                                                                                | Unique refresh hash; user/active lookup; expiry TTL                                   |
 | `oneTimeTokens`      | User, customer activation/password-reset/email-change purpose, hashed token, optional target email and expiry                                                                  | Unique token hash; purpose/expiry lookup; expiry TTL                                  |
 | `employees`          | User reference, display name, optional phone, permissions, status                                                                                                              | Unique user; status/name                                                              |
-| `customers`          | Immutable unique Customer ID, optional user reference and email/contact, display name/shop details, assigned employees, status                                                 | Sparse unique Customer ID; user; employee assignments                                 |
+| `customers`          | Immutable unique Customer ID, optional user reference and email/contact, display name/shop details, integer-paise installation charge, assigned employees, status             | Sparse unique Customer ID; user; employee assignments                                 |
 | `customerCounters`   | Atomic global Customer ID sequence                                                                                                                                             | Unique counter document ID                                                            |
 | `categories`         | Name, PRODUCT/SERVICE kind, active/archived status                                                                                                                             | Unique name/kind; status/kind                                                         |
 | `products`           | Name, PHYSICAL/SERVICE type, category/SKU, description/image URL, integer paise purchase/selling price, physical stock quantity, INR currency, active/inactive/archived status | Sparse unique SKU; category/status                                                    |
 | `plans`              | Name/description, standard or custom duration days, integer paise price, INR currency, status                                                                                  | Name/status                                                                           |
 | `subscriptions`      | Customer/plan/invoice refs, status, period dates, period number, previous period, idempotency key                                                                              | Customer/status/end; expiry scan; unique renewal key                                  |
 | `subscriptionEvents` | Subscription/user refs, event type, timestamp and metadata                                                                                                                     | Subscription/time; unique expiry reminder date                                        |
-| `invoices`           | Customer/subscription refs, number, source key, dates, immutable line snapshots, discounts/tax and integer-paise totals                                                        | Unique invoice number/source key; customer/date; status/due date                      |
+| `invoices`           | Customer/subscription refs, number, source key, dates, immutable product/installation line snapshots, one-time charge marker, discounts/tax and integer-paise totals          | Unique invoice number/source key; customer/date; status/due date; unique sparse installation-charge customer |
 | `invoiceCounters`    | Asia/Kolkata monthly invoice-number sequence                                                                                                                                   | Unique period                                                                         |
 | `taxConfigurations`  | Generic label, integer basis-point rate, inclusive/exclusive mode, active state                                                                                                | Active lookup                                                                         |
 | `payments`           | Customer, integer paise, INR, method/status, idempotency key, recorder and normalized UPI reference key                                                                        | Unique idempotency key, UPI reference key, and submission; customer/date; status/date |
@@ -136,6 +136,25 @@ The two new sparse `payments` indexes do not rewrite or remove legacy records. I
 exists under another name, inspect its key/options and reconcile it deliberately rather than
 dropping financial history. The `paymentSubmissions` collection is created on first submission.
 
+### Installation-charge index rollout
+
+Customer installation charges are stored in paise. Existing customer documents without the new
+field are treated as ₹0 by the API; no customer or invoice history backfill is required. Production
+disables automatic index creation, so apply the invoice index before deploying the feature:
+
+```javascript
+db.invoices.createIndex(
+  { installationChargeCustomerId: 1 },
+  { unique: true, sparse: true, name: 'invoices_installation_charge_customer_unique' },
+);
+```
+
+The field is populated only on an issued invoice that includes the one-time installation line.
+Drafts do not reserve the charge; issuing a draft rechecks for an existing charge within the
+transaction. Voiding an unpaid invoice releases the marker without changing its historical lines,
+amounts, or payment records. Catalogue products/services and all existing invoice snapshots remain
+in place; removing the customer-facing My products view does not remove billing data.
+
 ## Development seed safeguard
 
 `npm run seed:dev` can insert two categories labelled `DEMO ONLY` for local catalogue development.
@@ -155,7 +174,8 @@ the flag again after the one-time run. Never point a development seed at product
   API rate limits apply centrally.
 
 Customer UPI payments use the static UPI ID and QR asset documented in the
-[Business Decision Log](business-decisions.md). The actual image must be supplied at
-`client/public/upi-qr.png`. Payment screenshots are optional JPEG/PNG/WebP bytes stored privately
+[Business Decision Log](business-decisions.md). The exact client-supplied image is stored at
+`client/public/images/virtual-raksha-kavach-upi-qr.jpeg`. Payment screenshots are optional
+JPEG/PNG/WebP bytes stored privately
 with their submission and limited to 2 MB; retrieval always requires authenticated ownership or
 payment-verification permission.

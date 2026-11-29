@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/brand-logo';
+import { BackButton } from '@/components/ui/back-button';
 import { Button, Field } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
 import {
@@ -75,13 +76,10 @@ export function LoginPage() {
         ? await signInCustomer(customerNumber, password)
         : await signIn(email, password);
       queryClient.setQueryData(['auth', 'session'], user);
-      navigate(
-        user.mustChangePassword ? '/first-login-password' : customerLogin ? '/portal' : '/welcome',
-        {
-          replace: true,
-          state: { user },
-        },
-      );
+      navigate(user.mustChangePassword ? '/first-login-password' : '/welcome', {
+        replace: true,
+        state: { user },
+      });
     } catch (error) {
       show(error instanceof Error ? error.message : 'Sign-in failed. Please try again.', 'error');
     } finally {
@@ -357,12 +355,7 @@ export function ForgotPasswordPage() {
           <BrandLogo size="small" />
           <span className="text-sm font-bold text-navy">Virtual Raksha Kavach</span>
         </div>
-        <Link
-          to="/login"
-          className="inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-navy"
-        >
-          <ArrowLeft size={16} /> Back to sign in
-        </Link>
+        <BackButton fallbackTo="/login" />
         <div className="mt-8 grid size-12 place-items-center rounded-2xl bg-cyan-50 text-cyan">
           <Mail size={22} />
         </div>
@@ -490,12 +483,7 @@ function CompleteAccountForm({ mode }: { mode: 'invitation' | 'reset' }) {
             This link is missing its one-time token. Request a fresh email.
           </p>
         )}
-        <Link
-          to="/login"
-          className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-navy"
-        >
-          <ArrowLeft size={16} /> Back to sign in
-        </Link>
+        <BackButton fallbackTo="/login" className="mt-6" />
       </motion.section>
       {view}
     </main>
@@ -567,12 +555,7 @@ export function EmailChangeConfirmPage() {
             This link is missing its confirmation token. Request an email change again.
           </p>
         )}
-        <Link
-          to="/login"
-          className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-navy"
-        >
-          <ArrowLeft size={16} /> Back to sign in
-        </Link>
+        <BackButton fallbackTo="/login" className="mt-6" />
       </motion.section>
       {view}
     </main>

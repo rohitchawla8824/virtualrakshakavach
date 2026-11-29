@@ -94,5 +94,6 @@ database archives outside the repository in encrypted, access-controlled storage
    cookies; revoke/expire sessions as required by the auth behavior.
 2. Remove unused preview environment variables, preview deployments, and Atlas demo users/clusters
    when the experiment ends.
-3. Keep the actual client-supplied UPI QR image at `client/public/upi-qr.png` before releasing the
-   customer payment screen. Do not generate or substitute a QR image.
+3. Keep the exact client-supplied UPI QR image at
+   `client/public/images/virtual-raksha-kavach-upi-qr.jpeg` before releasing the customer payment
+   screen. Do not generate, replace, crop, or distort the QR image.

@@ -49,6 +49,13 @@ const customerSchema = new Schema(
     shopAddress: { type: String, trim: true, maxlength: 1000 },
     email: { type: String, trim: true, lowercase: true, maxlength: 254 },
     phone: { type: String, trim: true, maxlength: 32 },
+    installationChargePaise: {
+      type: Number,
+      min: 0,
+      validate: Number.isSafeInteger,
+      default: 0,
+      required: true,
+    },
     assignedEmployeeIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Employee' }], default: [] },
     primaryEmployeeId: { type: Schema.Types.ObjectId, ref: 'Employee' },
     status: { type: String, enum: ['ACTIVE', 'INACTIVE'], default: 'ACTIVE', required: true },

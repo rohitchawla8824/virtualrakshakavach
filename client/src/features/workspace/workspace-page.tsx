@@ -18,7 +18,6 @@ import {
   Menu,
   Moon,
   MoreHorizontal,
-  Package,
   Plus,
   Search,
   Settings,
@@ -45,7 +44,6 @@ const sections: Record<Role, { label: string; href: string; icon: typeof LayoutD
     { label: 'Overview', href: '', icon: LayoutDashboard },
     { label: 'Customers', href: 'customers', icon: Users },
     { label: 'Subscriptions', href: 'subscriptions', icon: ShieldCheck },
-    { label: 'Products & services', href: 'catalogue', icon: Package },
     { label: 'Invoices', href: 'invoices', icon: FileText },
     { label: 'Payments', href: 'payments', icon: Wallet },
     { label: 'Reports', href: 'reports', icon: Activity },
@@ -54,7 +52,6 @@ const sections: Record<Role, { label: string; href: string; icon: typeof LayoutD
   employee: [
     { label: 'Overview', href: '', icon: LayoutDashboard },
     { label: 'Assigned customers', href: 'customers', icon: Users },
-    { label: 'Products & services', href: 'catalogue', icon: Package },
     { label: 'Subscriptions', href: 'subscriptions', icon: ShieldCheck },
     { label: 'Collections', href: 'collections', icon: Wallet },
   ],
