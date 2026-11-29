@@ -87,8 +87,8 @@ Pages Function `API_ORIGIN` in Step 3. Confirm
   this API process, so they are not dependable while it is asleep or restarted. Treat reminders as
   best-effort preview behavior only.
 - Render Free blocks outbound SMTP ports 25, 465, and 587. The current API uses Nodemailer SMTP;
-  password-reset, email-change, and notification email will not work with providers using those ports.
-  Do not rely on email-dependent recovery until an approved relay using a supported port is configured
+  account-activation, email-change, and notification email will not work with providers using those ports.
+  Do not rely on email-dependent account setup until an approved relay using a supported port is configured
   and tested, or a server-side HTTPS email adapter is implemented. No email provider is selected here.
 - Render's outbound IP ranges are shared and may change. Allowlist the currently displayed ranges
   in Atlas and monitor for changes; a fixed dedicated IP is a paid feature.
@@ -139,9 +139,10 @@ After Pages deploys, use only synthetic demo data and verify:
 3. `https://<project>.pages.dev/api/v1/health/ready` returns `200` while Atlas is connected.
 4. Browser developer tools show API calls to the Pages origin (not direct `onrender.com` calls),
    with cookies marked HttpOnly, Secure, and SameSite Strict.
-5. Login, session refresh, logout, CSRF-protected mutations, password reset/email confirmation,
-   previously issued invitation acceptance, PDF download, and customer UPI submission/staff
-   verification are smoke-tested using synthetic records. Do not use real customer/payment data.
+5. Login, session refresh, logout, CSRF-protected mutations, Admin manual password reset, own-password
+   change, email confirmation, previously issued invitation acceptance, PDF download, and customer
+   UPI submission/staff verification are smoke-tested using synthetic records. Confirm public forgot
+   and reset-link endpoints remain unavailable. Do not use real customer/payment data.
 6. Requests with an unapproved `Origin` do not receive credentialed CORS access.
 7. Render logs contain request IDs and safe error names only; no cookies, passwords, tokens, database
    URIs, personal records, or payment credentials appear.

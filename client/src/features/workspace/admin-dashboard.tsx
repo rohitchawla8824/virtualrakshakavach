@@ -26,7 +26,6 @@ import {
   X,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ActionMenu } from '@/components/ui/action-menu';
 import { BrandLogo } from '@/components/brand/brand-logo';
 import { ThemeToggle } from '@/components/theme/theme-toggle';
 import { Button, Field, Skeleton } from '@/components/ui/primitives';
@@ -227,7 +226,7 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="employee-create-title"
-        className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto overscroll-contain rounded-3xl bg-white p-4 shadow-2xl sm:p-8"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
@@ -477,9 +476,14 @@ export function AdminDashboardPage() {
       )}
       <aside
         style={{ backgroundColor: '#121316', color: '#FFFFFF' }}
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col bg-[#121316] px-5 py-6 text-white transition-transform duration-300 lg:static lg:z-auto lg:translate-x-0 ${mobileMenuOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'} lg:visible`}
+        id="admin-navigation"
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 max-w-[calc(100%-3rem)] shrink-0 flex-col overflow-y-auto overscroll-contain bg-[#121316] px-5 pb-6 pt-5 text-white transition-transform duration-300 lg:static lg:z-auto lg:translate-x-0 ${mobileMenuOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'} lg:visible`}
       >
-        <Link to="/admin" className="flex items-center gap-3">
+        <Link
+          to="/admin"
+          onClick={() => setMobileMenuOpen(false)}
+          className="flex items-center gap-3 pr-9 lg:pr-0"
+        >
           <BrandLogo size="small" />
           <div>
             <p className="text-xs font-bold tracking-wide">VIRTUAL RAKSHA</p>
@@ -494,7 +498,7 @@ export function AdminDashboardPage() {
         >
           <X size={18} />
         </button>
-        <p className="mb-3 mt-10 px-3 text-[10px] font-bold uppercase tracking-[.18em] text-slate-500">
+        <p className="mb-3 mt-6 px-3 text-[10px] font-bold uppercase tracking-[.18em] text-slate-400 lg:mt-10">
           Workspace
         </p>
         <nav className="space-y-1" aria-label="Admin navigation">
@@ -503,7 +507,7 @@ export function AdminDashboardPage() {
               key={to}
               to={to}
               onClick={() => setMobileMenuOpen(false)}
-              className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition ${to === '/admin' ? 'bg-[#C8102E] font-semibold text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}
+              className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition ${to === '/admin' ? 'bg-[#C8102E] font-semibold text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}
               style={to === '/admin' ? { backgroundColor: '#C8102E', color: '#FFFFFF' } : undefined}
             >
               <Icon size={17} />
@@ -511,7 +515,23 @@ export function AdminDashboardPage() {
             </Link>
           ))}
         </nav>
-        <div className="mt-auto rounded-2xl border border-white/10 bg-white/[.04] p-4">
+        <div className="mb-5 mt-4 space-y-1 border-t border-white/10 pt-3">
+          <Link
+            to="/admin/security"
+            onClick={() => setMobileMenuOpen(false)}
+            className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm text-slate-300 hover:bg-white/10 hover:text-white"
+          >
+            <KeyRound size={17} /> Account security
+          </Link>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-slate-300 hover:bg-white/10 hover:text-white"
+          >
+            <LogOut size={17} /> Logout
+          </button>
+        </div>
+        <div className="mt-auto hidden rounded-2xl border border-white/10 bg-white/[.04] p-4 lg:block">
           <div className="flex size-9 items-center justify-center rounded-xl bg-white/10 text-rose-300">
             <ShieldCheck size={18} />
           </div>
@@ -522,19 +542,23 @@ export function AdminDashboardPage() {
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 px-4 py-5 sm:px-7 lg:px-10 lg:py-8">
-        <header className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 lg:hidden">
+      <main className="min-w-0 flex-1 px-3 py-4 sm:px-7 lg:px-10 lg:py-8">
+        <header className="flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-3 lg:hidden">
             <button
               type="button"
               aria-label="Open admin navigation"
+              aria-controls="admin-navigation"
+              aria-expanded={mobileMenuOpen}
               onClick={() => setMobileMenuOpen(true)}
-              className="grid size-10 place-items-center rounded-xl text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+              className="grid size-11 shrink-0 place-items-center rounded-xl text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
             >
               <Menu size={20} />
             </button>
             <BrandLogo size="small" />
-            <span className="text-sm font-bold">Virtual Raksha Kavach</span>
+            <span className="text-xs font-bold leading-tight sm:text-sm">
+              Virtual Raksha Kavach
+            </span>
           </div>
           <div className="hidden lg:block">
             <p className="text-xs font-bold uppercase tracking-[.16em] text-[#C8102E]">
@@ -542,55 +566,29 @@ export function AdminDashboardPage() {
             </p>
             <h1 className="mt-1 text-2xl font-bold">Overview</h1>
           </div>
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-3">
             <ThemeToggle />
             <button
               aria-label="Notifications"
-              className="grid size-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600"
+              className="grid size-11 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600"
             >
               <Bell size={18} />
             </button>
             <button
+              aria-label="Add employee"
               onClick={() => setInviteOpen(true)}
               style={{ backgroundColor: '#C8102E', color: '#FFFFFF' }}
-              className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#C8102E] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#a30d25]"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl bg-[#C8102E] text-sm font-semibold text-white shadow-sm hover:bg-[#a30d25] sm:px-4"
             >
               <Plus size={17} />
               <span className="hidden sm:inline">Add employee</span>
             </button>
-            <Button
-              variant="secondary"
-              className="hidden lg:inline-flex"
-              onClick={() => navigate('/admin/security')}
-            >
-              <KeyRound size={16} /> Account security
-            </Button>
-            <Button
-              variant="secondary"
-              className="hidden lg:inline-flex"
-              onClick={() => void logout()}
-            >
-              <LogOut size={16} /> Logout
-            </Button>
-            <ActionMenu
-              className="lg:hidden"
-              label="Open account actions"
-              items={[
-                { label: 'Profile & security', icon: KeyRound, to: '/admin/security' },
-                {
-                  label: 'Logout',
-                  icon: LogOut,
-                  onSelect: () => void logout(),
-                  destructive: true,
-                },
-              ]}
-            />
           </div>
         </header>
 
         <section
           style={{ backgroundColor: '#17181C', color: '#FFFFFF' }}
-          className="relative mt-6 overflow-hidden rounded-3xl bg-[#17181c] px-6 py-7 text-white shadow-lg sm:px-9 sm:py-9"
+          className="relative mt-5 overflow-hidden rounded-3xl bg-[#17181c] px-5 py-6 text-white shadow-lg sm:px-9 sm:py-9"
         >
           <div className="absolute -right-12 -top-24 size-72 rounded-full bg-[#C8102E]/25 blur-3xl" />
           <div className="relative flex flex-wrap items-end justify-between gap-5">

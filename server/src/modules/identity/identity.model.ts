@@ -120,7 +120,7 @@ const oneTimeTokenSchema = new Schema(
     tokenHash: { type: String, required: true, select: false },
     purpose: {
       type: String,
-      enum: ['INVITATION', 'PASSWORD_RESET', 'EMAIL_CHANGE'],
+      enum: ['INVITATION', 'EMAIL_CHANGE'],
       required: true,
     },
     targetEmail: { type: String, trim: true, lowercase: true, maxlength: 254 },

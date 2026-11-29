@@ -277,6 +277,7 @@ describe('authentication primitives', () => {
     const passwordHash = await hashPassword('Current8!');
     const user = {
       _id: activeAdmin._id,
+      role: 'ADMIN',
       passwordHash,
       mustChangePassword: true,
       save: vi.fn().mockResolvedValue(undefined),
@@ -299,7 +300,7 @@ describe('authentication primitives', () => {
       { $set: { revokedAt: expect.any(Date) } },
     );
     expect(AuditLogModel.create).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'AUTH_PASSWORD_CHANGED' }),
+      expect.objectContaining({ action: 'ADMIN_PASSWORD_CHANGED' }),
     );
   });
 
@@ -336,6 +337,31 @@ describe('authentication primitives', () => {
     expect(revoke).toHaveBeenCalledWith(
       { userId: customerUserId, revokedAt: null },
       { $set: { revokedAt: expect.any(Date) } },
+    );
+  });
+
+  it('allows an Employee to change their own password after current-password verification', async () => {
+    const employeeUserId = '665f00000000000000000030';
+    const user = {
+      _id: employeeUserId,
+      role: 'EMPLOYEE',
+      passwordHash: await hashPassword('Employee8'),
+      save: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.spyOn(UserModel, 'findById').mockImplementation(
+      () => ({ select: vi.fn().mockResolvedValue(user) }) as never,
+    );
+    vi.spyOn(AuthSessionModel, 'updateMany').mockResolvedValue({ modifiedCount: 1 } as never);
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
+
+    await changePassword(employeeUserId, 'Employee8', 'NewEmp88');
+
+    await expect(verifyPassword('NewEmp88', user.passwordHash)).resolves.toBe(true);
+    expect(AuditLogModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: employeeUserId,
+        action: 'EMPLOYEE_PASSWORD_CHANGED',
+      }),
     );
   });
 });
@@ -416,6 +442,16 @@ describe('authorization middleware', () => {
       permissions: [],
     });
     expect(customer.next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 403 }));
+    const employeeCannotResetAnotherAccount = invoke(requireRole('ADMIN'), {
+      userId: 'employee-1',
+      sessionId: 's3',
+      role: 'EMPLOYEE',
+      employeeId: 'profile-1',
+      permissions: ['customers:update'],
+    });
+    expect(employeeCannotResetAnotherAccount.next).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 403 }),
+    );
   });
 
   it('enforces employee permissions while admin bypass is server-side', () => {

@@ -17,7 +17,6 @@ import {
   Landmark,
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ActionMenu } from '@/components/ui/action-menu';
 import { BrandLogo } from '@/components/brand/brand-logo';
 import { Badge, Button, Panel, Skeleton } from '@/components/ui/primitives';
 import { signOut, getCurrentUser } from '@/features/auth/auth-api';
@@ -95,8 +94,6 @@ export function PortalLayout({ role }: { role: PortalRole }) {
     : links.CUSTOMER;
   const activeLabel = links[role].find((link) => link.to === location.pathname)?.label ?? title;
   const profilePath = employee ? '/employee/profile' : '/portal/profile';
-  const profileLabel = employee ? 'Profile & security' : 'Personal profile';
-  const profileIcon = employee ? KeyRound : UserRound;
 
   return (
     <div
@@ -113,11 +110,12 @@ export function PortalLayout({ role }: { role: PortalRole }) {
         />
       )}
       <aside
+        id="portal-navigation"
         style={employee ? { backgroundColor: '#121316', color: '#FFFFFF' } : undefined}
-        className={`fixed inset-y-0 left-0 z-40 flex ${employee ? 'w-64' : 'w-72'} flex-col border-r transition-transform duration-300 ${employee ? 'border-white/10 bg-[#121316] text-white' : 'border-slate-200 bg-white'} ${mobileOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}
+        className={`fixed inset-y-0 left-0 z-40 flex ${employee ? 'w-64' : 'w-72'} max-w-[calc(100%-3rem)] flex-col overflow-y-auto overscroll-contain border-r transition-transform duration-300 ${employee ? 'border-white/10 bg-[#121316] text-white' : 'border-slate-200 bg-white'} ${mobileOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'} lg:visible lg:translate-x-0`}
       >
         <div
-          className={`flex h-20 items-center gap-3 border-b px-5 ${employee ? 'border-white/10' : 'border-slate-100'}`}
+          className={`flex min-h-20 shrink-0 items-center gap-3 border-b px-4 ${employee ? 'border-white/10' : 'border-slate-100'}`}
         >
           <BrandLogo size="small" />
           <div>
@@ -158,33 +156,35 @@ export function PortalLayout({ role }: { role: PortalRole }) {
           ))}
         </nav>
         <div className="mt-auto p-4">
-          {employee ? (
-            <div className="mb-4 rounded-2xl border border-white/10 bg-white/[.04] p-4">
-              <div className="grid size-9 place-items-center rounded-xl bg-white/10 text-rose-300">
-                <ShieldCheck size={18} />
-              </div>
-              <p className="mt-3 text-sm font-semibold text-white">Secure workspace</p>
-              <p className="mt-1 text-xs leading-5 text-slate-400">
-                Your access follows assigned work and approved permissions.
-              </p>
-            </div>
-          ) : (
-            <Panel className="p-4">
-              <div className="flex items-start gap-3">
-                <Bell size={17} className="mt-0.5 text-[#C8102E]" />
-                <div>
-                  <p className="text-sm font-semibold">Notifications</p>
-                  {notifications.isLoading ? (
-                    <Skeleton className="mt-2 h-4 w-24" />
-                  ) : (
-                    <p className="mt-1 text-xs text-slate-500">
-                      {notifications.data?.items.length ?? 0} recent updates
-                    </p>
-                  )}
+          <div className="hidden lg:block">
+            {employee ? (
+              <div className="mb-4 rounded-2xl border border-white/10 bg-white/[.04] p-4">
+                <div className="grid size-9 place-items-center rounded-xl bg-white/10 text-rose-300">
+                  <ShieldCheck size={18} />
                 </div>
+                <p className="mt-3 text-sm font-semibold text-white">Secure workspace</p>
+                <p className="mt-1 text-xs leading-5 text-slate-400">
+                  Your access follows assigned work and approved permissions.
+                </p>
               </div>
-            </Panel>
-          )}
+            ) : (
+              <Panel className="p-4">
+                <div className="flex items-start gap-3">
+                  <Bell size={17} className="mt-0.5 text-[#C8102E]" />
+                  <div>
+                    <p className="text-sm font-semibold">Notifications</p>
+                    {notifications.isLoading ? (
+                      <Skeleton className="mt-2 h-4 w-24" />
+                    ) : (
+                      <p className="mt-1 text-xs text-slate-500">
+                        {notifications.data?.items.length ?? 0} recent updates
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </Panel>
+            )}
+          </div>
           <div
             className={`mt-4 flex items-center gap-3 border-t pt-4 ${employee ? 'border-white/10' : 'border-slate-100'}`}
           >
@@ -215,16 +215,18 @@ export function PortalLayout({ role }: { role: PortalRole }) {
         <header
           className={`sticky top-0 z-20 flex h-[76px] items-center gap-1 border-b px-4 backdrop-blur-xl sm:gap-3 sm:px-7 ${employee ? 'border-slate-200 bg-white/90' : 'border-slate-200 bg-white/95'}`}
         >
-          <div className="flex min-w-0 shrink-0 items-center gap-1 lg:hidden">
+          <div className="flex min-w-0 items-center gap-1 lg:hidden">
             <button
               aria-label="Open navigation"
+              aria-controls="portal-navigation"
+              aria-expanded={mobileOpen}
               onClick={() => setMobileOpen(true)}
               className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
             >
               <Menu size={20} />
             </button>
             <BrandLogo size="small" />
-            <span className="max-w-[88px] text-xs font-bold leading-tight sm:hidden">
+            <span className="text-xs font-bold leading-tight sm:text-sm">
               Virtual Raksha Kavach
             </span>
           </div>
@@ -241,19 +243,6 @@ export function PortalLayout({ role }: { role: PortalRole }) {
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0">
             <ThemeToggle />
-            <ActionMenu
-              className="lg:hidden"
-              label="Open account actions"
-              items={[
-                { label: profileLabel, icon: profileIcon, to: profilePath },
-                {
-                  label: 'Logout',
-                  icon: LogOut,
-                  onSelect: () => void logout(),
-                  destructive: true,
-                },
-              ]}
-            />
           </div>
           <div className="hidden lg:inline-flex">
             <Button variant="ghost" onClick={() => navigate(profilePath)}>

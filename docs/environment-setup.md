@@ -46,18 +46,19 @@ repository or print secret values in deployment logs.
 
 Render supplies `PORT`; the app default is only for local development. The API's production startup
 rejects missing MongoDB, JWT, SMTP host/from, local frontend URLs, and local CORS origins. SMTP is
-required for password recovery, email changes, and configured email notifications. Customer accounts
-use a one-time activation link; if email delivery is unavailable, an authorized staff member receives
-the link for secure handoff. Customer login uses Customer ID, so email is optional.
+used for email changes and configured email notifications. Customer accounts may use a one-time
+activation link; if email delivery is unavailable, an authorized Admin receives the link for secure
+handoff. Admins set passwords manually; public password-recovery links are unavailable. Customer
+login uses Customer ID, so email is optional.
 
 ### SMTP caveat for Render Free
 
 Render Free blocks outbound ports `25`, `465`, and `587`; many SMTP providers require one of those.
 The application's current mail adapter speaks SMTP, not an email provider's HTTPS API. Before using
 Render Free, confirm an approved relay supports a permitted port (for example, a provider-supported
-alternate submission port), and test password-reset, email-change, and notification messages. If not,
-email-dependent recovery and notification features are a blocker for this hosting choice. Do not
-select a paid provider or host without approval.
+alternate submission port), and test email-change and notification messages. If not, email-dependent
+confirmation and notification features are a blocker for this hosting choice. Do not select a paid
+provider or host without approval.
 
 ## Cloudflare Pages variables
 

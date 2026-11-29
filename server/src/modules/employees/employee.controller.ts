@@ -6,7 +6,7 @@ import {
   listEmployees,
   updateEmployee,
   setEmployeeStatus,
-  requestEmployeePasswordReset,
+  resetEmployeePassword,
 } from './employee.service.js';
 import { AuthError } from '../auth/auth.errors.js';
 
@@ -27,22 +27,32 @@ export const listEmployeesController: RequestHandler = async (request, response)
 };
 
 export const updateEmployeeController: RequestHandler = async (request, response) => {
-  const employee = await updateEmployee(String(request.params.employeeId), request.body, auth(request).userId);
+  const employee = await updateEmployee(
+    String(request.params.employeeId),
+    request.body,
+    auth(request).userId,
+  );
   response.status(200).json({ employee });
 };
 
 export const setEmployeeStatusController: RequestHandler = async (request, response) => {
-  const result = await setEmployeeStatus(String(request.params.employeeId), request.body.status, auth(request).userId);
+  const result = await setEmployeeStatus(
+    String(request.params.employeeId),
+    request.body.status,
+    auth(request).userId,
+  );
   response.status(200).json(result);
 };
 
 export const resetEmployeePasswordController: RequestHandler = async (request, response) => {
-  const result = await requestEmployeePasswordReset(String(request.params.employeeId), auth(request).userId);
-  if (!result.sent) {
-    response.status(503).json({ code: 'EMAIL_DELIVERY_UNAVAILABLE', message: 'Password reset email could not be sent. Check the configured email service.' });
-    return;
-  }
-  response.status(202).json({ message: 'Password reset link sent to the employee email.' });
+  await resetEmployeePassword(
+    String(request.params.employeeId),
+    request.body.password,
+    auth(request).userId,
+  );
+  response.status(200).json({
+    message: 'Employee password set successfully. Existing sessions were revoked.',
+  });
 };
 
 function auth(request: Parameters<RequestHandler>[0]) {

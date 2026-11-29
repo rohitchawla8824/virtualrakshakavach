@@ -34,7 +34,8 @@ export const createCustomerSchema = z
     password: z
       .string()
       .min(6, 'Password must be between 6 and 12 characters.')
-      .max(12, 'Password must be between 6 and 12 characters.'),
+      .max(12, 'Password must be between 6 and 12 characters.')
+      .optional(),
     installationChargePaise: z.number().int().safe().min(0).optional(),
     assignedEmployeeIds: z.array(objectId).max(50).optional(),
     primaryEmployeeId: objectId.optional(),
@@ -60,7 +61,7 @@ export const customerPasswordResetSchema = z
     password: z
       .string()
       .min(6, 'Password must be between 6 and 12 characters.')
-      .max(12, 'Password must be between 6 and 12 characters.')
+      .max(12, 'Password must be between 6 and 12 characters.'),
   })
   .strict();
 export const emailChangeConfirmSchema = z.object({ token: z.string().min(32).max(200) }).strict();

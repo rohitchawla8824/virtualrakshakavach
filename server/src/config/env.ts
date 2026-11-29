@@ -56,7 +56,8 @@ const environmentSchema = z
       context.addIssue({
         code: 'custom',
         path: ['SMTP_HOST'],
-        message: 'SMTP_HOST and SMTP_FROM are required in production for account recovery emails.',
+        message:
+          'SMTP_HOST and SMTP_FROM are required in production for account activation and email notifications.',
       });
     }
     const corsOrigins = values.CORS_ORIGINS.split(',')

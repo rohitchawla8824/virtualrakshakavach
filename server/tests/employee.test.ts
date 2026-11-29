@@ -3,7 +3,7 @@ import request from 'supertest';
 import { Types } from 'mongoose';
 import { app } from '../src/app.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
-import { verifyPassword } from '../src/modules/auth/auth.crypto.js';
+import { hashPassword, verifyPassword } from '../src/modules/auth/auth.crypto.js';
 import {
   AuthSessionModel,
   EmployeeCounterModel,
@@ -16,6 +16,7 @@ import {
   getOwnEmployeeProfile,
   updateEmployee,
   setEmployeeStatus,
+  resetEmployeePassword,
 } from '../src/modules/employees/employee.service.js';
 import {
   ensureEmployeeIdentifiers,
@@ -359,6 +360,48 @@ describe('employee portal profile access', () => {
     expect(revoke).toHaveBeenCalledWith(
       { userId: userDoc._id, revokedAt: null },
       expect.objectContaining({ $set: expect.objectContaining({ revokedAt: expect.any(Date) }) }),
+    );
+  });
+});
+
+describe('admin employee password reset', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('sets a bcrypt password, revokes active sessions, and audits the Admin reset', async () => {
+    const employeeId = '665f00000000000000000020';
+    const employeeUserId = '665f00000000000000000021';
+    const profileQuery = {
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue({ _id: employeeId, userId: employeeUserId }),
+    };
+    vi.spyOn(EmployeeModel, 'findById').mockReturnValue(profileQuery as never);
+    const user = {
+      _id: employeeUserId,
+      passwordHash: await hashPassword('OldPass8'),
+      mustChangePassword: true,
+      save: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.spyOn(UserModel, 'findOne').mockResolvedValue(user as never);
+    const revoke = vi.spyOn(AuthSessionModel, 'updateMany').mockResolvedValue({} as never);
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
+
+    await expect(
+      resetEmployeePassword(employeeId, 'NewPass8', '665f00000000000000000001'),
+    ).resolves.toEqual({ reset: true });
+
+    expect(user.passwordHash).not.toBe('NewPass8');
+    await expect(verifyPassword('NewPass8', user.passwordHash)).resolves.toBe(true);
+    expect(user.mustChangePassword).toBe(false);
+    expect(revoke).toHaveBeenCalledWith(
+      { userId: employeeUserId, revokedAt: null },
+      { $set: { revokedAt: expect.any(Date) } },
+    );
+    expect(AuditLogModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: '665f00000000000000000001',
+        action: 'EMPLOYEE_PASSWORD_RESET_BY_ADMIN',
+        entityId: employeeId,
+      }),
     );
   });
 });

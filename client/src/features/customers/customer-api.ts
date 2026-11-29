@@ -37,7 +37,7 @@ export type CustomerDetail = {
 export type CustomerAccountActivation = {
   customerId: string;
   email?: string;
-  delivery: 'EMAIL' | 'STAFF_HANDOFF';
+  delivery: 'EMAIL' | 'STAFF_HANDOFF' | 'NONE';
   activationUrl?: string;
 };
 
@@ -97,7 +97,7 @@ export function createCustomer(input: {
   shopAddress?: string;
   email?: string;
   phone?: string;
-  password: string;
+  password?: string;
   installationChargePaise?: number;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;

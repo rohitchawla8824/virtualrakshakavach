@@ -11,14 +11,8 @@ export const FirstLoginPasswordPage = lazy(() =>
     default: page.FirstLoginPasswordPage,
   })),
 );
-export const ForgotPasswordPage = lazy(() =>
-  import('@/features/auth/auth-pages').then((page) => ({ default: page.ForgotPasswordPage })),
-);
 export const InvitationAcceptPage = lazy(() =>
   import('@/features/auth/auth-pages').then((page) => ({ default: page.InvitationAcceptPage })),
-);
-export const PasswordResetPage = lazy(() =>
-  import('@/features/auth/auth-pages').then((page) => ({ default: page.PasswordResetPage })),
 );
 export const EmailChangeConfirmPage = lazy(() =>
   import('@/features/auth/auth-pages').then((page) => ({ default: page.EmailChangeConfirmPage })),

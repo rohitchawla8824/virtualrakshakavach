@@ -154,21 +154,6 @@ export async function updatePassword(currentPassword: string, password: string) 
   csrfToken = undefined;
 }
 
-export async function requestPasswordReset(email: string) {
-  return apiRequest<{ message: string }>('/auth/forgot-password', {
-    method: 'POST',
-    body: JSON.stringify({ email }),
-  });
-}
-
-export async function resetPassword(token: string, password: string) {
-  await apiRequest<void>('/auth/reset-password', {
-    method: 'POST',
-    body: JSON.stringify({ token, password }),
-  });
-  csrfToken = undefined;
-}
-
 export async function acceptInvitation(token: string, password: string) {
   const session = await apiRequest<{ user: CurrentUser; csrfToken: string }>(
     '/auth/invitations/accept',

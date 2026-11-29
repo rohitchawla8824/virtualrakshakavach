@@ -63,7 +63,7 @@ describe('authentication API', () => {
   });
 
   it.each([5, 13])(
-    'rejects %i-character passwords at all login and reset API boundaries',
+    'rejects %i-character passwords at both login API boundaries',
     async (length) => {
       const password = 'x'.repeat(length);
       const requests = [
@@ -71,9 +71,6 @@ describe('authentication API', () => {
         request(app)
           .post('/api/v1/auth/customer/login')
           .send({ customerNumber: 'VRK-000001', password }),
-        request(app)
-          .post('/api/v1/auth/reset-password')
-          .send({ token: 't'.repeat(32), password }),
       ];
       const responses = await Promise.all(requests);
       for (const response of responses) {
@@ -86,6 +83,18 @@ describe('authentication API', () => {
       }
     },
   );
+
+  it('does not expose public forgot-password or token-based reset endpoints', async () => {
+    const forgot = await request(app)
+      .post('/api/v1/auth/forgot-password')
+      .send({ email: 'owner@example.test' });
+    const reset = await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token: 't'.repeat(32), password: 'NewPass8' });
+
+    expect(forgot.status).toBe(404);
+    expect(reset.status).toBe(404);
+  });
 
   it('rejects forged access cookies regardless of a claimed frontend role', async () => {
     const response = await request(app)

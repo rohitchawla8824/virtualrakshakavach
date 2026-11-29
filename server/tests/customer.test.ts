@@ -240,10 +240,9 @@ describe('customer management service', () => {
     expect(createSpy).not.toHaveBeenCalled();
   });
 
-  it('lets an employee with customers:create set a hashed initial password', async () => {
+  it('lets an employee create a customer profile without creating customer credentials', async () => {
     vi.spyOn(CustomerCounterModel, 'updateOne').mockResolvedValue({} as never);
     vi.spyOn(CustomerCounterModel, 'findOneAndUpdate').mockResolvedValue({ value: 3 } as never);
-    vi.spyOn(UserModel, 'exists').mockResolvedValue(null);
     const createUser = vi
       .spyOn(UserModel, 'create')
       .mockResolvedValue({ _id: '665f00000000000000000020' } as never);
@@ -252,15 +251,24 @@ describe('customer management service', () => {
     } as never);
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
-    await createCustomer({ displayName: 'Asha Rao', password: 'Asha123' }, employee);
+    const result = await createCustomer({ displayName: 'Asha Rao' }, employee);
 
-    const [userInput] = createUser.mock.calls[0]!;
-    expect(userInput).toMatchObject({ role: 'CUSTOMER', status: 'ACTIVE' });
-    expect(userInput.passwordHash).not.toBe('Asha123');
-    await expect(verifyPassword('Asha123', userInput.passwordHash)).resolves.toBe(true);
+    expect(createUser).not.toHaveBeenCalled();
+    expect(result.delivery).toBe('NONE');
     expect(createProfile).toHaveBeenCalledWith(
       expect.objectContaining({ assignedEmployeeIds: [employee.employeeId] }),
     );
+    expect(createProfile.mock.calls[0]?.[0]).not.toHaveProperty('userId');
+  });
+
+  it('blocks an employee from creating customer credentials through a direct service call', async () => {
+    const createSpy = vi.spyOn(UserModel, 'create');
+    const profileSpy = vi.spyOn(CustomerModel, 'create');
+    await expect(
+      createCustomer({ displayName: 'Asha Rao', password: 'Asha123' }, employee),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(profileSpy).not.toHaveBeenCalled();
   });
 
   it('allows only Admin to reset an existing customer password and revokes its sessions', async () => {
@@ -306,6 +314,20 @@ describe('customer management service', () => {
     const customerQuery = vi.spyOn(CustomerModel, 'findOne');
     await expect(
       requestCustomerPasswordReset('665f00000000000000000008', 'NewPass88', employee),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+    expect(customerQuery).not.toHaveBeenCalled();
+  });
+
+  it('does not allow a Customer to reset any customer password through the admin endpoint', async () => {
+    const customerQuery = vi.spyOn(CustomerModel, 'findOne');
+    await expect(
+      requestCustomerPasswordReset('665f00000000000000000008', 'NewPass88', {
+        userId: '665f00000000000000000010',
+        customerId: '665f00000000000000000011',
+        sessionId: 'session-customer',
+        role: 'CUSTOMER',
+        permissions: [],
+      }),
     ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
     expect(customerQuery).not.toHaveBeenCalled();
   });
@@ -478,7 +500,7 @@ describe('customer API access boundaries', () => {
     expect(
       createCustomerSchema.safeParse({ displayName: 'Asha', password: 'Asha123' }).success,
     ).toBe(true);
-    expect(createCustomerSchema.safeParse({ displayName: 'Asha' }).success).toBe(false);
+    expect(createCustomerSchema.safeParse({ displayName: 'Asha' }).success).toBe(true);
     expect(createCustomerSchema.safeParse({ displayName: 'Asha', password: '12345' }).success).toBe(
       false,
     );

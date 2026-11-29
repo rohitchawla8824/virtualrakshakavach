@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { KeyRound, Mail } from 'lucide-react';
+import { KeyRound } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button, Field, Panel } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
-import { getCurrentUser, requestPasswordReset, updatePassword } from './auth-api';
+import { updatePassword } from './auth-api';
 import { hasValidPasswordLength, PASSWORD_LENGTH_ERROR } from './password-validation';
 
-export function PasswordManagementPanel({ allowResetRequest = true }: { allowResetRequest?: boolean }) {
+export function PasswordManagementPanel() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { show } = useToasts();
@@ -15,7 +15,6 @@ export function PasswordManagementPanel({ allowResetRequest = true }: { allowRes
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [saving, setSaving] = useState(false);
-  const [sendingReset, setSendingReset] = useState(false);
   const [error, setError] = useState('');
 
   async function changePassword(event: React.FormEvent<HTMLFormElement>) {
@@ -39,32 +38,6 @@ export function PasswordManagementPanel({ allowResetRequest = true }: { allowRes
       setError(caught instanceof Error ? caught.message : 'Could not change the password.');
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function resetPassword() {
-    setSendingReset(true);
-    try {
-      const user = await getCurrentUser();
-      if (!user.email) {
-        show(
-          'A recovery email is not configured for this account. Contact an administrator.',
-          'error',
-        );
-        return;
-      }
-      await requestPasswordReset(user.email);
-      show(
-        'If the account can receive recovery email, reset instructions have been sent.',
-        'success',
-      );
-    } catch (caught) {
-      show(
-        caught instanceof Error ? caught.message : 'Could not request a password reset.',
-        'error',
-      );
-    } finally {
-      setSendingReset(false);
     }
   }
 
@@ -117,20 +90,10 @@ export function PasswordManagementPanel({ allowResetRequest = true }: { allowRes
             {error}
           </p>
         )}
-        <div className="flex flex-wrap gap-2 sm:col-span-2">
+        <div className="sm:col-span-2">
           <Button type="submit" disabled={saving}>
             {saving ? 'Updating…' : 'Change password'}
           </Button>
-          {allowResetRequest && (
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => void resetPassword()}
-              disabled={sendingReset}
-            >
-              <Mail size={16} /> {sendingReset ? 'Sending…' : 'Send reset link'}
-            </Button>
-          )}
         </div>
       </form>
     </Panel>

@@ -14,10 +14,8 @@ import {
   confirmEmailChange,
   changePassword,
   customerLogin,
-  issuePasswordReset,
   loadPublicUser,
   login,
-  resetPassword,
   requestEmailChange,
   revokeRefreshToken,
   rotateRefreshToken,
@@ -105,19 +103,6 @@ export const currentUserController: RequestHandler = async (request, response) =
   response.status(200).json({
     user: { ...user, permissions: request.auth!.permissions },
   });
-};
-
-export const forgotPasswordController: RequestHandler = async (request, response) => {
-  await issuePasswordReset(request.body.email);
-  response.status(202).json({
-    message: 'If an active account uses that address, password reset instructions will be sent.',
-  });
-};
-
-export const resetPasswordController: RequestHandler = async (request, response) => {
-  await resetPassword(request.body.token, request.body.password);
-  clearAuthCookies(response);
-  response.status(204).end();
 };
 
 export const requestEmailChangeController: RequestHandler = async (request, response) => {

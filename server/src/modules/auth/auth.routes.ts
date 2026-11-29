@@ -8,11 +8,9 @@ import {
   customerLoginController,
   csrfController,
   currentUserController,
-  forgotPasswordController,
   loginController,
   logoutController,
   refreshController,
-  resetPasswordController,
   setAccountStatusController,
 } from './auth.controller.js';
 import {
@@ -40,11 +38,9 @@ const customerLoginSchema = z
     password: passwordSchema,
   })
   .strict();
-const emailSchema = z.object({ email: z.string().trim().email().max(254) }).strict();
-const resetSchema = z
+const invitationAcceptSchema = z
   .object({ token: z.string().min(32).max(200), password: passwordSchema })
   .strict();
-const invitationAcceptSchema = resetSchema;
 const confirmEmailChangeSchema = z.object({ token: z.string().min(32).max(200) }).strict();
 const statusSchema = z.object({ status: z.enum(['ACTIVE', 'SUSPENDED']) }).strict();
 const userIdSchema = z.object({ userId: z.string().regex(/^[a-f\d]{24}$/i) });
@@ -58,15 +54,15 @@ const loginLimiter = rateLimit({
     error: { code: 'LOGIN_RATE_LIMITED', message: 'Too many sign-in attempts. Try again later.' },
   },
 });
-const recoveryLimiter = rateLimit({
+const oneTimeActionLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 5,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message: {
     error: {
-      code: 'RECOVERY_RATE_LIMITED',
-      message: 'Too many recovery requests. Try again later.',
+      code: 'ONE_TIME_ACTION_RATE_LIMITED',
+      message: 'Too many requests. Try again later.',
     },
   },
 });
@@ -95,26 +91,14 @@ authRouter.post('/refresh', requireRefreshCsrf, refreshController);
 authRouter.get('/csrf', authenticateCsrfSource, csrfController);
 authRouter.get('/me', authenticateUserForPasswordChange, currentUserController);
 authRouter.post(
-  '/forgot-password',
-  recoveryLimiter,
-  validateRequest({ body: emailSchema }),
-  forgotPasswordController,
-);
-authRouter.post(
-  '/reset-password',
-  recoveryLimiter,
-  validateRequest({ body: resetSchema }),
-  resetPasswordController,
-);
-authRouter.post(
   '/email-change/confirm',
-  recoveryLimiter,
+  oneTimeActionLimiter,
   validateRequest({ body: confirmEmailChangeSchema }),
   confirmEmailChangeController,
 );
 authRouter.post(
   '/invitations/accept',
-  recoveryLimiter,
+  oneTimeActionLimiter,
   validateRequest({ body: invitationAcceptSchema }),
   acceptInvitationController,
 );

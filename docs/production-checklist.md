@@ -68,7 +68,7 @@ resolved and approved:
       disaster recovery, and a successful restore rehearsal have been approved. Atlas M0's standard
       backup limitations are incompatible with an assumption of managed recovery.
 - [ ] Atlas access is restricted to stable, approved network paths and least-privilege users.
-- [ ] Password-recovery and email-change email is reliable and delivered over an approved transport.
+- [ ] Admin manual password-reset controls and email-change email are verified using synthetic users.
 - [ ] Object/file storage is designed and implemented if uploads become a requirement; ephemeral app
       disks must never be used for user files.
 - [ ] Frontend/browser tests, MongoDB transaction/idempotency integration tests, accessibility

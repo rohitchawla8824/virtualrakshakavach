@@ -136,9 +136,12 @@ Relationships are initial schema definitions and indexes, not finalized business
 - Roles: Admin, Employee, Customer. Backend authorization checks role, explicit permission,
   customer ownership, and employee assignment for every protected record operation.
 - Employees start with no module permissions. Only Admin routes can list employees, change employee
-  profiles or permission sets, change account status, or request password resets. Employee profile
-  views are read-only; employee self-edit routes are not exposed. Deactivation synchronizes Employee
-  and User status, revokes active sessions, and retains audit and financial history.
+  profiles or permission sets, change account status, and manually set employee/customer passwords.
+  Employees and customers may change only their own password after current-password verification.
+  Public forgot-password and token-based password-reset routes are unavailable. Password changes are
+  bcrypt-hashed, audited, and revoke the target account's active sessions. Employee profile views are
+  read-only; employee self-edit routes are not exposed. Deactivation synchronizes Employee and User
+  status, revokes active sessions, and retains audit and financial history.
 - Customer profile fields are read-only in the Customer Portal. Staff edits require
   `customers:update`; installation-charge changes additionally require
   `installation-charges:update`. Customer and employee names are normalized to uppercase by backend
@@ -150,11 +153,11 @@ Relationships are initial schema definitions and indexes, not finalized business
   stored only as hashes. A server-validated HMAC-bound CSRF token is required for cookie-authenticated
   state changes. Sessions expire and are revocable server-side.
 - Email is the login identifier for Admin and Employee accounts; Customer accounts use Customer ID
-  and password. Admin or an Employee with `customers:create` can create Customer profiles and
-  invited login accounts. Customers set their password through a single-use activation link valid
-  for 24 hours; no public signup is available. If no email delivery is possible, an authorized staff
-  member receives the one-time link for secure handoff. Customer email remains optional. Employee-
-  created customers are assigned to that Employee as primary.
+  and password. Admins can create customer profiles with login credentials. Employees with
+  `customers:create` can create customer profiles without login credentials; Admin can grant login
+  access separately. Customer first-time account activation links remain single-use and valid for 24
+  hours. Customer email remains optional. Employee-created customers are assigned to that Employee
+  as primary.
 - Cookie-based state changes require CSRF protection; production requires HTTPS, strict CORS,
   security headers, input validation, rate limits, secret management, and least-privilege database
   access.

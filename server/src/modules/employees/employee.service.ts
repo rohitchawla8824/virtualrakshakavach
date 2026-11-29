@@ -214,37 +214,37 @@ export async function setEmployeeStatus(
   return { status };
 }
 
-export async function requestEmployeePasswordReset(employeeId: string, actorUserId: string) {
-  const employee = await EmployeeModel.findById(employeeId).select('userId status').lean();
+export async function resetEmployeePassword(
+  employeeId: string,
+  password: string,
+  actorUserId: string,
+) {
+  const employee = await EmployeeModel.findById(employeeId).select('userId').lean();
   if (!employee) throw new AuthError(404, 'EMPLOYEE_NOT_FOUND', 'Employee profile was not found.');
-  if (employee.status !== 'ACTIVE')
-    throw new AuthError(
-      409,
-      'ACCOUNT_INACTIVE',
-      'Activate the employee before requesting a password reset.',
-    );
   const user = await UserModel.findOne({
     _id: employee.userId,
     role: 'EMPLOYEE',
-    status: 'ACTIVE',
-  }).select('email');
-  if (!user?.email)
+  });
+  if (!user)
     throw new AuthError(
       409,
-      'ACCOUNT_EMAIL_MISSING',
-      'This employee does not have an active login email.',
+      'EMPLOYEE_LOGIN_UNAVAILABLE',
+      'This employee does not have an active login account.',
     );
-  const { issuePasswordReset } = await import('../auth/auth.service.js');
-  const sent = await issuePasswordReset(user.email);
-  if (sent)
-    await AuditLogModel.create({
-      actorUserId,
-      action: 'EMPLOYEE_PASSWORD_RESET_REQUESTED',
-      entityType: 'Employee',
-      entityId: employeeId,
-      metadata: { delivery: 'EMAIL' },
-    });
-  return { sent };
+  user.passwordHash = await hashPassword(password);
+  user.mustChangePassword = false;
+  await user.save();
+  await AuthSessionModel.updateMany(
+    { userId: user._id, revokedAt: null },
+    { $set: { revokedAt: new Date() } },
+  );
+  await AuditLogModel.create({
+    actorUserId,
+    action: 'EMPLOYEE_PASSWORD_RESET_BY_ADMIN',
+    entityType: 'Employee',
+    entityId: employee._id,
+  });
+  return { reset: true };
 }
 
 export async function listAssignableEmployees(page: number, limit: number) {

@@ -12,7 +12,7 @@ This review does **not** approve production use or client acceptance with real r
 
 ## Features working in the reviewed code
 
-- Invitation-based authentication, password recovery/reset, server-derived roles and permissions, session revocation/refresh, HttpOnly cookies, CSRF checks, and active-account checks.
+- Invitation-based authentication, Admin-only manual password resets, own-password changes with current-password verification, server-derived roles and permissions, session revocation/refresh, HttpOnly cookies, CSRF checks, and active-account checks. Public forgot-password and reset-link flows are unavailable.
 - Admin/employee/customer customer workflows, with service-level ownership and employee-assignment checks.
 - Product/category CRUD, history records, and invoice line snapshots.
 - Subscription plan and period APIs, historical period records, renewal/cancellation paths, and scheduled expiry/reconciliation code.
@@ -32,18 +32,18 @@ This review does **not** approve production use or client acceptance with real r
 
 ## Verification results
 
-| Check                            | Result        | Evidence and limits                                                                                                                   |
-| -------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Backend unit/service/API suite   | PASS          | `npm run test:server`: 93 tests, 11 files. HTTP tests required loopback permission in this environment.                               |
-| Frontend production build        | PASS          | `npm run build`; client TypeScript + Vite and server TypeScript builds pass. Initial JS entry is 345.29 kB minified.                  |
-| Lint                             | PASS          | `npm run lint`; no lint warnings after separating lazy route components.                                                              |
-| Frontend component/browser tests | NOT AVAILABLE | No frontend test script or client test files were found. Build is not a substitute for rendered interaction tests.                    |
-| Atlas integration/transactions   | NOT VERIFIED  | No Atlas connection, database-backed integration test, or transaction race test was run during this review.                           |
-| Razorpay sandbox E2E             | NOT VERIFIED  | Unit/API safeguards are tested; no provider order, capture, webhook retry, failure, or cancellation smoke test was run.               |
-| SMTP delivery                    | NOT VERIFIED  | No invitation/recovery or notification email was delivered through a staging provider.                                                |
-| Backup/restore                   | NOT VERIFIED  | Backup and restore guidance exists, but no Atlas backup or isolated restore rehearsal was performed.                                  |
-| Responsive/browser accessibility | NOT VERIFIED  | Source breakpoints and responsive navigation exist, but no viewport/browser/device or keyboard screen review was executed.            |
-| Deployment/health through host   | NOT DEPLOYED  | No public host, production URLs, CORS chain, HTTPS, or deployed health/readiness checks were verified.                                |
+| Check                            | Result        | Evidence and limits                                                                                                        |
+| -------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Backend unit/service/API suite   | PASS          | `npm run test:server`: 93 tests, 11 files. HTTP tests required loopback permission in this environment.                    |
+| Frontend production build        | PASS          | `npm run build`; client TypeScript + Vite and server TypeScript builds pass. Initial JS entry is 345.29 kB minified.       |
+| Lint                             | PASS          | `npm run lint`; no lint warnings after separating lazy route components.                                                   |
+| Frontend component/browser tests | NOT AVAILABLE | No frontend test script or client test files were found. Build is not a substitute for rendered interaction tests.         |
+| Atlas integration/transactions   | NOT VERIFIED  | No Atlas connection, database-backed integration test, or transaction race test was run during this review.                |
+| Razorpay sandbox E2E             | NOT VERIFIED  | Unit/API safeguards are tested; no provider order, capture, webhook retry, failure, or cancellation smoke test was run.    |
+| SMTP delivery                    | NOT VERIFIED  | No invitation, email-change, or notification email was delivered through a staging provider.                               |
+| Backup/restore                   | NOT VERIFIED  | Backup and restore guidance exists, but no Atlas backup or isolated restore rehearsal was performed.                       |
+| Responsive/browser accessibility | NOT VERIFIED  | Source breakpoints and responsive navigation exist, but no viewport/browser/device or keyboard screen review was executed. |
+| Deployment/health through host   | NOT DEPLOYED  | No public host, production URLs, CORS chain, HTTPS, or deployed health/readiness checks were verified.                     |
 
 ## Security and correctness findings
 

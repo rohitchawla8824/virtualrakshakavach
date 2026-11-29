@@ -1,5 +1,7 @@
+import type { ReactNode } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AuthGuard, PermissionGuard } from '@/features/auth/auth-guard';
+import { BusinessContactPage } from '@/components/business-contact/business-contact';
 import {
   CustomerManagementPage,
   CustomerPaymentsPage,
@@ -10,11 +12,9 @@ import {
   EmployeeProfilePage,
   FinancePage,
   InvoiceDetailPage,
-  ForgotPasswordPage,
   FirstLoginPasswordPage,
   InvitationAcceptPage,
   LoginPage,
-  PasswordResetPage,
   PortalDashboard,
   PortalLayout,
   ReportsPage,
@@ -24,13 +24,16 @@ import {
   EmployeeBankDetailsPage,
 } from './lazy-pages';
 
+function adminPage(page: ReactNode) {
+  return <AuthGuard role="ADMIN">{page}</AuthGuard>;
+}
+
 export const router = createBrowserRouter([
   { path: '/', element: <Navigate to="/admin" replace /> },
   { path: '/login', element: <LoginPage /> },
+  { path: '/contact', element: <BusinessContactPage /> },
   { path: '/welcome', element: <WelcomePage /> },
   { path: '/first-login-password', element: <FirstLoginPasswordPage /> },
-  { path: '/forgot-password', element: <ForgotPasswordPage /> },
-  { path: '/reset-password', element: <PasswordResetPage /> },
   { path: '/invite/accept', element: <InvitationAcceptPage /> },
   { path: '/verify-email-change', element: <EmailChangeConfirmPage /> },
   {
@@ -128,83 +131,43 @@ export const router = createBrowserRouter([
   },
   {
     path: '/admin/reports',
-    element: (
-      <AuthGuard role="ADMIN">
-        <ReportsPage />
-      </AuthGuard>
-    ),
+    element: adminPage(<ReportsPage />),
   },
   {
     path: '/admin/invoices',
-    element: (
-      <AuthGuard role="ADMIN">
-        <FinancePage role="ADMIN" />
-      </AuthGuard>
-    ),
+    element: adminPage(<FinancePage role="ADMIN" />),
   },
   {
     path: '/admin/invoices/:invoiceId',
-    element: (
-      <AuthGuard role="ADMIN">
-        <InvoiceDetailPage role="ADMIN" />
-      </AuthGuard>
-    ),
+    element: adminPage(<InvoiceDetailPage role="ADMIN" />),
   },
   {
     path: '/admin/payments',
-    element: (
-      <AuthGuard role="ADMIN">
-        <FinancePage role="ADMIN" />
-      </AuthGuard>
-    ),
+    element: adminPage(<FinancePage role="ADMIN" />),
   },
   {
     path: '/admin/subscriptions',
-    element: (
-      <AuthGuard role="ADMIN">
-        <SubscriptionsPage role="ADMIN" />
-      </AuthGuard>
-    ),
+    element: adminPage(<SubscriptionsPage role="ADMIN" />),
   },
   {
     path: '/admin/customers',
-    element: (
-      <AuthGuard role="ADMIN">
-        <CustomerManagementPage role="ADMIN" />
-      </AuthGuard>
-    ),
+    element: adminPage(<CustomerManagementPage role="ADMIN" />),
   },
   {
     path: '/admin/customers/:customerId',
-    element: (
-      <AuthGuard role="ADMIN">
-        <CustomerManagementPage role="ADMIN" />
-      </AuthGuard>
-    ),
+    element: adminPage(<CustomerManagementPage role="ADMIN" />),
   },
   {
     path: '/admin/employees',
-    element: (
-      <AuthGuard role="ADMIN">
-        <EmployeeManagementPage />
-      </AuthGuard>
-    ),
+    element: adminPage(<EmployeeManagementPage />),
   },
   {
     path: '/admin/security',
-    element: (
-      <AuthGuard role="ADMIN">
-        <AdminSecurityPage />
-      </AuthGuard>
-    ),
+    element: adminPage(<AdminSecurityPage />),
   },
   {
     path: '/admin',
-    element: (
-      <AuthGuard role="ADMIN">
-        <AdminDashboardPage />
-      </AuthGuard>
-    ),
+    element: adminPage(<AdminDashboardPage />),
   },
   { path: '*', element: <Navigate to="/admin" replace /> },
 ]);

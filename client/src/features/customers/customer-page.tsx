@@ -151,7 +151,7 @@ function CustomerEditor({
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isCreate) {
+    if (isCreate && isAdmin) {
       if (password.length < 6 || password.length > 12) {
         setError('Password must be between 6 and 12 characters.');
         return;
@@ -171,7 +171,7 @@ function CustomerEditor({
           shopAddress,
           email,
           phone,
-          ...(isCreate ? { password, confirmPassword } : {}),
+          ...(isCreate && isAdmin ? { password, confirmPassword } : {}),
           ...(installationChargeEditable
             ? { installationChargePaise: rupeesToPaise(installationCharge) }
             : {}),
@@ -220,7 +220,9 @@ function CustomerEditor({
             </h2>
             <p className="mt-1 text-sm text-slate-500">
               {isCreate
-                ? 'A customer login is created automatically. Email is optional; without email delivery, share the one-time activation link securely.'
+                ? isAdmin
+                  ? 'Create the customer profile and login with a staff-set password. Email is optional.'
+                  : 'Create a customer profile. An Admin can create the customer login separately.'
                 : customer?.hasLogin
                   ? 'Login email changes require confirmation at the new address. Email remains optional.'
                   : 'Email is an optional contact address for this customer record.'}
@@ -264,7 +266,7 @@ function CustomerEditor({
             onChange={(event) => setPhone(event.target.value)}
             maxLength={32}
           />
-          {isCreate && (
+          {isCreate && isAdmin && (
             <>
               <Field
                 label="Login password"
@@ -621,11 +623,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   });
   async function saveCustomer(values: CustomerFormValues, customer?: CustomerRecord) {
     if (!customer) {
-      if (!values.password)
-        throw new Error('Customer password is required when creating an account.');
       const created = await createCustomer({
         displayName: values.displayName,
-        password: values.password,
+        ...(values.password ? { password: values.password } : {}),
         ...(values.email.trim() ? { email: values.email.trim() } : {}),
         ...(values.shopName.trim() ? { shopName: values.shopName.trim() } : {}),
         ...(values.shopAddress.trim() ? { shopAddress: values.shopAddress.trim() } : {}),
@@ -640,8 +640,12 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
             }
           : {}),
       });
-      setActivation(created);
-      show(`Customer ${created.customerId} created with the staff-set login password.`, 'success');
+      show(
+        created.delivery === 'NONE'
+          ? `Customer profile ${created.customerId} created. An Admin can add login access later.`
+          : `Customer ${created.customerId} created with login access. Share the password securely.`,
+        'success',
+      );
       setEditorOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['customers'] });
       return;
@@ -949,25 +953,28 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  {!ownPortal && canCreateCustomers && !currentCustomer?.hasLogin && (
-                    <Button
-                      variant="secondary"
-                      disabled={activateMutation.isPending || !currentCustomer?.customerNumber}
-                      title={
-                        currentCustomer?.customerNumber
-                          ? 'Create a customer login'
-                          : 'Run the customer identity migration before enabling login'
-                      }
-                      onClick={() => {
-                        setLoginPassword('');
-                        setLoginPasswordConfirmation('');
-                        setLoginPasswordOpen(true);
-                      }}
-                    >
-                      <UserPlus size={16} />
-                      {activateMutation.isPending ? 'Creating…' : 'Create login'}
-                    </Button>
-                  )}
+                  {!ownPortal &&
+                    role === 'ADMIN' &&
+                    canCreateCustomers &&
+                    !currentCustomer?.hasLogin && (
+                      <Button
+                        variant="secondary"
+                        disabled={activateMutation.isPending || !currentCustomer?.customerNumber}
+                        title={
+                          currentCustomer?.customerNumber
+                            ? 'Create a customer login'
+                            : 'Run the customer identity migration before enabling login'
+                        }
+                        onClick={() => {
+                          setLoginPassword('');
+                          setLoginPasswordConfirmation('');
+                          setLoginPasswordOpen(true);
+                        }}
+                      >
+                        <UserPlus size={16} />
+                        {activateMutation.isPending ? 'Creating…' : 'Create login'}
+                      </Button>
+                    )}
                   {!ownPortal && canUpdateCustomer && (
                     <>
                       {role === 'ADMIN' && currentCustomer?.hasLogin && (
@@ -1048,7 +1055,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
               </div>
               {ownPortal && (
                 <div className="mb-5">
-                  <PasswordManagementPanel allowResetRequest={false} />
+                  <PasswordManagementPanel />
                 </div>
               )}
               <Panel className="overflow-hidden">

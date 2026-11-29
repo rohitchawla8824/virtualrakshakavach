@@ -21,7 +21,7 @@ type CustomerCreateInput = {
   shopAddress?: string;
   email?: string;
   phone?: string;
-  password: string;
+  password?: string;
   installationChargePaise?: number;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
@@ -285,8 +285,9 @@ export async function getOwnCustomer(auth: AuthContext) {
 export async function createCustomer(input: CustomerCreateInput, auth: AuthContext) {
   if (auth.role === 'CUSTOMER') throw forbidden();
   if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:create');
+  if (auth.role === 'EMPLOYEE' && input.password) throw forbidden();
   const email = input.email?.trim().toLowerCase() || undefined;
-  if (email && (await UserModel.exists({ email })))
+  if (input.password && email && (await UserModel.exists({ email })))
     throw new AuthError(409, 'ACCOUNT_EXISTS', 'An account already exists for this email address.');
 
   let assignedEmployeeIds = input.assignedEmployeeIds ?? [];
@@ -305,14 +306,17 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
   let userId: Types.ObjectId | undefined;
   let allocatedCustomerNumber: string | undefined;
   try {
-    const user = await UserModel.create({
-      ...(email ? { email } : {}),
-      passwordHash: await hashPassword(input.password),
-      role: 'CUSTOMER',
-      status: 'ACTIVE',
-      mustChangePassword: false,
-    });
-    userId = user._id;
+    const user = input.password
+      ? await UserModel.create({
+          ...(email ? { email } : {}),
+          passwordHash: await hashPassword(input.password),
+          role: 'CUSTOMER',
+          status: 'ACTIVE',
+          mustChangePassword: false,
+        })
+      : null;
+    const auditAction = user ? 'CUSTOMER_ACCOUNT_CREATED' : 'CUSTOMER_PROFILE_CREATED';
+    userId = user?._id;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const customerNumber = await nextCustomerNumber();
       try {
@@ -324,7 +328,7 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
           email,
           phone: input.phone,
           installationChargePaise: input.installationChargePaise ?? 0,
-          userId: user._id,
+          ...(user ? { userId: user._id } : {}),
           assignedEmployeeIds,
           primaryEmployeeId,
         });
@@ -339,16 +343,20 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
       throw new Error('Customer profile could not be created.');
     await AuditLogModel.create({
       actorUserId: auth.userId,
-      action: 'CUSTOMER_ACCOUNT_CREATED',
+      action: auditAction,
       entityType: 'Customer',
       entityId: customerId,
       metadata: {
         customerNumber: allocatedCustomerNumber,
-        userId: user._id,
+        ...(user ? { userId: user._id } : {}),
         installationChargePaise: input.installationChargePaise ?? 0,
       },
     });
-    return { customerId: allocatedCustomerNumber, email, delivery: 'STAFF_HANDOFF' as const };
+    return {
+      customerId: allocatedCustomerNumber,
+      email,
+      delivery: user ? ('STAFF_HANDOFF' as const) : ('NONE' as const),
+    };
   } catch (error) {
     await Promise.all([
       ...(customerId
@@ -356,7 +364,7 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
             CustomerModel.deleteOne({ _id: customerId }),
             AuditLogModel.deleteOne({
               actorUserId: auth.userId,
-              action: 'CUSTOMER_ACCOUNT_CREATED',
+              action: userId ? 'CUSTOMER_ACCOUNT_CREATED' : 'CUSTOMER_PROFILE_CREATED',
               entityType: 'Customer',
               entityId: customerId,
             }),
@@ -390,8 +398,7 @@ export async function activateExistingCustomerAccount(
   password: string,
   auth: AuthContext,
 ) {
-  if (auth.role === 'CUSTOMER') throw forbidden();
-  if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:create');
+  if (auth.role !== 'ADMIN') throw forbidden();
   const customer = await findAccessibleCustomer(customerId, auth);
   if (customer.userId)
     throw new AuthError(409, 'CUSTOMER_LOGIN_EXISTS', 'This customer already has a login account.');
@@ -618,22 +625,21 @@ export async function requestCustomerPasswordReset(
   // an administrator can replace credentials for an existing customer login.
   if (auth.role !== 'ADMIN') throw forbidden();
   const customer = await findAccessibleCustomer(customerId, auth);
-  if (!customer.userId || customer.status !== 'ACTIVE')
+  if (!customer.userId)
     throw new AuthError(
       409,
       'CUSTOMER_LOGIN_UNAVAILABLE',
-      'An active customer login is required to reset its password.',
+      'An existing customer login is required to reset its password.',
     );
   const user = await UserModel.findOne({
     _id: customer.userId,
     role: 'CUSTOMER',
-    status: 'ACTIVE',
   }).select('+passwordHash');
   if (!user)
     throw new AuthError(
       409,
       'CUSTOMER_LOGIN_UNAVAILABLE',
-      'An active customer login is required to reset its password.',
+      'An existing customer login is required to reset its password.',
     );
   user.passwordHash = await hashPassword(password);
   user.mustChangePassword = false;

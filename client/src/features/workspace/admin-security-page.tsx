@@ -9,7 +9,7 @@ export function AdminSecurityPage() {
         <p className="text-xs font-bold uppercase tracking-[.18em] text-[#C8102E]">Admin account</p>
         <h1 className="mt-2 text-3xl font-bold">Profile & security</h1>
         <p className="mt-2 text-sm text-slate-500">
-          Change your password or request a secure reset link.
+          Change your password after verifying your current password.
         </p>
       </header>
       <PasswordManagementPanel />

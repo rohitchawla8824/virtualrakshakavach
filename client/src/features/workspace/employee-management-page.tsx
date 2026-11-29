@@ -96,6 +96,7 @@ export function EmployeeManagementPage() {
   const [search, setSearch] = useState('');
   const [createdEmployeeCode, setCreatedEmployeeCode] = useState('');
   const [salaryEmployee, setSalaryEmployee] = useState<Employee | null>(null);
+  const [passwordEmployee, setPasswordEmployee] = useState<Employee | null>(null);
   const employees = useQuery({
     queryKey: ['admin-employees'],
     queryFn: () =>
@@ -152,14 +153,17 @@ export function EmployeeManagementPage() {
       ),
   });
   const reset = useMutation({
-    mutationFn: (id: string) =>
-      authenticatedApiRequest(`/employees/${id}/password-reset`, { method: 'POST', body: '{}' }),
-    onSuccess: () => show('Password reset link sent to the employee email.', 'success'),
+    mutationFn: ({ id, password }: { id: string; password: string }) =>
+      authenticatedApiRequest<{ message: string }>(`/employees/${id}/password-reset`, {
+        method: 'POST',
+        body: JSON.stringify({ password }),
+      }),
+    onSuccess: ({ message }) => {
+      setPasswordEmployee(null);
+      show(`${message} Share the new password securely.`, 'success');
+    },
     onError: (error) =>
-      show(
-        error instanceof Error ? error.message : 'Password reset email could not be sent.',
-        'error',
-      ),
+      show(error instanceof Error ? error.message : 'Employee password could not be set.', 'error'),
   });
   const create = useMutation({
     mutationFn: (payload: Record<string, unknown>) =>
@@ -292,13 +296,10 @@ export function EmployeeManagementPage() {
                   <Button
                     className="w-full sm:w-auto"
                     variant="secondary"
-                    disabled={employee.status !== 'ACTIVE' || reset.isPending}
-                    onClick={() => {
-                      if (window.confirm(`Send a secure password reset link to ${employee.email}?`))
-                        reset.mutate(employee.id);
-                    }}
+                    disabled={reset.isPending}
+                    onClick={() => setPasswordEmployee(employee)}
                   >
-                    <KeyRound size={15} /> Reset password
+                    <KeyRound size={15} /> Set password
                   </Button>
                   {employee.status === 'ACTIVE' ? (
                     <Button
@@ -354,7 +355,92 @@ export function EmployeeManagementPage() {
           onClose={() => setSalaryEmployee(null)}
         />
       )}
+      {passwordEmployee && (
+        <EmployeePasswordDialog
+          employee={passwordEmployee}
+          busy={reset.isPending}
+          onClose={() => setPasswordEmployee(null)}
+          onSave={(password) => reset.mutate({ id: passwordEmployee.id, password })}
+        />
+      )}
     </main>
+  );
+}
+
+function EmployeePasswordDialog({
+  employee,
+  busy,
+  onClose,
+  onSave,
+}: {
+  employee: Employee;
+  busy: boolean;
+  onClose: () => void;
+  onSave: (password: string) => void;
+}) {
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [error, setError] = useState('');
+
+  return (
+    <div className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/55 p-4">
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="employee-password-title"
+        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-7"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!hasValidPasswordLength(password)) return setError(PASSWORD_LENGTH_ERROR);
+          if (password !== confirmation) return setError('Passwords do not match.');
+          setError('');
+          onSave(password);
+        }}
+      >
+        <h2 id="employee-password-title" className="text-xl font-bold text-slate-900">
+          Set employee password
+        </h2>
+        <p className="mt-2 text-sm text-slate-500">
+          Set a 6 to 12 character password for {employee.displayName}. Existing sessions will be
+          signed out. Share the new password with the employee securely.
+        </p>
+        <div className="mt-5 grid gap-4">
+          <Field
+            label="New password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            required
+            minLength={6}
+            maxLength={12}
+          />
+          <Field
+            label="Confirm new password"
+            type="password"
+            autoComplete="new-password"
+            value={confirmation}
+            onChange={(event) => setConfirmation(event.target.value)}
+            required
+            minLength={6}
+            maxLength={12}
+          />
+          {error && (
+            <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-danger">
+              {error}
+            </p>
+          )}
+        </div>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {busy ? 'Saving…' : 'Set password'}
+          </Button>
+        </div>
+      </form>
+    </div>
   );
 }
 

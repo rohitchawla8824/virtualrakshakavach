@@ -28,7 +28,7 @@ import {
   relatedListQuerySchema,
   updateCustomerSchema,
 } from './customer.schemas.js';
-import { authenticateUser, requireCsrf } from '../auth/auth.middleware.js';
+import { authenticateUser, requireCsrf, requireRole } from '../auth/auth.middleware.js';
 
 export const customerRouter = Router();
 customerRouter.use(authenticateUser);
@@ -64,6 +64,7 @@ customerRouter.post(
 );
 customerRouter.post(
   '/:customerId/activation',
+  requireRole('ADMIN'),
   requireCsrf,
   validateRequest({ params: customerIdParamsSchema, body: customerPasswordResetSchema }),
   activateExistingCustomerAccountController,
