@@ -21,6 +21,7 @@ import {
 } from './modules/finance/finance.routes.js';
 import { notificationRouter } from './modules/operations/notification.routes.js';
 import { reportRouter } from './modules/reports/report.routes.js';
+import { salaryRouter } from './modules/salaries/salary.routes.js';
 
 export const app = express();
 const allowedOrigins = new Set(
@@ -96,6 +97,7 @@ apiRouter.use('/refunds', refundRouter);
 apiRouter.use('/tax-configurations', taxRouter);
 apiRouter.use('/notifications', notificationRouter);
 apiRouter.use('/reports', reportRouter);
+apiRouter.use('/salary', salaryRouter);
 app.use('/api/v1', apiRouter);
 
 app.use(notFoundHandler);

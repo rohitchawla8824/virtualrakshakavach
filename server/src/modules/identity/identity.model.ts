@@ -24,6 +24,12 @@ userSchema.index({ role: 1, status: 1 }, { name: 'users_role_status' });
 
 const employeeSchema = new Schema(
   {
+    employeeCode: {
+      type: String,
+      trim: true,
+      immutable: true,
+      match: /^VRK-EMP\d{2,}$/,
+    },
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
     displayName: { type: String, required: true, trim: true, maxlength: 160 },
     phone: { type: String, trim: true, maxlength: 32 },
@@ -31,6 +37,10 @@ const employeeSchema = new Schema(
     status: { type: String, enum: ['ACTIVE', 'INACTIVE'], default: 'ACTIVE', required: true },
   },
   { timestamps: true, versionKey: false },
+);
+employeeSchema.index(
+  { employeeCode: 1 },
+  { unique: true, sparse: true, name: 'employees_code_unique' },
 );
 employeeSchema.index({ status: 1, displayName: 1 }, { name: 'employees_status_name' });
 
@@ -63,6 +73,13 @@ const customerSchema = new Schema(
   { timestamps: true, versionKey: false },
 );
 const customerCounterSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    value: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+  },
+  { timestamps: true, versionKey: false },
+);
+const employeeCounterSchema = new Schema(
   {
     _id: { type: String, required: true },
     value: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
@@ -136,5 +153,6 @@ export const UserModel = model('User', userSchema);
 export const EmployeeModel = model('Employee', employeeSchema);
 export const CustomerModel = model('Customer', customerSchema);
 export const CustomerCounterModel = model('CustomerCounter', customerCounterSchema);
+export const EmployeeCounterModel = model('EmployeeCounter', employeeCounterSchema);
 export const AuthSessionModel = model('AuthSession', authSessionSchema);
 export const OneTimeTokenModel = model('OneTimeToken', oneTimeTokenSchema);

@@ -7,6 +7,7 @@ import { BrandLogo } from '@/components/brand/brand-logo';
 import { BackButton } from '@/components/ui/back-button';
 import { Button, Field } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
+import { hasValidPasswordLength, PASSWORD_LENGTH_ERROR } from './password-validation';
 import {
   acceptInvitation,
   confirmEmailChange,
@@ -70,6 +71,10 @@ export function LoginPage() {
   const queryClient = useQueryClient();
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!hasValidPasswordLength(password)) {
+      show(PASSWORD_LENGTH_ERROR, 'error');
+      return;
+    }
     setSubmitting(true);
     try {
       const user = customerLogin
@@ -191,20 +196,20 @@ export function LoginPage() {
                 </button>
               </span>
             </label>
-            <div className="flex flex-col items-end gap-1">
-              <Link
-                to="/forgot-password"
-                className="text-sm font-semibold text-rose-400 transition hover:text-rose-300"
-              >
-                Forgot password?
-              </Link>
-              {customerLogin && (
-                <p className="text-right text-xs text-white/45">
-                  Email recovery requires an email saved to your account; otherwise contact your
-                  administrator.
-                </p>
-              )}
-            </div>
+            {!customerLogin ? (
+              <div className="flex justify-end">
+                <Link
+                  to="/forgot-password"
+                  className="text-sm font-semibold text-rose-400 transition hover:text-rose-300"
+                >
+                  Forgot password?
+                </Link>
+              </div>
+            ) : (
+              <p className="text-right text-xs text-white/45">
+                For password assistance, contact your administrator.
+              </p>
+            )}
             <Button type="submit" className="w-full" disabled={submitting}>
               {submitting ? 'Signing in…' : 'Sign in'} {!submitting && <ArrowRight size={17} />}
             </Button>
@@ -242,6 +247,10 @@ export function FirstLoginPasswordPage() {
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!hasValidPasswordLength(password)) {
+      setError(PASSWORD_LENGTH_ERROR);
+      return;
+    }
     if (password !== confirmation) {
       setError('New passwords do not match.');
       return;
@@ -281,7 +290,7 @@ export function FirstLoginPasswordPage() {
           Change your temporary password
         </h1>
         <p className="mt-2 text-sm leading-6 text-slate-500">
-          Set a new password before continuing. Use at least 12 characters.
+          Set a new password before continuing. Use 6 to 12 characters.
         </p>
         <form onSubmit={submit} className="mt-6 space-y-4">
           <Field
@@ -298,8 +307,6 @@ export function FirstLoginPasswordPage() {
             autoComplete="new-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            minLength={12}
-            maxLength={72}
             required
           />
           <Field
@@ -308,8 +315,6 @@ export function FirstLoginPasswordPage() {
             autoComplete="new-password"
             value={confirmation}
             onChange={(event) => setConfirmation(event.target.value)}
-            minLength={12}
-            maxLength={72}
             required
           />
           {error && (
@@ -415,6 +420,7 @@ function CompleteAccountForm({ mode }: { mode: 'invitation' | 'reset' }) {
     event.preventDefault();
     if (!token)
       return show('This link is incomplete. Request a new email from your administrator.', 'error');
+    if (!hasValidPasswordLength(password)) return show(PASSWORD_LENGTH_ERROR, 'error');
     if (password !== confirmation) return show('The passwords do not match.', 'error');
     setSubmitting(true);
     try {
@@ -450,8 +456,7 @@ function CompleteAccountForm({ mode }: { mode: 'invitation' | 'reset' }) {
           {isInvitation ? 'Set your password' : 'Choose a new password'}
         </h1>
         <p className="mt-2 text-sm leading-6 text-slate-500">
-          Use at least 12 characters. This one-time link expires after 24 hours and cannot be
-          reused.
+          Use 6 to 12 characters. This one-time link expires after 24 hours and cannot be reused.
         </p>
         <form onSubmit={submit} className="mt-6 space-y-4">
           <Field
@@ -460,8 +465,6 @@ function CompleteAccountForm({ mode }: { mode: 'invitation' | 'reset' }) {
             autoComplete="new-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            minLength={12}
-            maxLength={72}
             required
           />
           <Field
@@ -470,8 +473,6 @@ function CompleteAccountForm({ mode }: { mode: 'invitation' | 'reset' }) {
             autoComplete="new-password"
             value={confirmation}
             onChange={(event) => setConfirmation(event.target.value)}
-            minLength={12}
-            maxLength={72}
             required
           />
           <Button className="w-full" type="submit" disabled={submitting || !token}>

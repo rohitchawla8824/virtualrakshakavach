@@ -4,6 +4,7 @@ import {
   CustomerManagementPage,
   CustomerPaymentsPage,
   AdminDashboardPage,
+  AdminSecurityPage,
   EmployeeManagementPage,
   EmailChangeConfirmPage,
   EmployeeProfilePage,
@@ -19,6 +20,8 @@ import {
   ReportsPage,
   SubscriptionsPage,
   WelcomePage,
+  EmployeeSalaryPage,
+  EmployeeBankDetailsPage,
 } from './lazy-pages';
 
 export const router = createBrowserRouter([
@@ -103,6 +106,8 @@ export const router = createBrowserRouter([
         ),
       },
       { path: 'profile', element: <EmployeeProfilePage /> },
+      { path: 'salary', element: <EmployeeSalaryPage /> },
+      { path: 'bank-details', element: <EmployeeBankDetailsPage /> },
     ],
   },
   {
@@ -182,6 +187,14 @@ export const router = createBrowserRouter([
     element: (
       <AuthGuard role="ADMIN">
         <EmployeeManagementPage />
+      </AuthGuard>
+    ),
+  },
+  {
+    path: '/admin/security',
+    element: (
+      <AuthGuard role="ADMIN">
+        <AdminSecurityPage />
       </AuthGuard>
     ),
   },

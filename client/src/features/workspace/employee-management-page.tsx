@@ -1,10 +1,20 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Pencil, Plus, ShieldCheck, UserRoundCheck, UserRoundX } from 'lucide-react';
+import {
+  Banknote,
+  KeyRound,
+  Pencil,
+  Plus,
+  ShieldCheck,
+  UserRoundCheck,
+  UserRoundX,
+} from 'lucide-react';
 import { BackButton } from '@/components/ui/back-button';
 import { Badge, Button, EmptyState, Field, Panel, Skeleton } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
 import { authenticatedApiRequest } from '@/features/auth/auth-api';
+import { hasValidPasswordLength, PASSWORD_LENGTH_ERROR } from '@/features/auth/password-validation';
+import { authenticatedApiDownload } from '@/features/auth/auth-api';
 
 const permissions = [
   ['dashboard:read', 'View dashboard'],
@@ -26,6 +36,7 @@ const permissions = [
 type Employee = {
   _id: string;
   id: string;
+  employeeCode: string;
   email: string;
   displayName: string;
   phone?: string;
@@ -36,6 +47,42 @@ type Employee = {
   createdAt: string;
 };
 type EmployeeDraft = { displayName: string; phone: string; permissions: string[] };
+type SalaryPayment = {
+  id: string;
+  month: string;
+  amountPaise: number;
+  paidAmountPaise: number;
+  remainingPaise: number;
+  status: 'PENDING' | 'PAID';
+  receiptNumber: string;
+  paymentDate?: string;
+  paymentMethod?: 'BANK_TRANSFER' | 'UPI' | 'CASH';
+  upiId?: string;
+  utrNumber?: string;
+  paymentEntries: Array<{
+    id: string;
+    amountPaise: number;
+    paymentDate: string;
+    paymentMethod: 'BANK_TRANSFER' | 'UPI' | 'CASH';
+    upiId?: string;
+    utrNumber?: string;
+    receiptNumber: string;
+  }>;
+};
+type SalaryDetails = {
+  employee: { id: string; displayName: string };
+  monthlySalaryPaise: number | null;
+  upiDetails: null | { upiId: string; updatedAt?: string };
+  bankDetails: null | {
+    accountHolderName: string;
+    bankName: string;
+    accountNumberMasked: string;
+    accountNumber: string;
+    ifscCode: string;
+    branchName?: string;
+  };
+  payments: SalaryPayment[];
+};
 
 function permissionOptions(value: string[], key: string) {
   return value.includes(key) ? value.filter((permission) => permission !== key) : [...value, key];
@@ -47,6 +94,8 @@ export function EmployeeManagementPage() {
   const [editing, setEditing] = useState<Employee | null>(null);
   const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState('');
+  const [createdEmployeeCode, setCreatedEmployeeCode] = useState('');
+  const [salaryEmployee, setSalaryEmployee] = useState<Employee | null>(null);
   const employees = useQuery({
     queryKey: ['admin-employees'],
     queryFn: () =>
@@ -55,7 +104,7 @@ export function EmployeeManagementPage() {
       ),
   });
   const visible = (employees.data?.items ?? []).filter((employee) =>
-    `${employee.displayName} ${employee.email} ${employee.phone ?? ''}`
+    `${employee.employeeCode} ${employee.displayName} ${employee.email} ${employee.phone ?? ''}`
       .toLowerCase()
       .includes(search.toLowerCase()),
   );
@@ -114,11 +163,15 @@ export function EmployeeManagementPage() {
   });
   const create = useMutation({
     mutationFn: (payload: Record<string, unknown>) =>
-      authenticatedApiRequest('/employees', { method: 'POST', body: JSON.stringify(payload) }),
-    onSuccess: async () => {
+      authenticatedApiRequest<{ employee: { employeeCode: string } }>('/employees', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: async (result) => {
       await refresh();
       setCreating(false);
-      show('Employee account created.', 'success');
+      setCreatedEmployeeCode(result.employee.employeeCode);
+      show(`Employee ${result.employee.employeeCode} created.`, 'success');
     },
     onError: (error) =>
       show(
@@ -145,6 +198,16 @@ export function EmployeeManagementPage() {
           <Plus size={16} /> Add employee
         </Button>
       </header>
+      {createdEmployeeCode && (
+        <Panel className="flex flex-wrap items-center justify-between gap-3 border-emerald-200 bg-emerald-50 p-4">
+          <p className="text-sm font-semibold text-emerald-900">
+            New Employee ID · {createdEmployeeCode}
+          </p>
+          <Button variant="secondary" onClick={() => setCreatedEmployeeCode('')}>
+            Dismiss
+          </Button>
+        </Panel>
+      )}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <p className="text-sm text-slate-600">
           {employees.data?.pagination?.total ?? visible.length} employee records · Deactivated
@@ -155,7 +218,7 @@ export function EmployeeManagementPage() {
             label="Search employees"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Name, email or phone"
+            placeholder="Employee ID, name, email or phone"
           />
         </div>
       </div>
@@ -200,6 +263,9 @@ export function EmployeeManagementPage() {
                       {employee.email}
                       {employee.phone ? ` · ${employee.phone}` : ''}
                     </p>
+                    <p className="mt-1 text-xs font-semibold tracking-wide text-slate-700">
+                      Employee ID · {employee.employeeCode}
+                    </p>
                     <p className="mt-2 text-xs text-slate-500">
                       {employee.permissions.length
                         ? `${employee.permissions.length} permissions`
@@ -209,6 +275,13 @@ export function EmployeeManagementPage() {
                   </div>
                 </div>
                 <div className="flex w-full flex-wrap gap-2 lg:w-auto lg:justify-end">
+                  <Button
+                    className="w-full sm:w-auto"
+                    variant="secondary"
+                    onClick={() => setSalaryEmployee(employee)}
+                  >
+                    <Banknote size={15} /> Salary details
+                  </Button>
                   <Button
                     className="w-full sm:w-auto"
                     variant="secondary"
@@ -274,7 +347,589 @@ export function EmployeeManagementPage() {
           }
         />
       )}
+      {salaryEmployee && (
+        <EmployeeSalaryManager
+          key={salaryEmployee.id}
+          employee={salaryEmployee}
+          onClose={() => setSalaryEmployee(null)}
+        />
+      )}
     </main>
+  );
+}
+
+function rupeesToPaise(value: string) {
+  const match = value.trim().match(/^(\d+)(?:\.(\d{1,2}))?$/);
+  if (!match) return null;
+  const paise = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+  return Number.isSafeInteger(paise) && paise > 0 ? paise : null;
+}
+function paiseToRupees(paise: number | null) {
+  return paise === null ? '' : (paise / 100).toFixed(2);
+}
+function formatPaise(paise: number) {
+  const rupees = Math.floor(paise / 100);
+  const paisePart = paise % 100;
+  const formattedRupees = new Intl.NumberFormat('en-IN').format(rupees);
+  return paisePart
+    ? `₹${formattedRupees}.${String(paisePart).padStart(2, '0')}`
+    : `₹${formattedRupees}`;
+}
+function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { show } = useToasts();
+  const now = new Date();
+  const monthNow = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+  }).format(now);
+  const [salaryText, setSalaryText] = useState<string | null>(null);
+  const [month, setMonth] = useState(monthNow);
+  const [amount, setAmount] = useState('');
+  const [paidNow, setPaidNow] = useState('');
+  const [paymentDate, setPaymentDate] = useState(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now),
+  );
+  const [utr, setUtr] = useState('');
+  const [upiId, setUpiId] = useState('');
+  const [adminUpiId, setAdminUpiId] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<'BANK_TRANSFER' | 'UPI' | 'CASH'>(
+    'BANK_TRANSFER',
+  );
+  const [bank, setBank] = useState('');
+  const [account, setAccount] = useState('');
+  const [ifsc, setIfsc] = useState('');
+  const [holder, setHolder] = useState('');
+  const [branch, setBranch] = useState('');
+  const [error, setError] = useState('');
+  const detail = useQuery({
+    queryKey: ['admin-employee-salary', employee.id],
+    queryFn: () => authenticatedApiRequest<SalaryDetails>(`/salary/employees/${employee.id}`),
+  });
+  const refresh = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ['admin-employee-salary', employee.id] }),
+      qc.invalidateQueries({ queryKey: ['salary-overview'] }),
+    ]);
+  };
+  const saveSalary = useMutation({
+    mutationFn: () => {
+      const amountPaise = rupeesToPaise(
+        salaryText ?? paiseToRupees(detail.data?.monthlySalaryPaise ?? null),
+      );
+      if (!amountPaise) throw new Error('Enter a valid positive salary amount.');
+      return authenticatedApiRequest(`/salary/employees/${employee.id}/monthly-salary`, {
+        method: 'PUT',
+        body: JSON.stringify({ monthlySalaryPaise: amountPaise }),
+      });
+    },
+    onSuccess: async () => {
+      await refresh();
+      show('Monthly salary saved.', 'success');
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : 'Salary could not be saved.'),
+  });
+  const prepare = useMutation({
+    mutationFn: () => {
+      const amountPaise = amount ? rupeesToPaise(amount) : undefined;
+      if (amount && !amountPaise) throw new Error('Enter a valid positive payment amount.');
+      return authenticatedApiRequest(`/salary/employees/${employee.id}/payments`, {
+        method: 'POST',
+        body: JSON.stringify({ month, ...(amountPaise ? { amountPaise } : {}) }),
+      });
+    },
+    onSuccess: async () => {
+      setError('');
+      setAmount('');
+      await refresh();
+      show('Pending salary record created.', 'success');
+    },
+    onError: (e) =>
+      setError(e instanceof Error ? e.message : 'Payment record could not be created.'),
+  });
+  const saveBank = useMutation({
+    mutationFn: () =>
+      authenticatedApiRequest(`/salary/employees/${employee.id}/bank-details`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          accountHolderName: holder,
+          bankName: bank,
+          accountNumber: account,
+          confirmAccountNumber: account,
+          ifscCode: ifsc,
+          branchName: branch || undefined,
+        }),
+      }),
+    onSuccess: async () => {
+      setError('');
+      await refresh();
+      show('Employee bank details updated.', 'success');
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : 'Bank details could not be saved.'),
+  });
+  const saveEmployeeUpi = useMutation({
+    mutationFn: () => {
+      const value = adminUpiId ?? detail.data?.upiDetails?.upiId ?? '';
+      if (!/^[\w.-]{2,}@[a-z][a-z0-9.-]{1,}$/.test(value))
+        throw new Error('Enter a valid employee UPI ID.');
+      return authenticatedApiRequest(`/salary/employees/${employee.id}/upi-id`, {
+        method: 'PUT',
+        body: JSON.stringify({ upiId: value }),
+      });
+    },
+    onSuccess: async () => {
+      setAdminUpiId(null);
+      setError('');
+      await refresh();
+      show('Employee UPI ID saved.', 'success');
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : 'UPI ID could not be saved.'),
+  });
+  const pending = detail.data?.payments.find(
+    (payment) => payment.month === month && payment.status === 'PENDING',
+  );
+  const currentMonthRecord = detail.data?.payments.find((payment) => payment.month === month);
+  const paidForMonth = currentMonthRecord?.paidAmountPaise ?? 0;
+  const remainingForMonth = currentMonthRecord?.remainingPaise ?? 0;
+  const pendingBalance = pending?.remainingPaise ?? 0;
+  const confirmPayment = useMutation({
+    mutationFn: (input: { id: string; amountPaise: number }) =>
+      authenticatedApiRequest<{ payment: SalaryPayment }>(`/salary/payments/${input.id}/confirm`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          amountPaise: input.amountPaise,
+          paymentDate,
+          paymentMethod,
+          ...(paymentMethod === 'UPI' ? { upiId } : {}),
+          ...(paymentMethod !== 'CASH' ? { utrNumber: utr } : {}),
+        }),
+      }),
+    onSuccess: async ({ payment }) => {
+      setUtr('');
+      setUpiId('');
+      setPaidNow('');
+      await refresh();
+      show(
+        payment.remainingPaise > 0
+          ? `Partial payment recorded. ${formatPaise(payment.remainingPaise)} remains.`
+          : 'Salary paid in full and employee notified.',
+        'success',
+      );
+    },
+    onError: (e) =>
+      setError(e instanceof Error ? e.message : 'Salary payment could not be confirmed.'),
+  });
+  const bankDetails = detail.data?.bankDetails;
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 p-3 sm:p-5"
+      onMouseDown={onClose}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="salary-manager-title"
+        className="max-h-[94vh] w-full max-w-3xl space-y-5 overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-7"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[.18em] text-cyan-700">
+              Salary management
+            </p>
+            <h2 id="salary-manager-title" className="mt-1 text-2xl font-bold">
+              {employee.displayName}
+            </h2>
+          </div>
+          <button
+            aria-label="Close salary management"
+            title="Close"
+            onClick={onClose}
+            className="rounded-lg px-3 py-2 text-slate-500 hover:bg-slate-100"
+          >
+            ×
+          </button>
+        </div>
+        {detail.isLoading ? (
+          <Skeleton className="h-40" />
+        ) : detail.isError || !detail.data ? (
+          <Panel className="p-4 text-red-700">Salary details could not be loaded.</Panel>
+        ) : (
+          <>
+            <Panel className="p-4">
+              <h3 className="font-semibold">Monthly salary</h3>
+              <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+                <Field
+                  label="Amount (₹)"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={salaryText ?? paiseToRupees(detail.data.monthlySalaryPaise)}
+                  onChange={(e) => setSalaryText(e.target.value)}
+                />
+                <Button
+                  className="self-end"
+                  disabled={saveSalary.isPending}
+                  onClick={() => {
+                    setError('');
+                    saveSalary.mutate();
+                  }}
+                >
+                  Save salary
+                </Button>
+              </div>
+            </Panel>
+            <Panel className="p-4">
+              <h3 className="font-semibold">
+                Bank details <span className="font-normal text-slate-500">(Admin only)</span>
+              </h3>
+              {bankDetails ? (
+                <p className="mt-2 text-sm text-slate-600">
+                  {bankDetails.accountHolderName} · {bankDetails.bankName} ·{' '}
+                  {bankDetails.accountNumber} · {bankDetails.ifscCode}
+                </p>
+              ) : (
+                <p className="mt-2 text-sm text-amber-700">
+                  Employee has not added bank details yet.
+                </p>
+              )}
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <Field
+                  label="Account holder"
+                  value={holder}
+                  onChange={(e) => setHolder(e.target.value)}
+                  placeholder={bankDetails?.accountHolderName ?? ''}
+                />
+                <Field
+                  label="Bank name"
+                  value={bank}
+                  onChange={(e) => setBank(e.target.value)}
+                  placeholder={bankDetails?.bankName ?? ''}
+                />
+                <Field
+                  label="Account number"
+                  inputMode="numeric"
+                  value={account}
+                  onChange={(e) => setAccount(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Enter to add or replace"
+                />
+                <Field
+                  label="IFSC"
+                  value={ifsc}
+                  onChange={(e) => setIfsc(e.target.value.toUpperCase())}
+                  placeholder={bankDetails?.ifscCode ?? ''}
+                />
+                <Field
+                  label="Branch (optional)"
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                  placeholder={bankDetails?.branchName ?? ''}
+                />
+                <div className="flex items-end">
+                  <Button
+                    variant="secondary"
+                    disabled={saveBank.isPending || !account || !holder || !bank || !ifsc}
+                    onClick={() => saveBank.mutate()}
+                  >
+                    Update bank details
+                  </Button>
+                </div>
+              </div>
+            </Panel>
+            <Panel className="p-4">
+              <h3 className="font-semibold">Employee UPI ID</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                The saved ID is shown to the employee and used as the recipient for UPI salary
+                payments.
+              </p>
+              <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="flex-1">
+                  <Field
+                    label="UPI ID"
+                    value={adminUpiId ?? detail.data.upiDetails?.upiId ?? ''}
+                    onChange={(e) => setAdminUpiId(e.target.value.trim().toLowerCase())}
+                    placeholder="name@bank"
+                    maxLength={120}
+                  />
+                </div>
+                <Button
+                  variant="secondary"
+                  disabled={
+                    saveEmployeeUpi.isPending ||
+                    !/^[\w.-]{2,}@[a-z][a-z0-9.-]{1,}$/.test(
+                      adminUpiId ?? detail.data.upiDetails?.upiId ?? '',
+                    ) ||
+                    (adminUpiId ?? detail.data.upiDetails?.upiId) === undefined
+                  }
+                  onClick={() => saveEmployeeUpi.mutate()}
+                >
+                  {saveEmployeeUpi.isPending ? 'Saving…' : 'Save UPI ID'}
+                </Button>
+              </div>
+            </Panel>
+            <Panel className="p-4">
+              <h3 className="font-semibold">Prepare salary payment</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                Create one monthly salary record. Later record full or partial instalments against
+                that same month; each confirmed instalment gets its own receipt.
+              </p>
+              {currentMonthRecord && (
+                <p className="mt-2 text-sm font-medium text-slate-700">
+                  Paid so far: {formatPaise(paidForMonth)} · Remaining:{' '}
+                  {formatPaise(remainingForMonth)}
+                </p>
+              )}
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <Field
+                  label="Salary month"
+                  type="month"
+                  value={month}
+                  onChange={(e) => setMonth(e.target.value)}
+                />
+                <Field
+                  label="Salary amount for month (₹)"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  placeholder={
+                    detail.data.monthlySalaryPaise
+                      ? paiseToRupees(detail.data.monthlySalaryPaise)
+                      : 'Set monthly salary first'
+                  }
+                />
+                <div className="flex items-end">
+                  <Button
+                    disabled={
+                      prepare.isPending ||
+                      !detail.data.monthlySalaryPaise ||
+                      Boolean(currentMonthRecord)
+                    }
+                    onClick={() => {
+                      setError('');
+                      prepare.mutate();
+                    }}
+                  >
+                    {currentMonthRecord ? 'Monthly record exists' : 'Create monthly record'}
+                  </Button>
+                </div>
+              </div>
+            </Panel>
+            {pending && (
+              <Panel className="border-amber-200 bg-amber-50/50 p-4">
+                <h3 className="font-semibold">Record a salary instalment</h3>
+                <p className="mt-1 text-sm text-slate-600">
+                  Remaining balance: {formatPaise(pendingBalance)}. Enter only an amount already
+                  paid by bank, UPI or cash.
+                </p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <Field
+                    label="Amount paid now (₹)"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    inputMode="decimal"
+                    value={paidNow}
+                    onChange={(e) => setPaidNow(e.target.value)}
+                    placeholder={paiseToRupees(pendingBalance)}
+                  />
+                  <Field
+                    label="Payment date"
+                    type="date"
+                    value={paymentDate}
+                    onChange={(e) => setPaymentDate(e.target.value)}
+                  />
+                  <label className="block space-y-1.5 text-sm font-medium text-slate-700">
+                    <span>Payment method</span>
+                    <select
+                      className="field w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-normal text-slate-900"
+                      value={paymentMethod}
+                      onChange={(e) => {
+                        const nextMethod = e.target.value as 'BANK_TRANSFER' | 'UPI' | 'CASH';
+                        setPaymentMethod(nextMethod);
+                        if (nextMethod === 'UPI') setUpiId(detail.data?.upiDetails?.upiId ?? '');
+                        else setUpiId('');
+                        if (nextMethod === 'CASH') setUtr('');
+                      }}
+                    >
+                      <option value="BANK_TRANSFER">Bank transfer</option>
+                      <option value="UPI">UPI</option>
+                      <option value="CASH">Cash (manual)</option>
+                    </select>
+                  </label>
+                  {paymentMethod === 'UPI' && (
+                    <Field
+                      label="Employee UPI ID"
+                      value={upiId}
+                      readOnly={Boolean(detail.data.upiDetails?.upiId)}
+                      onChange={(e) => setUpiId(e.target.value.trim().toLowerCase())}
+                      placeholder={
+                        detail.data.upiDetails?.upiId ?? 'Save employee UPI ID above first'
+                      }
+                      maxLength={120}
+                    />
+                  )}
+                  {paymentMethod !== 'CASH' && (
+                    <Field
+                      label={
+                        paymentMethod === 'UPI' ? 'UPI transaction reference / UTR' : 'UTR number'
+                      }
+                      value={utr}
+                      onChange={(e) => setUtr(e.target.value.toUpperCase())}
+                      maxLength={80}
+                      minLength={6}
+                      required
+                    />
+                  )}
+                  <div className="flex items-end">
+                    <Button
+                      disabled={
+                        confirmPayment.isPending ||
+                        !paymentDate ||
+                        !pendingBalance ||
+                        (paymentMethod !== 'CASH' && utr.trim().length < 6) ||
+                        (paymentMethod === 'UPI' &&
+                          (!detail.data.upiDetails?.upiId ||
+                            upiId !== detail.data.upiDetails.upiId ||
+                            !/^[\w.-]{2,}@[a-z][a-z0-9.-]{1,}$/.test(upiId)))
+                      }
+                      onClick={() => {
+                        setError('');
+                        const amountPaise = paidNow.trim()
+                          ? rupeesToPaise(paidNow)
+                          : pendingBalance;
+                        if (!amountPaise || amountPaise > pendingBalance) {
+                          setError(`Enter a valid amount up to ${formatPaise(pendingBalance)}.`);
+                          return;
+                        }
+                        if (
+                          window.confirm(
+                            `Confirm that ${formatPaise(amountPaise)} was paid to ${employee.displayName} by ${paymentMethod === 'CASH' ? 'cash' : paymentMethod === 'UPI' ? `UPI to ${upiId}` : 'bank transfer'}?`,
+                          )
+                        )
+                          confirmPayment.mutate({ id: pending.id, amountPaise });
+                      }}
+                    >
+                      Record payment ·{' '}
+                      {formatPaise(paidNow ? (rupeesToPaise(paidNow) ?? 0) : pendingBalance)}
+                    </Button>
+                  </div>
+                </div>
+              </Panel>
+            )}
+            <Panel className="overflow-hidden">
+              <div className="border-b p-4">
+                <h3 className="font-semibold">Payment history</h3>
+              </div>
+              {detail.data.payments.length ? (
+                <div className="divide-y">
+                  {detail.data.payments.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex flex-wrap items-center justify-between gap-3 p-4"
+                    >
+                      <div>
+                        <p className="font-medium">
+                          {p.month} · Salary {formatPaise(p.amountPaise)}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {p.status === 'PAID'
+                            ? 'PAID'
+                            : p.paidAmountPaise > 0
+                              ? `PARTIALLY PAID · ${formatPaise(p.remainingPaise)} remaining`
+                              : 'PENDING'}
+                          {p.utrNumber ? ` · UTR ${p.utrNumber}` : ''}
+                        </p>
+                        {p.paymentEntries.map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600"
+                          >
+                            <span>
+                              {formatPaise(entry.amountPaise)} ·{' '}
+                              {entry.paymentMethod.replaceAll('_', ' ')}
+                              {entry.upiId ? ` · ${entry.upiId}` : ''}
+                              {entry.utrNumber ? ` · Ref ${entry.utrNumber}` : ''}
+                            </span>
+                            <Button
+                              variant="secondary"
+                              onClick={async () => {
+                                try {
+                                  const blob = await authenticatedApiDownload(
+                                    `/salary/payments/${p.id}/receipt.pdf?entryId=${entry.id}`,
+                                  );
+                                  const url = URL.createObjectURL(blob);
+                                  const a = document.createElement('a');
+                                  a.href = url;
+                                  a.download = `${entry.receiptNumber}.pdf`;
+                                  a.click();
+                                  URL.revokeObjectURL(url);
+                                } catch (e) {
+                                  show(
+                                    e instanceof Error ? e.message : 'Receipt download failed.',
+                                    'error',
+                                  );
+                                }
+                              }}
+                            >
+                              Receipt
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                      {p.status === 'PAID' && p.paymentEntries.length === 0 && (
+                        <Button
+                          variant="secondary"
+                          onClick={async () => {
+                            try {
+                              const blob = await authenticatedApiDownload(
+                                `/salary/payments/${p.id}/receipt.pdf`,
+                              );
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `${p.receiptNumber}.pdf`;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            } catch (e) {
+                              show(
+                                e instanceof Error ? e.message : 'Receipt download failed.',
+                                'error',
+                              );
+                            }
+                          }}
+                        >
+                          Download receipt
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="p-4 text-sm text-slate-500">No salary payments recorded.</p>
+              )}
+            </Panel>
+          </>
+        )}
+        {error && (
+          <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end">
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -298,12 +953,12 @@ function EmployeeEditor({
   const [error, setError] = useState('');
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!employee && password !== confirm) {
-      setError('Temporary passwords do not match.');
+    if (!employee && !hasValidPasswordLength(password)) {
+      setError(PASSWORD_LENGTH_ERROR);
       return;
     }
-    if (!employee && password.length < 12) {
-      setError('Temporary password must contain at least 12 characters.');
+    if (!employee && password !== confirm) {
+      setError('Temporary passwords do not match.');
       return;
     }
     onSave(
@@ -362,8 +1017,6 @@ function EmployeeEditor({
                 label="Temporary password"
                 type="password"
                 required
-                minLength={12}
-                maxLength={72}
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
               />
@@ -371,8 +1024,6 @@ function EmployeeEditor({
                 label="Confirm temporary password"
                 type="password"
                 required
-                minLength={12}
-                maxLength={72}
                 value={confirm}
                 onChange={(event) => setConfirm(event.target.value)}
               />

@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Copy,
   Edit3,
+  KeyRound,
   Mail,
   Plus,
   Search,
@@ -25,6 +26,7 @@ import {
 } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
 import { BackButton } from '@/components/ui/back-button';
+import { PasswordManagementPanel } from '@/features/auth/password-management-panel';
 import { getCurrentUser } from '@/features/auth/auth-api';
 import {
   createCustomer,
@@ -34,8 +36,8 @@ import {
   fetchCustomerRecords,
   fetchCustomers,
   fetchOwnCustomer,
-  resetCustomerPassword,
   setCustomerStatus,
+  resetCustomerPassword,
   requestCustomerEmailChange,
   updateCustomer,
   type CustomerRecord,
@@ -50,6 +52,8 @@ type CustomerFormValues = {
   shopAddress: string;
   email: string;
   phone: string;
+  password?: string;
+  confirmPassword?: string;
   installationChargePaise?: number;
   assignedEmployeeIds: string[];
   primaryEmployeeId: string;
@@ -125,6 +129,8 @@ function CustomerEditor({
   const [shopAddress, setShopAddress] = useState(customer?.shopAddress ?? '');
   const [email, setEmail] = useState(customer?.email ?? '');
   const [phone, setPhone] = useState(customer?.phone ?? '');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [installationCharge, setInstallationCharge] = useState(
     moneyInput(customer?.installationChargePaise ?? 0),
   );
@@ -136,6 +142,7 @@ function CustomerEditor({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [duplicateEmail, setDuplicateEmail] = useState(false);
   const employees = useQuery({
     queryKey: ['employees', 'assignable'],
     queryFn: fetchAssignableEmployees,
@@ -144,6 +151,16 @@ function CustomerEditor({
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isCreate) {
+      if (password.length < 6 || password.length > 12) {
+        setError('Password must be between 6 and 12 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+    }
     setSaving(true);
     setError('');
     try {
@@ -154,6 +171,7 @@ function CustomerEditor({
           shopAddress,
           email,
           phone,
+          ...(isCreate ? { password, confirmPassword } : {}),
           ...(installationChargeEditable
             ? { installationChargePaise: rupeesToPaise(installationCharge) }
             : {}),
@@ -164,6 +182,12 @@ function CustomerEditor({
       );
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Customer could not be saved.');
+      setDuplicateEmail(
+        typeof saveError === 'object' &&
+          saveError !== null &&
+          'code' in saveError &&
+          saveError.code === 'ACCOUNT_EXISTS',
+      );
     } finally {
       setSaving(false);
     }
@@ -223,10 +247,15 @@ function CustomerEditor({
             label="Email address"
             type="email"
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => {
+              setEmail(event.target.value);
+              setError('');
+              setDuplicateEmail(false);
+            }}
             required={customer?.hasLogin === true && Boolean(customer.email)}
             maxLength={254}
             placeholder="Optional"
+            autoComplete="off"
           />
           <Field
             label="Phone (optional)"
@@ -235,6 +264,30 @@ function CustomerEditor({
             onChange={(event) => setPhone(event.target.value)}
             maxLength={32}
           />
+          {isCreate && (
+            <>
+              <Field
+                label="Login password"
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+                minLength={6}
+                maxLength={12}
+                autoComplete="new-password"
+              />
+              <Field
+                label="Confirm login password"
+                type="password"
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                required
+                minLength={6}
+                maxLength={12}
+                autoComplete="new-password"
+              />
+            </>
+          )}
           {role !== 'CUSTOMER' && (
             <>
               <Field
@@ -340,9 +393,29 @@ function CustomerEditor({
           </p>
         )}
         {error && (
-          <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-danger">
-            {error}
-          </p>
+          <div role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-danger">
+            <p>{duplicateEmail ? 'This email is already in use by another login.' : error}</p>
+            {duplicateEmail && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-slate-600">
+                  Email is optional. You can create this customer with their Customer ID login.
+                </span>
+                {!customer && email.trim() && (
+                  <button
+                    type="button"
+                    className="font-semibold underline underline-offset-2"
+                    onClick={() => {
+                      setEmail('');
+                      setError('');
+                      setDuplicateEmail(false);
+                    }}
+                  >
+                    Clear email and retry
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         )}
         <div className="mt-6 flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>
@@ -467,6 +540,12 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   );
   const [editorOpen, setEditorOpen] = useState(false);
   const [activation, setActivation] = useState<CustomerAccountActivation | null>(null);
+  const [loginPasswordOpen, setLoginPasswordOpen] = useState(false);
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginPasswordConfirmation, setLoginPasswordConfirmation] = useState('');
+  const [resetPasswordOpen, setResetPasswordOpen] = useState(false);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetPasswordConfirmation, setResetPasswordConfirmation] = useState('');
 
   const list = useQuery({
     queryKey: ['customers', { search, status, page }],
@@ -489,15 +568,14 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     enabled: tab !== 'overview' && (ownPortal || Boolean(customerId)),
   });
   const activateMutation = useMutation({
-    mutationFn: (id: string) => createCustomerAccount(id),
+    mutationFn: ({ id, password }: { id: string; password: string }) =>
+      createCustomerAccount(id, password),
     onSuccess: (account) => {
       setActivation(account);
-      show(
-        account.delivery === 'EMAIL'
-          ? 'Customer activation email sent.'
-          : 'Customer login created. Securely share the one-time activation link.',
-        'success',
-      );
+      setLoginPasswordOpen(false);
+      setLoginPassword('');
+      setLoginPasswordConfirmation('');
+      show('Customer login created with the staff-set password.', 'success');
       void queryClient.invalidateQueries({ queryKey: ['customers'] });
       void detail.refetch();
     },
@@ -526,20 +604,28 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         'error',
       ),
   });
-  const resetPasswordMutation = useMutation({
-    mutationFn: resetCustomerPassword,
-    onSuccess: () => show('Customer password reset link sent.', 'success'),
+  const passwordResetMutation = useMutation({
+    mutationFn: ({ id, password }: { id: string; password: string }) =>
+      resetCustomerPassword(id, password),
+    onSuccess: (result) => {
+      setResetPasswordOpen(false);
+      setResetPassword('');
+      setResetPasswordConfirmation('');
+      show(result.message, 'success');
+    },
     onError: (error) =>
       show(
-        error instanceof Error ? error.message : 'Password reset email could not be sent.',
+        error instanceof Error ? error.message : 'Customer password could not be reset.',
         'error',
       ),
   });
-
   async function saveCustomer(values: CustomerFormValues, customer?: CustomerRecord) {
     if (!customer) {
+      if (!values.password)
+        throw new Error('Customer password is required when creating an account.');
       const created = await createCustomer({
         displayName: values.displayName,
+        password: values.password,
         ...(values.email.trim() ? { email: values.email.trim() } : {}),
         ...(values.shopName.trim() ? { shopName: values.shopName.trim() } : {}),
         ...(values.shopAddress.trim() ? { shopAddress: values.shopAddress.trim() } : {}),
@@ -555,12 +641,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
           : {}),
       });
       setActivation(created);
-      show(
-        created.delivery === 'EMAIL'
-          ? `Customer ${created.customerId} created. Activation email sent.`
-          : `Customer ${created.customerId} created. Securely share the one-time activation link.`,
-        'success',
-      );
+      show(`Customer ${created.customerId} created with the staff-set login password.`, 'success');
       setEditorOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['customers'] });
       return;
@@ -877,16 +958,34 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                           ? 'Create a customer login'
                           : 'Run the customer identity migration before enabling login'
                       }
-                      onClick={() => currentCustomer && activateMutation.mutate(currentCustomer.id)}
+                      onClick={() => {
+                        setLoginPassword('');
+                        setLoginPasswordConfirmation('');
+                        setLoginPasswordOpen(true);
+                      }}
                     >
                       <UserPlus size={16} />
                       {activateMutation.isPending ? 'Creating…' : 'Create login'}
                     </Button>
                   )}
                   {!ownPortal && canUpdateCustomer && (
-                    <Button variant="secondary" onClick={() => setEditorOpen(true)}>
-                      <Edit3 size={16} /> Edit profile
-                    </Button>
+                    <>
+                      {role === 'ADMIN' && currentCustomer?.hasLogin && (
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            setResetPassword('');
+                            setResetPasswordConfirmation('');
+                            setResetPasswordOpen(true);
+                          }}
+                        >
+                          <KeyRound size={16} /> Reset password
+                        </Button>
+                      )}
+                      <Button variant="secondary" onClick={() => setEditorOpen(true)}>
+                        <Edit3 size={16} /> Edit profile
+                      </Button>
+                    </>
                   )}
                   {!ownPortal && canUpdateCustomer && customerId && currentCustomer && (
                     <>
@@ -906,22 +1005,6 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                         <UserX size={16} />{' '}
                         {currentCustomer.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
                       </Button>
-                      {currentCustomer.status === 'ACTIVE' && currentCustomer.hasLogin && (
-                        <Button
-                          variant="secondary"
-                          disabled={resetPasswordMutation.isPending}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                `Send a secure password reset link to ${currentCustomer.email}?`,
-                              )
-                            )
-                              resetPasswordMutation.mutate(currentCustomer.id);
-                          }}
-                        >
-                          <ShieldCheck size={16} /> Reset password
-                        </Button>
-                      )}
                     </>
                   )}
                 </div>
@@ -963,6 +1046,11 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                   </Panel>
                 ))}
               </div>
+              {ownPortal && (
+                <div className="mb-5">
+                  <PasswordManagementPanel allowResetRequest={false} />
+                </div>
+              )}
               <Panel className="overflow-hidden">
                 <div className="flex flex-wrap gap-1 border-b border-slate-100 px-4 pt-3">
                   {(['overview', 'subscriptions', 'invoices', 'payments'] as const).map((item) => (
@@ -1088,6 +1176,127 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
               <Button onClick={() => setActivation(null)}>Done</Button>
             </div>
           </section>
+        </div>
+      )}
+      {loginPasswordOpen && currentCustomer && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/55 p-4">
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="customer-login-password-title"
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-7"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (loginPassword.length < 6 || loginPassword.length > 12) {
+                show('Password must be between 6 and 12 characters.', 'error');
+                return;
+              }
+              if (loginPassword !== loginPasswordConfirmation) {
+                show('Passwords do not match.', 'error');
+                return;
+              }
+              activateMutation.mutate({ id: currentCustomer.id, password: loginPassword });
+            }}
+          >
+            <h2 id="customer-login-password-title" className="text-xl font-bold text-slate-900">
+              Set customer login password
+            </h2>
+            <p className="mt-2 text-sm text-slate-500">
+              Enter an initial password containing 6 to 12 characters.
+            </p>
+            <div className="mt-5 grid gap-4">
+              <Field
+                label="Login password"
+                type="password"
+                value={loginPassword}
+                onChange={(event) => setLoginPassword(event.target.value)}
+                required
+                minLength={6}
+                maxLength={12}
+                autoComplete="new-password"
+              />
+              <Field
+                label="Confirm login password"
+                type="password"
+                value={loginPasswordConfirmation}
+                onChange={(event) => setLoginPasswordConfirmation(event.target.value)}
+                required
+                minLength={6}
+                maxLength={12}
+                autoComplete="new-password"
+              />
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setLoginPasswordOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={activateMutation.isPending}>
+                {activateMutation.isPending ? 'Creating…' : 'Create login'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+      {resetPasswordOpen && currentCustomer && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/55 p-4">
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="customer-reset-password-title"
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-7"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (resetPassword.length < 6 || resetPassword.length > 12) {
+                show('Password must be between 6 and 12 characters.', 'error');
+                return;
+              }
+              if (resetPassword !== resetPasswordConfirmation) {
+                show('Passwords do not match.', 'error');
+                return;
+              }
+              passwordResetMutation.mutate({
+                id: currentCustomer.id,
+                password: resetPassword,
+              });
+            }}
+          >
+            <h2 id="customer-reset-password-title" className="text-xl font-bold text-slate-900">
+              Reset customer password
+            </h2>
+            <p className="mt-2 text-sm text-slate-500">
+              This password change revokes all existing customer sessions.
+            </p>
+            <div className="mt-5 grid gap-4">
+              <Field
+                label="New password"
+                type="password"
+                value={resetPassword}
+                onChange={(event) => setResetPassword(event.target.value)}
+                required
+                minLength={6}
+                maxLength={12}
+                autoComplete="new-password"
+              />
+              <Field
+                label="Confirm new password"
+                type="password"
+                value={resetPasswordConfirmation}
+                onChange={(event) => setResetPasswordConfirmation(event.target.value)}
+                required
+                minLength={6}
+                maxLength={12}
+                autoComplete="new-password"
+              />
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setResetPasswordOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={passwordResetMutation.isPending}>
+                {passwordResetMutation.isPending ? 'Resetting…' : 'Reset password'}
+              </Button>
+            </div>
+          </form>
         </div>
       )}
       {editorOpen && (

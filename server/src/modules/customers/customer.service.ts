@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 import { AuthError } from '../auth/auth.errors.js';
-import { createCustomerInvitation, requestEmailChange } from '../auth/auth.service.js';
-import { createOpaqueToken, hashPassword } from '../auth/auth.crypto.js';
+import { requestEmailChange } from '../auth/auth.service.js';
+import { hashPassword } from '../auth/auth.crypto.js';
 import type { AuthContext } from '../auth/auth.types.js';
 import {
   CustomerCounterModel,
@@ -21,6 +21,7 @@ type CustomerCreateInput = {
   shopAddress?: string;
   email?: string;
   phone?: string;
+  password: string;
   installationChargePaise?: number;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
@@ -306,10 +307,10 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
   try {
     const user = await UserModel.create({
       ...(email ? { email } : {}),
-      passwordHash: await hashPassword(createOpaqueToken()),
+      passwordHash: await hashPassword(input.password),
       role: 'CUSTOMER',
-      status: 'INVITED',
-      mustChangePassword: true,
+      status: 'ACTIVE',
+      mustChangePassword: false,
     });
     userId = user._id;
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -347,8 +348,7 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
         installationChargePaise: input.installationChargePaise ?? 0,
       },
     });
-    const activation = await createCustomerInvitation(String(user._id), email);
-    return { customerId: allocatedCustomerNumber, email, ...activation };
+    return { customerId: allocatedCustomerNumber, email, delivery: 'STAFF_HANDOFF' as const };
   } catch (error) {
     await Promise.all([
       ...(customerId
@@ -385,7 +385,11 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
   }
 }
 
-export async function activateExistingCustomerAccount(customerId: string, auth: AuthContext) {
+export async function activateExistingCustomerAccount(
+  customerId: string,
+  password: string,
+  auth: AuthContext,
+) {
   if (auth.role === 'CUSTOMER') throw forbidden();
   if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:create');
   const customer = await findAccessibleCustomer(customerId, auth);
@@ -404,10 +408,10 @@ export async function activateExistingCustomerAccount(customerId: string, auth: 
   try {
     const user = await UserModel.create({
       ...(email ? { email } : {}),
-      passwordHash: await hashPassword(createOpaqueToken()),
+      passwordHash: await hashPassword(password),
       role: 'CUSTOMER',
-      status: 'INVITED',
-      mustChangePassword: true,
+      status: 'ACTIVE',
+      mustChangePassword: false,
     });
     userId = user._id;
     const linked = await CustomerModel.findOneAndUpdate(
@@ -430,8 +434,7 @@ export async function activateExistingCustomerAccount(customerId: string, auth: 
       metadata: { customerNumber: customer.customerNumber, userId: user._id },
     });
     auditCreated = true;
-    const activation = await createCustomerInvitation(String(user._id), email);
-    return { customerId: customer.customerNumber, email, ...activation };
+    return { customerId: customer.customerNumber, email, delivery: 'STAFF_HANDOFF' as const };
   } catch (error) {
     await Promise.all([
       ...(userId
@@ -566,7 +569,11 @@ export async function archiveCustomer(customerId: string, auth: AuthContext) {
   return customer;
 }
 
-export async function setCustomerStatus(customerId: string, status: 'ACTIVE' | 'INACTIVE', auth: AuthContext) {
+export async function setCustomerStatus(
+  customerId: string,
+  status: 'ACTIVE' | 'INACTIVE',
+  auth: AuthContext,
+) {
   if (auth.role === 'CUSTOMER') throw forbidden();
   if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:update');
   const accessible = await findAccessibleCustomer(customerId, auth);
@@ -582,29 +589,66 @@ export async function setCustomerStatus(customerId: string, status: 'ACTIVE' | '
       if (status === 'INACTIVE') {
         user.status = 'SUSPENDED';
         await user.save();
-        await AuthSessionModel.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+        await AuthSessionModel.updateMany(
+          { userId: user._id, revokedAt: null },
+          { $set: { revokedAt: new Date() } },
+        );
       } else if (user.status === 'SUSPENDED') {
         user.status = 'ACTIVE';
         await user.save();
       }
     }
   }
-  await AuditLogModel.create({ actorUserId: auth.userId, action: status === 'ACTIVE' ? 'CUSTOMER_ACTIVATED' : 'CUSTOMER_DEACTIVATED', entityType: 'Customer', entityId: customer._id, metadata: { changes: { status: { from: previousStatus, to: status } } } });
+  await AuditLogModel.create({
+    actorUserId: auth.userId,
+    action: status === 'ACTIVE' ? 'CUSTOMER_ACTIVATED' : 'CUSTOMER_DEACTIVATED',
+    entityType: 'Customer',
+    entityId: customer._id,
+    metadata: { changes: { status: { from: previousStatus, to: status } } },
+  });
   return customer;
 }
 
-export async function requestCustomerPasswordReset(customerId: string, auth: AuthContext) {
-  if (auth.role === 'CUSTOMER') throw forbidden();
-  if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:update');
+export async function requestCustomerPasswordReset(
+  customerId: string,
+  password: string,
+  auth: AuthContext,
+) {
+  // Staff may create an initial login when they have customers:create, but only
+  // an administrator can replace credentials for an existing customer login.
+  if (auth.role !== 'ADMIN') throw forbidden();
   const customer = await findAccessibleCustomer(customerId, auth);
   if (!customer.userId || customer.status !== 'ACTIVE')
-    throw new AuthError(409, 'CUSTOMER_LOGIN_UNAVAILABLE', 'An active customer login is required to reset its password.');
-  const user = await UserModel.findOne({ _id: customer.userId, role: 'CUSTOMER', status: 'ACTIVE' }).select('email');
-  if (!user?.email) throw new AuthError(409, 'CUSTOMER_LOGIN_UNAVAILABLE', 'An active customer login is required to reset its password.');
-  const { issuePasswordReset } = await import('../auth/auth.service.js');
-  const sent = await issuePasswordReset(user.email);
-  if (sent) await AuditLogModel.create({ actorUserId: auth.userId, action: 'CUSTOMER_PASSWORD_RESET_REQUESTED', entityType: 'Customer', entityId: customer._id, metadata: { delivery: 'EMAIL' } });
-  return { sent };
+    throw new AuthError(
+      409,
+      'CUSTOMER_LOGIN_UNAVAILABLE',
+      'An active customer login is required to reset its password.',
+    );
+  const user = await UserModel.findOne({
+    _id: customer.userId,
+    role: 'CUSTOMER',
+    status: 'ACTIVE',
+  }).select('+passwordHash');
+  if (!user)
+    throw new AuthError(
+      409,
+      'CUSTOMER_LOGIN_UNAVAILABLE',
+      'An active customer login is required to reset its password.',
+    );
+  user.passwordHash = await hashPassword(password);
+  user.mustChangePassword = false;
+  await user.save();
+  await AuthSessionModel.updateMany(
+    { userId: user._id, revokedAt: null },
+    { $set: { revokedAt: new Date() } },
+  );
+  await AuditLogModel.create({
+    actorUserId: auth.userId,
+    action: 'CUSTOMER_PASSWORD_RESET',
+    entityType: 'Customer',
+    entityId: customer._id,
+  });
+  return { reset: true };
 }
 
 export async function requestCustomerEmailChange(

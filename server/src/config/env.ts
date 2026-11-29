@@ -17,6 +17,7 @@ const environmentSchema = z
     PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
     MONGODB_URI: optionalEnvString(z.string().trim().min(1)),
     JWT_ACCESS_SECRET: optionalEnvString(z.string().min(32)),
+    BANK_DETAILS_ENCRYPTION_KEY: optionalEnvString(z.string().min(32)),
     AUTH_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(3_600).default(900),
     AUTH_REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     AUTH_SESSION_MAX_DAYS: z.coerce.number().int().min(1).max(90).default(30),

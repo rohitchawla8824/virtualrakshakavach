@@ -16,7 +16,10 @@ import {
   verifyCsrfToken,
   createCsrfToken,
   verifyPassword,
+  assertPasswordLength,
+  createPasswordPlaceholder,
 } from '../src/modules/auth/auth.crypto.js';
+import { passwordSchema } from '../src/modules/auth/auth.schemas.js';
 import {
   acceptInvitation,
   changePassword,
@@ -57,13 +60,37 @@ describe('authentication primitives', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('stores bcrypt hashes and verifies passwords without retaining plaintext', async () => {
-    const password = 'A long secure password 2026!';
+    const password = 'Secure123';
     const passwordHash = await hashPassword(password);
     expect(passwordHash).not.toBe(password);
     expect(passwordHash.startsWith('$2')).toBe(true);
     await expect(verifyPassword(password, passwordHash)).resolves.toBe(true);
-    await expect(verifyPassword('a different password', passwordHash)).resolves.toBe(false);
-    await expect(hashPassword('short')).rejects.toThrow();
+    await expect(verifyPassword('Different9!', passwordHash)).resolves.toBe(false);
+    await expect(hashPassword('short')).rejects.toThrow(
+      'Password must be between 6 and 12 characters.',
+    );
+  });
+
+  it.each([
+    [5, false],
+    [6, true],
+    [8, true],
+    [12, true],
+    [13, false],
+  ])('applies the %i-character password boundary consistently', (length, valid) => {
+    const password = 'x'.repeat(length);
+    expect(passwordSchema.safeParse(password).success).toBe(valid);
+    if (valid) expect(() => assertPasswordLength(password)).not.toThrow();
+    else
+      expect(() => assertPasswordLength(password)).toThrow(
+        'Password must be between 6 and 12 characters.',
+      );
+  });
+
+  it('creates a non-user-facing customer credential compatible with the password length rule', () => {
+    const placeholder = createPasswordPlaceholder();
+    expect(placeholder).toHaveLength(12);
+    expect(() => assertPasswordLength(placeholder)).not.toThrow();
   });
 
   it('verifies access tokens but does not use embedded role claims as authorization', async () => {
@@ -83,14 +110,14 @@ describe('authentication primitives', () => {
   });
 
   it('creates a session only for an active user with a valid password', async () => {
-    const passwordHash = await hashPassword('Another long secure password!');
+    const passwordHash = await hashPassword('Another123');
     vi.spyOn(UserModel, 'findOne').mockImplementation(
       () => ({ select: vi.fn().mockResolvedValue({ ...activeAdmin, passwordHash }) }) as never,
     );
     vi.spyOn(AuthSessionModel, 'create').mockResolvedValue({ id: 'session-1' } as never);
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
-    const result = await login(activeAdmin.email, 'Another long secure password!');
+    const result = await login(activeAdmin.email, 'Another123');
     expect(result.user).toEqual({
       id: activeAdmin.id,
       email: activeAdmin.email,
@@ -107,7 +134,7 @@ describe('authentication primitives', () => {
     const employee = {
       ...activeAdmin,
       role: 'EMPLOYEE',
-      passwordHash: await hashPassword('Another long secure password!'),
+      passwordHash: await hashPassword('Another123'),
     };
     vi.spyOn(UserModel, 'findOne').mockImplementation(
       () => ({ select: vi.fn().mockResolvedValue(employee) }) as never,
@@ -119,7 +146,7 @@ describe('authentication primitives', () => {
     vi.spyOn(AuthSessionModel, 'create').mockResolvedValue({ id: 'employee-session' } as never);
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
-    const result = await login(activeAdmin.email, 'Another long secure password!');
+    const result = await login(activeAdmin.email, 'Another123');
 
     expect(result.user).toMatchObject({
       role: 'EMPLOYEE',
@@ -138,7 +165,7 @@ describe('authentication primitives', () => {
   });
 
   it('limits email login to Admin and Employee accounts', async () => {
-    const passwordHash = await hashPassword('Another long secure password!');
+    const passwordHash = await hashPassword('Another123');
     vi.spyOn(UserModel, 'findOne').mockImplementation(
       () =>
         ({
@@ -150,7 +177,7 @@ describe('authentication primitives', () => {
         }) as never,
     );
 
-    await expect(login(activeAdmin.email, 'Another long secure password!')).rejects.toMatchObject({
+    await expect(login(activeAdmin.email, 'Another123')).rejects.toMatchObject({
       code: 'INVALID_CREDENTIALS',
       statusCode: 401,
     });
@@ -163,7 +190,7 @@ describe('authentication primitives', () => {
       role: 'CUSTOMER',
       status: 'ACTIVE',
       mustChangePassword: false,
-      passwordHash: await hashPassword('Customer password 2026!'),
+      passwordHash: await hashPassword('Customer8!'),
     };
     const customerLookup = {
       select: vi.fn().mockReturnThis(),
@@ -182,7 +209,7 @@ describe('authentication primitives', () => {
     vi.spyOn(AuthSessionModel, 'create').mockResolvedValue({ id: 'customer-session' } as never);
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
-    const result = await customerLogin('vrk-000001', 'Customer password 2026!');
+    const result = await customerLogin('vrk-000001', 'Customer8!');
 
     expect(CustomerModel.findOne).toHaveBeenNthCalledWith(1, {
       customerNumber: 'VRK-000001',
@@ -217,7 +244,7 @@ describe('authentication primitives', () => {
     vi.spyOn(AuthSessionModel, 'create').mockResolvedValue({ id: 'activated-session' } as never);
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
-    const result = await acceptInvitation(token, 'A strong customer password 2026!');
+    const result = await acceptInvitation(token, 'Customer8!');
 
     expect(consumeToken).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -247,7 +274,7 @@ describe('authentication primitives', () => {
   });
 
   it('changes a password only after current-password verification and revokes active sessions', async () => {
-    const passwordHash = await hashPassword('Current secure password!2026');
+    const passwordHash = await hashPassword('Current8!');
     const user = {
       _id: activeAdmin._id,
       passwordHash,
@@ -262,14 +289,10 @@ describe('authentication primitives', () => {
       .mockResolvedValue({ modifiedCount: 2 } as never);
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
-    await changePassword(
-      activeAdmin.id,
-      'Current secure password!2026',
-      'A different secure password!2026',
-    );
+    await changePassword(activeAdmin.id, 'Current8!', 'NewPass88!');
 
     expect(user.passwordHash).not.toBe(passwordHash);
-    expect(await verifyPassword('A different secure password!2026', user.passwordHash)).toBe(true);
+    expect(await verifyPassword('NewPass88!', user.passwordHash)).toBe(true);
     expect(user.mustChangePassword).toBe(false);
     expect(revoke).toHaveBeenCalledWith(
       { userId: activeAdmin._id, revokedAt: null },
@@ -281,17 +304,39 @@ describe('authentication primitives', () => {
   });
 
   it('rejects a wrong current password without changing credentials or sessions', async () => {
-    const passwordHash = await hashPassword('Current secure password!2026');
+    const passwordHash = await hashPassword('Current8!');
     const user = { _id: activeAdmin._id, passwordHash, save: vi.fn() };
     vi.spyOn(UserModel, 'findById').mockImplementation(
       () => ({ select: vi.fn().mockResolvedValue(user) }) as never,
     );
     const revoke = vi.spyOn(AuthSessionModel, 'updateMany');
     await expect(
-      changePassword(activeAdmin.id, 'wrong password', 'A different secure password!2026'),
+      changePassword(activeAdmin.id, 'wrong password', 'NewPass88!'),
     ).rejects.toMatchObject({ code: 'CURRENT_PASSWORD_INVALID' });
     expect(user.save).not.toHaveBeenCalled();
     expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it('allows a customer to change only their authenticated account password and revokes sessions', async () => {
+    const customerUserId = '665f00000000000000000010';
+    const passwordHash = await hashPassword('OldPass88');
+    const user = { _id: customerUserId, passwordHash, save: vi.fn().mockResolvedValue(undefined) };
+    const findUser = vi
+      .spyOn(UserModel, 'findById')
+      .mockImplementation(() => ({ select: vi.fn().mockResolvedValue(user) }) as never);
+    const revoke = vi
+      .spyOn(AuthSessionModel, 'updateMany')
+      .mockResolvedValue({ modifiedCount: 1 } as never);
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
+
+    await changePassword(customerUserId, 'OldPass88', 'NewPass88');
+
+    expect(findUser).toHaveBeenCalledWith(customerUserId);
+    await expect(verifyPassword('NewPass88', user.passwordHash)).resolves.toBe(true);
+    expect(revoke).toHaveBeenCalledWith(
+      { userId: customerUserId, revokedAt: null },
+      { $set: { revokedAt: expect.any(Date) } },
+    );
   });
 });
 

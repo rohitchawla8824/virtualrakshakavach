@@ -30,19 +30,31 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, request, respo
     return;
   }
 
-  const candidate = error as { statusCode?: number; code?: string; message?: string };
+  const candidate = error as { statusCode?: number; code?: string | number; message?: string };
+  const transactionUnavailable =
+    candidate.code === 20 ||
+    (typeof candidate.message === 'string' &&
+      /Transaction numbers are only allowed|does not support transactions/i.test(
+        candidate.message,
+      ));
   const emailUnavailable =
     candidate.statusCode === 503 &&
     ['EMAIL_NOT_CONFIGURED', 'EMAIL_DELIVERY_FAILED', 'SMTP_AUTH_FAILED'].includes(
-      candidate.code ?? '',
+      String(candidate.code ?? ''),
     );
   const statusCode =
     candidate.statusCode && candidate.statusCode >= 400 && candidate.statusCode < 500
       ? candidate.statusCode
-      : emailUnavailable
+      : transactionUnavailable
         ? 503
-        : 500;
-  const code = statusCode === 404 ? 'NOT_FOUND' : (candidate.code ?? 'INTERNAL_SERVER_ERROR');
+        : emailUnavailable
+          ? 503
+          : 500;
+  const code = transactionUnavailable
+    ? 'TRANSACTIONS_UNAVAILABLE'
+    : statusCode === 404
+      ? 'NOT_FOUND'
+      : (candidate.code ?? 'INTERNAL_SERVER_ERROR');
   if (statusCode >= 500)
     logger.error(
       {
@@ -56,17 +68,19 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, request, respo
     error: {
       code,
       message:
-        statusCode === 404
-          ? 'The requested endpoint was not found.'
-          : emailUnavailable
-            ? candidate.code === 'EMAIL_NOT_CONFIGURED'
-              ? 'Account email delivery is not configured. Configure SMTP on the server.'
-              : candidate.code === 'SMTP_AUTH_FAILED'
-                ? 'SMTP authentication failed. Check the SMTP username and password configured on the server.'
-                : 'Email delivery failed. Verify the server SMTP settings and try again.'
-            : statusCode >= 500
-              ? 'An unexpected server error occurred.'
-              : (candidate.message ?? 'The request could not be processed.'),
+        transactionUnavailable
+          ? 'This action needs MongoDB transaction support. Use a replica set or MongoDB Atlas, then retry.'
+          : statusCode === 404
+            ? 'The requested endpoint was not found.'
+            : emailUnavailable
+              ? candidate.code === 'EMAIL_NOT_CONFIGURED'
+                ? 'Account email delivery is not configured. Configure SMTP on the server.'
+                : candidate.code === 'SMTP_AUTH_FAILED'
+                  ? 'SMTP authentication failed. Check the SMTP username and password configured on the server.'
+                  : 'Email delivery failed. Verify the server SMTP settings and try again.'
+              : statusCode >= 500
+                ? 'An unexpected server error occurred.'
+                : (candidate.message ?? 'The request could not be processed.'),
     },
   });
 };

@@ -65,6 +65,7 @@ export function fetchOwnCustomer(): Promise<CustomerDetail> {
 
 export type EmployeeProfile = {
   _id: string;
+  employeeCode: string;
   displayName: string;
   phone?: string;
   permissions: string[];
@@ -96,6 +97,7 @@ export function createCustomer(input: {
   shopAddress?: string;
   email?: string;
   phone?: string;
+  password: string;
   installationChargePaise?: number;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
@@ -106,9 +108,10 @@ export function createCustomer(input: {
   });
 }
 
-export function createCustomerAccount(customerId: string) {
+export function createCustomerAccount(customerId: string, password: string) {
   return authenticatedApiRequest<CustomerAccountActivation>(`/customers/${customerId}/activation`, {
     method: 'POST',
+    body: JSON.stringify({ password }),
   });
 }
 
@@ -144,10 +147,10 @@ export function setCustomerStatus(customerId: string, status: 'ACTIVE' | 'INACTI
   });
 }
 
-export function resetCustomerPassword(customerId: string) {
+export function resetCustomerPassword(customerId: string, password: string) {
   return authenticatedApiRequest<{ message: string }>(`/customers/${customerId}/password-reset`, {
     method: 'POST',
-    body: '{}',
+    body: JSON.stringify({ password }),
   });
 }
 

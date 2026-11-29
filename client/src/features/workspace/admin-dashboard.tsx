@@ -12,6 +12,7 @@ import {
   Clock3,
   CreditCard,
   IndianRupee,
+  KeyRound,
   LayoutDashboard,
   LoaderCircle,
   LogOut,
@@ -31,6 +32,7 @@ import { ThemeToggle } from '@/components/theme/theme-toggle';
 import { Button, Field, Skeleton } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
 import { authenticatedApiRequest, signOut } from '@/features/auth/auth-api';
+import { hasValidPasswordLength, PASSWORD_LENGTH_ERROR } from '@/features/auth/password-validation';
 import { fetchCustomers } from '@/features/customers/customer-api';
 import { fetchReport, type ReportPayload } from '@/features/reports/report-api';
 
@@ -173,11 +175,19 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
   const [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [permissions, setPermissions] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
-  const [created, setCreated] = useState<{ employeeId: string; email: string }>();
+  const [created, setCreated] = useState<{
+    employeeId: string;
+    employeeCode: string;
+    email: string;
+  }>();
   const [error, setError] = useState('');
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!hasValidPasswordLength(temporaryPassword)) {
+      setError(PASSWORD_LENGTH_ERROR);
+      return;
+    }
     if (temporaryPassword !== passwordConfirmation) {
       setError('Temporary passwords do not match.');
       return;
@@ -186,7 +196,7 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
     setError('');
     try {
       const result = await authenticatedApiRequest<{
-        employee: { employeeId: string; email: string };
+        employee: { employeeId: string; employeeCode: string; email: string };
       }>('/employees', {
         method: 'POST',
         body: JSON.stringify({
@@ -251,7 +261,7 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
             </div>
             <p className="mt-3 text-sm text-slate-700">Employee ID</p>
             <code className="mt-1 block break-all rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">
-              {created.employeeId}
+              {created.employeeCode}
             </code>
             <p className="mt-3 text-sm text-slate-700">Email login</p>
             <code className="mt-1 block break-all rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">
@@ -297,8 +307,6 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
                 autoComplete="new-password"
                 value={temporaryPassword}
                 onChange={(event) => setTemporaryPassword(event.target.value)}
-                minLength={12}
-                maxLength={72}
                 required
               />
               <Field
@@ -307,17 +315,18 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
                 autoComplete="new-password"
                 value={passwordConfirmation}
                 onChange={(event) => setPasswordConfirmation(event.target.value)}
-                minLength={12}
-                maxLength={72}
                 required
               />
             </div>
             <p className="-mt-2 text-xs text-slate-500">
-              Use at least 12 characters. The employee will choose a new password after signing in.
+              Use 6 to 12 characters. The employee will choose a new password after signing in.
             </p>
             <fieldset className="rounded-2xl border border-slate-200 p-4">
               <legend className="px-1 text-sm font-semibold">Employee permissions</legend>
-              <p className="mb-3 text-xs text-slate-500">Employees start with no module permissions. Grant only the access this account needs.</p>
+              <p className="mb-3 text-xs text-slate-500">
+                Employees start with no module permissions. Grant only the access this account
+                needs.
+              </p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {employeePermissions.map(([permission, label]) => (
                   <label
@@ -392,6 +401,24 @@ export function AdminDashboardPage() {
     queryKey: ['admin-dashboard', 'outstanding'],
     queryFn: () =>
       fetchReport('outstanding', { from: start, to: today, period: 'daily', page: 1, limit: 1 }),
+    retry: false,
+  });
+  const salaryOverview = useQuery({
+    queryKey: ['salary-overview', today.slice(0, 7)],
+    queryFn: () =>
+      authenticatedApiRequest<{
+        summary: {
+          totalMonthlySalaryPaise: number;
+          totalPaidPaise: number;
+          totalPendingPaise: number;
+        };
+        items: Array<{
+          employeeId: string;
+          employeeName: string;
+          amountPaise: number;
+          status: string;
+        }>;
+      }>(`/salary/overview?month=${today.slice(0, 7)}`),
     retry: false,
   });
   const overdue = useQuery({
@@ -534,6 +561,13 @@ export function AdminDashboardPage() {
             <Button
               variant="secondary"
               className="hidden lg:inline-flex"
+              onClick={() => navigate('/admin/security')}
+            >
+              <KeyRound size={16} /> Account security
+            </Button>
+            <Button
+              variant="secondary"
+              className="hidden lg:inline-flex"
               onClick={() => void logout()}
             >
               <LogOut size={16} /> Logout
@@ -542,6 +576,7 @@ export function AdminDashboardPage() {
               className="lg:hidden"
               label="Open account actions"
               items={[
+                { label: 'Profile & security', icon: KeyRound, to: '/admin/security' },
                 {
                   label: 'Logout',
                   icon: LogOut,
@@ -618,6 +653,56 @@ export function AdminDashboardPage() {
             icon={Clock3}
             loading={renewals.isLoading}
           />
+        </section>
+
+        <section
+          className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+          aria-label="Salary overview"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-bold">Salary overview · {today.slice(0, 7)}</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Employee salaries are tracked separately from customer payments.
+              </p>
+            </div>
+            <Link
+              to="/admin/employees"
+              className="text-sm font-semibold text-cyan-800 hover:underline"
+            >
+              Manage salaries <ArrowRight className="ml-1 inline" size={15} />
+            </Link>
+          </div>
+          {salaryOverview.isError ? (
+            <p className="mt-4 text-sm text-slate-500">Salary overview is currently unavailable.</p>
+          ) : (
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              {[
+                ['Total monthly salary', salaryOverview.data?.summary.totalMonthlySalaryPaise],
+                ['Total paid', salaryOverview.data?.summary.totalPaidPaise],
+                ['Total pending', salaryOverview.data?.summary.totalPendingPaise],
+              ].map(([label, value]) => (
+                <div key={String(label)} className="rounded-xl bg-slate-50 p-4">
+                  <p className="text-xs font-medium text-slate-500">{label}</p>
+                  <p className="mt-2 text-xl font-bold">
+                    {salaryOverview.isLoading ? '…' : money(value)}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+          {salaryOverview.data?.items.length ? (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {salaryOverview.data.items.map((item) => (
+                <span
+                  key={item.employeeId}
+                  className="rounded-full border border-slate-200 px-3 py-1.5 text-xs text-slate-600"
+                >
+                  {item.employeeName}: {money(item.amountPaise)} · {item.status}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </section>
 
         <section className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">

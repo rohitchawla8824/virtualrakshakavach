@@ -25,9 +25,13 @@ export async function verifyPassword(password: string, passwordHash: string) {
 }
 
 export function assertPasswordLength(password: string) {
-  if (Buffer.byteLength(password, 'utf8') < 12 || Buffer.byteLength(password, 'utf8') > 72) {
-    throw new Error('Password must contain 12 to 72 UTF-8 bytes.');
+  if (password.length < 6 || password.length > 12) {
+    throw new Error('Password must be between 6 and 12 characters.');
   }
+}
+
+export function createPasswordPlaceholder() {
+  return randomBytes(9).toString('base64url');
 }
 
 export function hashOpaqueToken(token: string) {

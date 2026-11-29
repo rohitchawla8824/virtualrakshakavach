@@ -5,13 +5,19 @@ import { logger } from './config/logger.js';
 import './modules/models.js';
 import { expireMissedPeriods } from './modules/subscriptions/subscription.service.js';
 import { runOverdueInvoiceJob } from './modules/finance/finance.service.js';
+import { ensureSalaryIndexes } from './modules/salaries/salary.model.js';
+import { ensureEmployeeIdentifiers } from './modules/employees/employee-id.js';
 import {
   recoverStaleNotificationDeliveries,
   runNotificationDeliveryJob,
 } from './modules/operations/notification.service.js';
 
 async function start() {
-  await connectDatabase();
+  const databaseConnected = await connectDatabase();
+  if (databaseConnected) {
+    await ensureEmployeeIdentifiers();
+    await ensureSalaryIndexes();
+  }
   const expiryTimer = setInterval(
     () => {
       void expireMissedPeriods().catch((error: unknown) => {

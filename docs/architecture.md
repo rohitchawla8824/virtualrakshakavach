@@ -60,12 +60,25 @@ erDiagram
   Invoice ||--|{ InvoiceItemSnapshot : contains
   Customer ||--o{ Payment : pays
   Payment ||--o{ PaymentAllocation : allocates
+  Employee ||--o| EmployeeCompensation : has
+  Employee ||--o| EmployeeBankDetails : has
+  Employee ||--o{ SalaryPayment : receives
   Invoice ||--o{ PaymentAllocation : receives
   Payment ||--o{ Refund : may_have
   User ||--o{ Notification : receives
   User ||--o{ AuditLog : acts
   WebhookEvent }o--o| Payment : may_update
 ```
+
+Employee compensation, bank and UPI payout details, and salary payments use separate collections and
+APIs from customer invoices and payments. Bank account numbers use AES-256-GCM encryption at rest and
+are only decrypted for an authenticated Admin response; Employee responses expose the masked suffix.
+Employees can submit bank details and a separate UPI ID once; Admin updates and salary/payment state
+changes are audited. Admin salary UPI payments must use the employee's saved UPI recipient. Salary
+payments are unique per Employee/month and are never deleted. A payment becomes Paid only after an
+Admin confirms a completed transfer with date, method and UTR. Configure `BANK_DETAILS_ENCRYPTION_KEY`
+(at least 32 characters) for stable encryption. If omitted, the JWT access secret is used as the key
+source, so bank ciphertext must be migrated before rotating that secret.
 
 Relationships are initial schema definitions and indexes, not finalized business workflows. Important invariants:
 

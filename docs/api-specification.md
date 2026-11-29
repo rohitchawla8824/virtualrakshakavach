@@ -31,24 +31,24 @@ All routes below use `/api/v1/auth`. Access and refresh tokens are delivered onl
 cookies; neither token is returned in JSON. Authenticated state-changing requests require the
 `x-csrf-token` header. Access is checked against the active user and session records on every request.
 
-| Method and path                    | Access                                      | Behavior                                                                                               |
-| ---------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `POST /auth/login`                 | Public, rate limited                        | Admin/Employee email and password login; returns safe user data and a CSRF token; sets auth cookies    |
-| `POST /auth/customer/login`        | Public, rate limited                        | Customer ID/password login; returns safe user data and a CSRF token; sets access and refresh cookies   |
-| `POST /auth/logout`                | Refresh cookie + CSRF when a session exists | Revokes the refresh session and clears auth cookies                                                    |
-| `POST /auth/refresh`               | Refresh cookie + CSRF                       | Rotates the refresh secret and issues a new access cookie                                              |
-| `GET /auth/csrf`                   | Refresh cookie                              | Returns a session-bound CSRF token to the same-origin frontend                                         |
-| `GET /auth/me`                     | Authenticated                               | Returns the database-backed active user, role, and server-loaded employee permissions                  |
-| `POST /auth/change-password`       | Authenticated + CSRF                        | Changes the password, clears auth cookies, and revokes existing sessions                               |
-| `POST /auth/forgot-password`       | Public, rate limited                        | Sends a one-time email link when an active account exists; response does not reveal account existence  |
-| `POST /auth/reset-password`        | One-time reset token                        | Sets a new password and revokes all existing sessions                                                  |
-| `POST /auth/invitations/accept`    | Public, one-time invitation token           | Accepts a customer activation link, sets the initial password, activates the account and opens session |
-| `PATCH /auth/users/:userId/status` | Admin + CSRF                                | Activates a suspended account or suspends an account and revokes sessions                              |
-| `POST /employees`                  | Admin + `users:invite` + CSRF               | Creates an employee with email login and a hashed temporary password                                   |
-| `GET /employees`                   | Admin                                       | Returns paginated employee profiles, access status and granted permissions                             |
-| `PATCH /employees/:employeeId`     | Admin + CSRF                                | Updates employee name, phone and allowlisted permissions; records changed values in the audit log      |
-| `PATCH /employees/:employeeId/status` | Admin + CSRF                              | Activates/deactivates profile and account; deactivation revokes active sessions                       |
-| `POST /employees/:employeeId/password-reset` | Admin + CSRF                       | Sends a single-use password reset link to the active employee's registered email                      |
+| Method and path                              | Access                                      | Behavior                                                                                               |
+| -------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `POST /auth/login`                           | Public, rate limited                        | Admin/Employee email and password login; returns safe user data and a CSRF token; sets auth cookies    |
+| `POST /auth/customer/login`                  | Public, rate limited                        | Customer ID/password login; returns safe user data and a CSRF token; sets access and refresh cookies   |
+| `POST /auth/logout`                          | Refresh cookie + CSRF when a session exists | Revokes the refresh session and clears auth cookies                                                    |
+| `POST /auth/refresh`                         | Refresh cookie + CSRF                       | Rotates the refresh secret and issues a new access cookie                                              |
+| `GET /auth/csrf`                             | Refresh cookie                              | Returns a session-bound CSRF token to the same-origin frontend                                         |
+| `GET /auth/me`                               | Authenticated                               | Returns the database-backed active user, role, and server-loaded employee permissions                  |
+| `POST /auth/change-password`                 | Authenticated + CSRF                        | Changes the password, clears auth cookies, and revokes existing sessions                               |
+| `POST /auth/forgot-password`                 | Public, rate limited                        | Sends a one-time email link when an active account exists; response does not reveal account existence  |
+| `POST /auth/reset-password`                  | One-time reset token                        | Sets a new password and revokes all existing sessions                                                  |
+| `POST /auth/invitations/accept`              | Public, one-time invitation token           | Accepts a customer activation link, sets the initial password, activates the account and opens session |
+| `PATCH /auth/users/:userId/status`           | Admin + CSRF                                | Activates a suspended account or suspends an account and revokes sessions                              |
+| `POST /employees`                            | Admin + `users:invite` + CSRF               | Creates an employee with email login and a hashed temporary password                                   |
+| `GET /employees`                             | Admin                                       | Returns paginated employee profiles, access status and granted permissions                             |
+| `PATCH /employees/:employeeId`               | Admin + CSRF                                | Updates employee name, phone and allowlisted permissions; records changed values in the audit log      |
+| `PATCH /employees/:employeeId/status`        | Admin + CSRF                                | Activates/deactivates profile and account; deactivation revokes active sessions                        |
+| `POST /employees/:employeeId/password-reset` | Admin + CSRF                                | Sends a single-use password reset link to the active employee's registered email                       |
 
 Customer self-registration is disabled. Admins and Employees with `customers:create` create customer
 profiles and invited login accounts; the customer sets a password through a random, hashed,
@@ -66,6 +66,34 @@ session family. Production cookies require HTTPS and use Secure, HttpOnly and Sa
 Unknown paths return HTTP `404` with a stable error code and safe message. Unexpected errors return
 HTTP `500` without stack traces or secret values in the response.
 
+## Employee salary endpoints
+
+Salary records are separate from customer invoices, payment submissions and ledger allocations. All
+state-changing routes require authenticated session-bound CSRF. Salary is stored as integer paise.
+Unique employee/month indexing prevents duplicates. Employees can only read their own salary and add
+their own bank details once; only Admin can set salary, update bank details, prepare or confirm
+payments, and view full account numbers. Employee responses contain only masked account numbers.
+Paid receipts are available to Admin and the owning Employee only. There is no delete route. Confirming
+a transfer records an audit entry and queues an in-app employee notification.
+
+| Method and path                                    | Access                   | Behavior                                                                            |
+| -------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------- |
+| `GET /salary/overview?month=YYYY-MM`               | Admin                    | Monthly, paid and pending totals with per-employee rows                             |
+| `GET /salary/employees/:employeeId`                | Admin                    | Salary, bank/UPI payout details and up to 36 months of payment history              |
+| `PUT /salary/employees/:employeeId/monthly-salary` | Admin + CSRF             | Sets/updates monthly salary; audited                                                |
+| `PUT /salary/employees/:employeeId/bank-details`   | Admin + CSRF             | Saves encrypted bank details; audited                                               |
+| `PUT /salary/employees/:employeeId/upi-id`         | Admin + CSRF             | Adds or updates the employee's UPI ID; audited                                      |
+| `POST /salary/employees/:employeeId/payments`      | Admin + CSRF             | Creates the month's single Pending salary record                                    |
+| `PATCH /salary/payments/:salaryId/confirm`         | Admin + CSRF             | Confirms completed transfer with date, method and UTR, audits and notifies employee |
+| `GET /salary/payments/:salaryId/receipt.pdf`       | Admin or owning Employee | Downloads paid salary receipt                                                       |
+| `GET /salary/me`                                   | Employee                 | Returns caller's salary, masked bank details, own UPI ID and history                |
+| `POST /salary/me/bank-details`                     | Employee + CSRF          | Adds caller's bank details once; no employee update/delete endpoint                 |
+| `POST /salary/me/upi-id`                           | Employee + CSRF          | Adds caller's UPI ID once; Admin can update it                                      |
+| `GET /salary/me/payments/:salaryId/receipt.pdf`    | Owning Employee          | Downloads own paid receipt                                                          |
+
+Entering a UTR does not verify payment. Admin must confirm the transfer was actually completed
+before a Pending salary record changes to Paid.
+
 ## Customer management endpoints
 
 All customer routes require an active session and validate input with Zod. State-changing routes
@@ -80,7 +108,7 @@ passwords, session identifiers, or invitation/reset tokens.
 | `GET /customers/:customerId`                                                          | Admin; assigned Employee with `customers:read`; owning Customer | Customer details, configured installation charge and whether it has been invoiced, plus financial summary derived from invoice/payment/allocation records.                                                                            |
 | `PATCH /customers/:customerId`                                                        | Admin; assigned Employee with `customers:update`                | Updates profile fields including non-negative integer-paise installation charge. Linked-account email changes use confirmation; Admin can update employee assignments.                                                                |
 | `PATCH /customers/:customerId/status`                                                 | Admin; assigned Employee with `customers:update`                | Activates/deactivates the profile and linked account; deactivation revokes sessions and preserves history.                                                                                                                            |
-| `POST /customers/:customerId/password-reset`                                          | Admin; assigned Employee with `customers:update`                | Sends a single-use reset link to the active customer's registered email.                                                                                                                                                             |
+| `POST /customers/:customerId/password-reset`                                          | Admin; assigned Employee with `customers:update`                | Sends a single-use reset link to the active customer's registered email.                                                                                                                                                              |
 | `DELETE /customers/:customerId`                                                       | Admin                                                           | Archives profile, suspends customer account and revokes active sessions. No customer history is deleted.                                                                                                                              |
 | `GET /customers/:customerId/subscriptions`                                            | Admin; assigned Employee with `customers:read`; owning Customer | Paginated subscription records for the customer.                                                                                                                                                                                      |
 | `GET /customers/:customerId/invoices`                                                 | Admin; assigned Employee with `customers:read`; owning Customer | Paginated invoice records.                                                                                                                                                                                                            |

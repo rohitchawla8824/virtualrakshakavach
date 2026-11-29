@@ -19,7 +19,7 @@ describe('authentication API', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('issues HttpOnly same-site cookies and returns no bearer tokens or password hash', async () => {
-    const password = 'A secure admin password 2026!';
+    const password = 'Admin1234!';
     const passwordHash = await hashPassword(password);
     const admin = {
       id: adminId,
@@ -57,10 +57,35 @@ describe('authentication API', () => {
   it('rejects a role supplied by the client during login', async () => {
     const response = await request(app)
       .post('/api/v1/auth/login')
-      .send({ email: 'owner@example.test', password: 'a valid password here', role: 'ADMIN' });
+      .send({ email: 'owner@example.test', password: 'Valid123', role: 'ADMIN' });
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('VALIDATION_ERROR');
   });
+
+  it.each([5, 13])(
+    'rejects %i-character passwords at all login and reset API boundaries',
+    async (length) => {
+      const password = 'x'.repeat(length);
+      const requests = [
+        request(app).post('/api/v1/auth/login').send({ email: 'owner@example.test', password }),
+        request(app)
+          .post('/api/v1/auth/customer/login')
+          .send({ customerNumber: 'VRK-000001', password }),
+        request(app)
+          .post('/api/v1/auth/reset-password')
+          .send({ token: 't'.repeat(32), password }),
+      ];
+      const responses = await Promise.all(requests);
+      for (const response of responses) {
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe('VALIDATION_ERROR');
+        expect(response.body.error.details).toContainEqual({
+          path: 'password',
+          message: 'Password must be between 6 and 12 characters.',
+        });
+      }
+    },
+  );
 
   it('rejects forged access cookies regardless of a claimed frontend role', async () => {
     const response = await request(app)

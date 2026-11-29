@@ -10,13 +10,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import {
-  Badge,
-  EmptyState,
-  ErrorState,
-  Panel,
-  Skeleton,
-} from '@/components/ui/primitives';
+import { Badge, EmptyState, ErrorState, Panel, Skeleton } from '@/components/ui/primitives';
 import { getCurrentUser } from '@/features/auth/auth-api';
 import {
   fetchCustomers,
@@ -25,6 +19,7 @@ import {
 } from '@/features/customers/customer-api';
 import { fetchInvoices, fetchNotifications, fetchPayments } from '@/features/finance/finance-api';
 import { fetchSubscriptions } from '@/features/subscriptions/subscription-api';
+import { PasswordManagementPanel } from '@/features/auth/password-management-panel';
 import type { PortalRole } from './portal-layout';
 
 const money = (paise: number) => {
@@ -73,6 +68,11 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
     queryFn: fetchOwnCustomer,
     enabled: role === 'CUSTOMER',
   });
+  const ownEmployee = useQuery({
+    queryKey: ['own-employee-profile'],
+    queryFn: fetchOwnEmployeeProfile,
+    enabled: role === 'EMPLOYEE',
+  });
   const canCustomerRead =
     role === 'CUSTOMER' || user.data?.permissions?.includes('customers:read') === true;
   const canSubsRead =
@@ -119,17 +119,20 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
   const loading =
     user.isLoading ||
     (role === 'CUSTOMER' && own.isLoading) ||
+    (role === 'EMPLOYEE' && ownEmployee.isLoading) ||
     (canSubsRead && subscriptions.isLoading) ||
     (canFinanceRead && (invoices.isLoading || payments.isLoading)) ||
     (role === 'EMPLOYEE' && canCustomerRead && customers.isLoading);
   const failed =
     user.isError ||
     (role === 'CUSTOMER' && own.isError) ||
+    (role === 'EMPLOYEE' && ownEmployee.isError) ||
     (canSubsRead && subscriptions.isError) ||
     (canFinanceRead && (invoices.isError || payments.isError)) ||
     (role === 'EMPLOYEE' && canCustomerRead && customers.isError);
   const retry = () => {
     void own.refetch();
+    void ownEmployee.refetch();
     void subscriptions.refetch();
     void invoices.refetch();
     void payments.refetch();
@@ -164,6 +167,11 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
           <p className="mt-2 text-sm text-slate-500">
             Your portal data is loaded from your authorized account records.
           </p>
+          {role === 'EMPLOYEE' && ownEmployee.data && (
+            <p className="mt-2 text-sm font-semibold text-slate-700">
+              Employee ID · {ownEmployee.data.profile.employeeCode}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-3">
           {role === 'CUSTOMER' && (
@@ -506,10 +514,21 @@ export function EmployeeProfilePage() {
       <Panel className="p-5">
         <h2 className="text-lg font-semibold">Personal details</h2>
         <dl className="mt-4 grid gap-4 sm:grid-cols-2">
-          <div><dt className="text-xs text-slate-500">Name</dt><dd className="mt-1 font-medium">{employee.displayName}</dd></div>
-          <div><dt className="text-xs text-slate-500">Phone</dt><dd className="mt-1 font-medium">{employee.phone || 'Not provided'}</dd></div>
+          <div>
+            <dt className="text-xs text-slate-500">Name</dt>
+            <dd className="mt-1 font-medium">{employee.displayName}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-slate-500">Employee ID</dt>
+            <dd className="mt-1 font-semibold">{employee.employeeCode}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-slate-500">Phone</dt>
+            <dd className="mt-1 font-medium">{employee.phone || 'Not provided'}</dd>
+          </div>
         </dl>
       </Panel>
+      <PasswordManagementPanel />
       <Panel className="p-5">
         <h2 className="font-semibold">Your permissions</h2>
         <div className="mt-3 flex flex-wrap gap-2">

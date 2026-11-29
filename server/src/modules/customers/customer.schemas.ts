@@ -31,6 +31,10 @@ export const createCustomerSchema = z
     shopAddress: z.string().trim().max(1_000).optional(),
     email: z.union([z.string().trim().email().max(254), z.literal('')]).optional(),
     phone,
+    password: z
+      .string()
+      .min(6, 'Password must be between 6 and 12 characters.')
+      .max(12, 'Password must be between 6 and 12 characters.'),
     installationChargePaise: z.number().int().safe().min(0).optional(),
     assignedEmployeeIds: z.array(objectId).max(50).optional(),
     primaryEmployeeId: objectId.optional(),
@@ -51,4 +55,12 @@ export const updateCustomerSchema = z
   .refine((value) => Object.keys(value).length > 0, 'At least one editable field is required.');
 export const emailChangeSchema = z.object({ email: z.string().trim().email().max(254) }).strict();
 export const customerStatusSchema = z.object({ status: z.enum(['ACTIVE', 'INACTIVE']) }).strict();
+export const customerPasswordResetSchema = z
+  .object({
+    password: z
+      .string()
+      .min(6, 'Password must be between 6 and 12 characters.')
+      .max(12, 'Password must be between 6 and 12 characters.')
+  })
+  .strict();
 export const emailChangeConfirmSchema = z.object({ token: z.string().min(32).max(200) }).strict();

@@ -75,7 +75,6 @@ export const createCustomerController: RequestHandler = async (request, response
     customerId: customer.customerId,
     email: customer.email,
     delivery: customer.delivery,
-    activationUrl: customer.activationUrl,
   });
 };
 
@@ -85,6 +84,7 @@ export const activateExistingCustomerAccountController: RequestHandler = async (
 ) => {
   const account = await activateExistingCustomerAccount(
     String(request.params.customerId),
+    request.body.password,
     customerAuth(request),
   );
   response.status(201).json(account);
@@ -101,7 +101,6 @@ export const updateCustomerController: RequestHandler = async (request, response
   });
 };
 
-
 export const archiveCustomerController: RequestHandler = async (request, response) => {
   const customer = await archiveCustomer(String(request.params.customerId), customerAuth(request));
   response.status(200).json({
@@ -110,17 +109,25 @@ export const archiveCustomerController: RequestHandler = async (request, respons
 };
 
 export const setCustomerStatusController: RequestHandler = async (request, response) => {
-  const customer = await setCustomerStatus(String(request.params.customerId), request.body.status, customerAuth(request));
-  response.status(200).json({ customer: publicCustomer(customer as unknown as Record<string, unknown>) });
+  const customer = await setCustomerStatus(
+    String(request.params.customerId),
+    request.body.status,
+    customerAuth(request),
+  );
+  response
+    .status(200)
+    .json({ customer: publicCustomer(customer as unknown as Record<string, unknown>) });
 };
 
 export const resetCustomerPasswordController: RequestHandler = async (request, response) => {
-  const result = await requestCustomerPasswordReset(String(request.params.customerId), customerAuth(request));
-  if (!result.sent) {
-    response.status(503).json({ code: 'EMAIL_DELIVERY_UNAVAILABLE', message: 'Password reset email could not be sent. Check the configured email service.' });
-    return;
-  }
-  response.status(202).json({ message: 'Password reset link sent to the customer email.' });
+  await requestCustomerPasswordReset(
+    String(request.params.customerId),
+    request.body.password,
+    customerAuth(request),
+  );
+  response
+    .status(200)
+    .json({ message: 'Customer password reset successfully. Existing sessions were revoked.' });
 };
 
 export const requestCustomerEmailChangeController: RequestHandler = async (request, response) => {

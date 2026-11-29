@@ -9,7 +9,7 @@ async function main() {
   assertInteractiveTerminal();
   await connectDatabase();
   const email = (await promptLine('Initial admin email: ')).toLowerCase();
-  const password = await promptHidden('Initial admin password (12+ characters): ');
+  const password = await promptHidden('Initial admin password (6 to 12 characters): ');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email address.');
   if (
     (await UserModel.exists({ role: 'ADMIN', status: 'ACTIVE' })) &&

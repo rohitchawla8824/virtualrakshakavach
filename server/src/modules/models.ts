@@ -1,6 +1,7 @@
 export {
   AuthSessionModel,
   CustomerModel,
+  EmployeeCounterModel,
   EmployeeModel,
   OneTimeTokenModel,
   UserModel,
@@ -22,3 +23,8 @@ export {
   NotificationModel,
   WebhookEventModel,
 } from './operations/operations.model.js';
+export {
+  EmployeeBankDetailsModel,
+  EmployeeCompensationModel,
+  SalaryPaymentModel,
+} from './salaries/salary.model.js';

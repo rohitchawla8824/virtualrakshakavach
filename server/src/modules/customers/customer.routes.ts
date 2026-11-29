@@ -23,6 +23,7 @@ import {
   customerListQuerySchema,
   customerRecordParamsSchema,
   customerStatusSchema,
+  customerPasswordResetSchema,
   emailChangeSchema,
   relatedListQuerySchema,
   updateCustomerSchema,
@@ -58,13 +59,13 @@ customerRouter.patch(
 customerRouter.post(
   '/:customerId/password-reset',
   requireCsrf,
-  validateRequest({ params: customerIdParamsSchema }),
+  validateRequest({ params: customerIdParamsSchema, body: customerPasswordResetSchema }),
   resetCustomerPasswordController,
 );
 customerRouter.post(
   '/:customerId/activation',
   requireCsrf,
-  validateRequest({ params: customerIdParamsSchema }),
+  validateRequest({ params: customerIdParamsSchema, body: customerPasswordResetSchema }),
   activateExistingCustomerAccountController,
 );
 

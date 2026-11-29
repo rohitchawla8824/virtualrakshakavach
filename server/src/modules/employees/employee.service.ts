@@ -4,6 +4,7 @@ import { AuthError } from '../auth/auth.errors.js';
 import type { AuthContext } from '../auth/auth.types.js';
 import { AuthSessionModel, EmployeeModel, UserModel } from '../identity/identity.model.js';
 import { AuditLogModel } from '../operations/operations.model.js';
+import { nextEmployeeCode } from './employee-id.js';
 
 export const employeePermissionCatalog = [
   'dashboard:read',
@@ -57,7 +58,9 @@ export async function createEmployeeAccount(
       mustChangePassword: true,
     });
     userId = user._id;
+    const employeeCode = await nextEmployeeCode();
     const employee = await EmployeeModel.create({
+      employeeCode,
       userId: user._id,
       displayName: input.displayName,
       phone: input.phone,
@@ -69,11 +72,18 @@ export async function createEmployeeAccount(
       action: 'AUTH_EMPLOYEE_CREATED',
       entityType: 'Employee',
       entityId: employee._id,
-      metadata: { changes: { displayName: { to: input.displayName }, phone: { to: input.phone ?? null }, permissions: { to: permissions } } },
+      metadata: {
+        changes: {
+          employeeCode: { to: employeeCode },
+          displayName: { to: input.displayName },
+          phone: { to: input.phone ?? null },
+          permissions: { to: permissions },
+        },
+      },
     });
     user.status = 'ACTIVE';
     await user.save();
-    return { employeeId: employee.id, email };
+    return { employeeId: employee.id, employeeCode, email };
   } catch (error) {
     await Promise.all([
       ...(userId ? [UserModel.deleteOne({ _id: userId })] : []),
@@ -101,17 +111,28 @@ export async function createEmployeeAccount(
 
 export async function listEmployees(page: number, limit: number) {
   const [employees, total] = await Promise.all([
-    EmployeeModel.find().select('userId displayName phone permissions status createdAt updatedAt')
-      .sort({ createdAt: -1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+    EmployeeModel.find()
+      .select('employeeCode userId displayName phone permissions status createdAt updatedAt')
+      .sort({ createdAt: -1, _id: 1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
     EmployeeModel.countDocuments(),
   ]);
   const users = await UserModel.find({ _id: { $in: employees.map((employee) => employee.userId) } })
-    .select('email status mustChangePassword').lean();
+    .select('email status mustChangePassword')
+    .lean();
   const byId = new Map(users.map((user) => [user._id.toString(), user]));
   return {
     items: employees.map((employee) => {
       const user = byId.get(employee.userId.toString());
-      return { ...employee, id: employee._id.toString(), email: user?.email ?? '', accountStatus: user?.status ?? 'SUSPENDED', mustChangePassword: user?.mustChangePassword ?? true };
+      return {
+        ...employee,
+        id: employee._id.toString(),
+        email: user?.email ?? '',
+        accountStatus: user?.status ?? 'SUSPENDED',
+        mustChangePassword: user?.mustChangePassword ?? true,
+      };
     }),
     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
   };
@@ -144,39 +165,85 @@ export async function updateEmployee(
   }
   if (Object.keys(changes).length) {
     await employee.save();
-    await AuditLogModel.create({ actorUserId, action: 'EMPLOYEE_UPDATED', entityType: 'Employee', entityId: employee._id, metadata: { changes } });
+    await AuditLogModel.create({
+      actorUserId,
+      action: 'EMPLOYEE_UPDATED',
+      entityType: 'Employee',
+      entityId: employee._id,
+      metadata: { changes },
+    });
   }
   return employee;
 }
 
-export async function setEmployeeStatus(employeeId: string, status: 'ACTIVE' | 'INACTIVE', actorUserId: string) {
+export async function setEmployeeStatus(
+  employeeId: string,
+  status: 'ACTIVE' | 'INACTIVE',
+  actorUserId: string,
+) {
   const employee = await EmployeeModel.findById(employeeId);
   if (!employee) throw new AuthError(404, 'EMPLOYEE_NOT_FOUND', 'Employee profile was not found.');
   const user = await UserModel.findById(employee.userId);
-  if (!user || user.role !== 'EMPLOYEE') throw new AuthError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
+  if (!user || user.role !== 'EMPLOYEE')
+    throw new AuthError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
   if (status === 'ACTIVE' && user.status === 'INVITED')
-    throw new AuthError(409, 'INVITATION_PENDING', 'The employee must accept the invitation before access can be activated.');
-  if (employee.status === status && user.status === (status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED')) return { status };
+    throw new AuthError(
+      409,
+      'INVITATION_PENDING',
+      'The employee must accept the invitation before access can be activated.',
+    );
+  if (employee.status === status && user.status === (status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED'))
+    return { status };
   const previousStatus = employee.status;
   employee.status = status;
   await employee.save();
   user.status = status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED';
   await user.save();
   if (status === 'INACTIVE')
-    await AuthSessionModel.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
-  await AuditLogModel.create({ actorUserId, action: status === 'ACTIVE' ? 'EMPLOYEE_ACTIVATED' : 'EMPLOYEE_DEACTIVATED', entityType: 'Employee', entityId: employee._id, metadata: { changes: { status: { from: previousStatus, to: status } } } });
+    await AuthSessionModel.updateMany(
+      { userId: user._id, revokedAt: null },
+      { $set: { revokedAt: new Date() } },
+    );
+  await AuditLogModel.create({
+    actorUserId,
+    action: status === 'ACTIVE' ? 'EMPLOYEE_ACTIVATED' : 'EMPLOYEE_DEACTIVATED',
+    entityType: 'Employee',
+    entityId: employee._id,
+    metadata: { changes: { status: { from: previousStatus, to: status } } },
+  });
   return { status };
 }
 
 export async function requestEmployeePasswordReset(employeeId: string, actorUserId: string) {
   const employee = await EmployeeModel.findById(employeeId).select('userId status').lean();
   if (!employee) throw new AuthError(404, 'EMPLOYEE_NOT_FOUND', 'Employee profile was not found.');
-  if (employee.status !== 'ACTIVE') throw new AuthError(409, 'ACCOUNT_INACTIVE', 'Activate the employee before requesting a password reset.');
-  const user = await UserModel.findOne({ _id: employee.userId, role: 'EMPLOYEE', status: 'ACTIVE' }).select('email');
-  if (!user?.email) throw new AuthError(409, 'ACCOUNT_EMAIL_MISSING', 'This employee does not have an active login email.');
+  if (employee.status !== 'ACTIVE')
+    throw new AuthError(
+      409,
+      'ACCOUNT_INACTIVE',
+      'Activate the employee before requesting a password reset.',
+    );
+  const user = await UserModel.findOne({
+    _id: employee.userId,
+    role: 'EMPLOYEE',
+    status: 'ACTIVE',
+  }).select('email');
+  if (!user?.email)
+    throw new AuthError(
+      409,
+      'ACCOUNT_EMAIL_MISSING',
+      'This employee does not have an active login email.',
+    );
   const { issuePasswordReset } = await import('../auth/auth.service.js');
   const sent = await issuePasswordReset(user.email);
-  if (sent) await AuditLogModel.create({ actorUserId, action: 'EMPLOYEE_PASSWORD_RESET_REQUESTED', entityType: 'Employee', entityId: employeeId, metadata: { delivery: 'EMAIL' } });
+  if (sent)
+    await AuditLogModel.create({
+      actorUserId,
+      action: 'EMPLOYEE_PASSWORD_RESET_REQUESTED',
+      entityType: 'Employee',
+      entityId: employeeId,
+      metadata: { delivery: 'EMAIL' },
+    });
   return { sent };
 }
 
@@ -209,7 +276,7 @@ export async function getOwnEmployeeProfile(auth: AuthContext) {
     userId: auth.userId,
     status: 'ACTIVE',
   })
-    .select('displayName phone permissions status createdAt updatedAt')
+    .select('employeeCode displayName phone permissions status createdAt updatedAt')
     .lean();
   if (!employee) throw new AuthError(404, 'EMPLOYEE_NOT_FOUND', 'Employee profile was not found.');
   return employee;

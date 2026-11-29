@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import { Types } from 'mongoose';
 import { app } from '../src/app.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
 import { verifyPassword } from '../src/modules/auth/auth.crypto.js';
-import { AuthSessionModel, EmployeeModel, UserModel } from '../src/modules/identity/identity.model.js';
+import {
+  AuthSessionModel,
+  EmployeeCounterModel,
+  EmployeeModel,
+  UserModel,
+} from '../src/modules/identity/identity.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
 import {
   createEmployeeAccount,
@@ -11,6 +17,10 @@ import {
   updateEmployee,
   setEmployeeStatus,
 } from '../src/modules/employees/employee.service.js';
+import {
+  ensureEmployeeIdentifiers,
+  formatEmployeeCode,
+} from '../src/modules/employees/employee-id.js';
 
 const employeeAuth: AuthContext = {
   userId: '665f00000000000000000001',
@@ -47,7 +57,7 @@ describe('employee portal profile access', () => {
   });
 
   it('creates an employee with a hashed temporary password and requires first-login change', async () => {
-    const temporaryPassword = 'Temp password 2026!';
+    const temporaryPassword = 'EmpPass8!';
     const user = {
       _id: employeeAuth.userId,
       id: employeeAuth.userId,
@@ -58,6 +68,8 @@ describe('employee portal profile access', () => {
     const employee = { _id: employeeAuth.employeeId, id: employeeAuth.employeeId };
     vi.spyOn(UserModel, 'exists').mockResolvedValue(null);
     const createUser = vi.spyOn(UserModel, 'create').mockResolvedValue(user as never);
+    vi.spyOn(EmployeeCounterModel, 'updateOne').mockResolvedValue({} as never);
+    vi.spyOn(EmployeeCounterModel, 'findOneAndUpdate').mockResolvedValue({ value: 1 } as never);
     vi.spyOn(EmployeeModel, 'create').mockResolvedValue(employee as never);
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
@@ -84,7 +96,11 @@ describe('employee portal profile access', () => {
     await expect(verifyPassword(temporaryPassword, createInput.passwordHash)).resolves.toBe(true);
     expect(user.status).toBe('ACTIVE');
     expect(user.save).toHaveBeenCalledOnce();
-    expect(result).toEqual({ employeeId: employee.id, email: user.email });
+    expect(result).toEqual({
+      employeeId: employee.id,
+      employeeCode: 'VRK-EMP01',
+      email: user.email,
+    });
     expect(result).not.toHaveProperty('passwordHash');
     expect(AuditLogModel.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -92,6 +108,142 @@ describe('employee portal profile access', () => {
         entityType: 'Employee',
         entityId: employee._id,
       }),
+    );
+  });
+
+  it('allocates different employee IDs atomically during concurrent account creation', async () => {
+    let counter = 0;
+    let userSequence = 30;
+    vi.spyOn(UserModel, 'exists').mockResolvedValue(null);
+    vi.spyOn(UserModel, 'create').mockImplementation(
+      async (input) =>
+        ({
+          _id: `665f0000000000000000${String(userSequence++).padStart(4, '0')}`,
+          email: input.email,
+          status: 'INVITED',
+          save: vi.fn().mockResolvedValue(undefined),
+        }) as never,
+    );
+    vi.spyOn(EmployeeCounterModel, 'updateOne').mockResolvedValue({} as never);
+    vi.spyOn(EmployeeCounterModel, 'findOneAndUpdate').mockImplementation(
+      async () =>
+        ({
+          value: ++counter,
+        }) as never,
+    );
+    vi.spyOn(EmployeeModel, 'create').mockImplementation(
+      async (input) =>
+        ({
+          ...input,
+          _id: new Types.ObjectId(),
+          id: new Types.ObjectId().toString(),
+        }) as never,
+    );
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
+
+    const created = await Promise.all([
+      createEmployeeAccount(
+        {
+          email: 'one@example.test',
+          displayName: 'Employee One',
+          permissions: [],
+          temporaryPassword: 'EmpPass8!',
+        },
+        '665f00000000000000000009',
+      ),
+      createEmployeeAccount(
+        {
+          email: 'two@example.test',
+          displayName: 'Employee Two',
+          permissions: [],
+          temporaryPassword: 'EmpPass9!',
+        },
+        '665f00000000000000000009',
+      ),
+    ]);
+
+    expect(created.map((employee) => employee.employeeCode).sort()).toEqual([
+      'VRK-EMP01',
+      'VRK-EMP02',
+    ]);
+  });
+
+  it('formats sequence values and rejects duplicate or malformed legacy employee IDs', async () => {
+    expect(formatEmployeeCode(1)).toBe('VRK-EMP01');
+    expect(formatEmployeeCode(12)).toBe('VRK-EMP12');
+    expect(formatEmployeeCode(100)).toBe('VRK-EMP100');
+    expect(() => formatEmployeeCode(0)).toThrow('Employee ID sequence is invalid.');
+
+    vi.spyOn(EmployeeModel.collection, 'updateMany').mockResolvedValue({} as never);
+    vi.spyOn(EmployeeModel.collection, 'createIndex').mockResolvedValue('employees_code_unique');
+    const existingQuery = {
+      select: vi.fn().mockReturnThis(),
+      lean: vi
+        .fn()
+        .mockResolvedValue([{ employeeCode: 'VRK-EMP01' }, { employeeCode: 'VRK-EMP01' }]),
+    };
+    vi.spyOn(EmployeeModel, 'find').mockReturnValue(existingQuery as never);
+    await expect(ensureEmployeeIdentifiers()).rejects.toThrow(/invalid or duplicated/);
+    expect(EmployeeModel.collection.createIndex).not.toHaveBeenCalled();
+  });
+
+  it('declares the employee code immutable and uniquely indexed', () => {
+    expect(EmployeeModel.schema.path('employeeCode')?.options.immutable).toBe(true);
+    expect(EmployeeModel.schema.indexes()).toContainEqual([
+      { employeeCode: 1 },
+      expect.objectContaining({ unique: true, sparse: true, name: 'employees_code_unique' }),
+    ]);
+  });
+
+  it('backfills existing employee profiles without touching their other fields', async () => {
+    vi.spyOn(EmployeeModel.collection, 'updateMany').mockResolvedValue({} as never);
+    const existingQuery = {
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue([{ employeeCode: 'VRK-EMP08' }]),
+    };
+    const legacyRecords = [{ _id: 'employee-oldest' }, { _id: 'employee-next' }];
+    const missingQuery = {
+      select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
+      cursor: vi.fn().mockReturnValue({
+        async *[Symbol.asyncIterator]() {
+          yield* legacyRecords;
+        },
+      }),
+    };
+    vi.spyOn(EmployeeModel, 'find').mockImplementation((filter) =>
+      (filter as { employeeCode?: { $exists?: boolean } }).employeeCode?.$exists === false
+        ? (missingQuery as never)
+        : (existingQuery as never),
+    );
+    vi.spyOn(EmployeeModel.collection, 'createIndex').mockResolvedValue('employees_code_unique');
+    vi.spyOn(EmployeeCounterModel, 'updateOne').mockResolvedValue({} as never);
+    let counter = 8;
+    vi.spyOn(EmployeeCounterModel, 'findOneAndUpdate').mockImplementation(
+      async () =>
+        ({
+          value: ++counter,
+        }) as never,
+    );
+    const update = vi
+      .spyOn(EmployeeModel.collection, 'updateOne')
+      .mockResolvedValue({ modifiedCount: 1 } as never);
+    vi.spyOn(EmployeeModel, 'countDocuments').mockResolvedValue(0);
+
+    await expect(ensureEmployeeIdentifiers()).resolves.toEqual({ assigned: 2, existing: 1 });
+    expect(update).toHaveBeenNthCalledWith(
+      1,
+      { _id: 'employee-oldest', employeeCode: { $exists: false } },
+      { $set: { employeeCode: 'VRK-EMP09' } },
+    );
+    expect(update).toHaveBeenNthCalledWith(
+      2,
+      { _id: 'employee-next', employeeCode: { $exists: false } },
+      { $set: { employeeCode: 'VRK-EMP10' } },
+    );
+    expect(EmployeeModel.collection.createIndex).toHaveBeenCalledWith(
+      { employeeCode: 1 },
+      { unique: true, sparse: true, name: 'employees_code_unique' },
     );
   });
 
@@ -105,7 +257,7 @@ describe('employee portal profile access', () => {
           email: 'existing@example.test',
           displayName: 'Existing Employee',
           permissions: [],
-          temporaryPassword: 'Temp password 2026!',
+          temporaryPassword: 'EmpPass8!',
         },
         '665f00000000000000000009',
       ),
@@ -141,31 +293,72 @@ describe('employee portal profile access', () => {
     const audit = vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
     await expect(
-      updateEmployee(String(employeeDoc._id), { displayName: 'New name', phone: '222', permissions: ['dashboard:read'] }, employeeAuth.userId),
+      updateEmployee(
+        String(employeeDoc._id),
+        { displayName: 'New name', phone: '222', permissions: ['dashboard:read'] },
+        employeeAuth.userId,
+      ),
     ).resolves.toMatchObject({ displayName: 'New name', permissions: ['dashboard:read'] });
     expect(find).toHaveBeenCalledWith(String(employeeDoc._id));
     expect(employeeDoc.save).toHaveBeenCalledOnce();
     expect(audit).toHaveBeenCalledWith(
-      expect.objectContaining({ actorUserId: employeeAuth.userId, entityId: employeeDoc._id, metadata: expect.objectContaining({ changes: expect.objectContaining({ displayName: expect.any(Object), phone: expect.any(Object), permissions: expect.any(Object) }) }) }),
+      expect.objectContaining({
+        actorUserId: employeeAuth.userId,
+        entityId: employeeDoc._id,
+        metadata: expect.objectContaining({
+          changes: expect.objectContaining({
+            displayName: expect.any(Object),
+            phone: expect.any(Object),
+            permissions: expect.any(Object),
+          }),
+        }),
+      }),
     );
   });
 
   it('rejects employee permissions outside the administrator grant list', async () => {
     const exists = vi.spyOn(UserModel, 'exists');
-    await expect(createEmployeeAccount({ email: 'employee@example.test', displayName: 'Employee', permissions: ['users:invite'], temporaryPassword: 'Temp password 2026!' }, employeeAuth.userId)).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_PERMISSION' });
+    await expect(
+      createEmployeeAccount(
+        {
+          email: 'employee@example.test',
+          displayName: 'Employee',
+          permissions: ['users:invite'],
+          temporaryPassword: 'EmpPass8!',
+        },
+        employeeAuth.userId,
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_PERMISSION' });
     expect(exists).not.toHaveBeenCalled();
   });
 
   it('deactivates the employee and revokes active sessions', async () => {
-    const employeeDoc = { _id: employeeAuth.employeeId, userId: employeeAuth.userId, status: 'ACTIVE', save: vi.fn().mockResolvedValue(undefined) };
-    const userDoc = { _id: employeeAuth.userId, role: 'EMPLOYEE', status: 'ACTIVE', save: vi.fn().mockResolvedValue(undefined) };
+    const employeeDoc = {
+      _id: employeeAuth.employeeId,
+      userId: employeeAuth.userId,
+      status: 'ACTIVE',
+      save: vi.fn().mockResolvedValue(undefined),
+    };
+    const userDoc = {
+      _id: employeeAuth.userId,
+      role: 'EMPLOYEE',
+      status: 'ACTIVE',
+      save: vi.fn().mockResolvedValue(undefined),
+    };
     vi.spyOn(EmployeeModel, 'findById').mockResolvedValue(employeeDoc as never);
     vi.spyOn(UserModel, 'findById').mockResolvedValue(userDoc as never);
-    const revoke = vi.spyOn(AuthSessionModel, 'updateMany').mockResolvedValue({ modifiedCount: 2 } as never);
+    const revoke = vi
+      .spyOn(AuthSessionModel, 'updateMany')
+      .mockResolvedValue({ modifiedCount: 2 } as never);
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
-    await expect(setEmployeeStatus(String(employeeDoc._id), 'INACTIVE', '665f00000000000000000009')).resolves.toEqual({ status: 'INACTIVE' });
+    await expect(
+      setEmployeeStatus(String(employeeDoc._id), 'INACTIVE', '665f00000000000000000009'),
+    ).resolves.toEqual({ status: 'INACTIVE' });
     expect(employeeDoc.status).toBe('INACTIVE');
     expect(userDoc.status).toBe('SUSPENDED');
-    expect(revoke).toHaveBeenCalledWith({ userId: userDoc._id, revokedAt: null }, expect.objectContaining({ $set: expect.objectContaining({ revokedAt: expect.any(Date) }) }));
+    expect(revoke).toHaveBeenCalledWith(
+      { userId: userDoc._id, revokedAt: null },
+      expect.objectContaining({ $set: expect.objectContaining({ revokedAt: expect.any(Date) }) }),
+    );
   });
 });

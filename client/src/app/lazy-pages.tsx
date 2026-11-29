@@ -68,3 +68,18 @@ export const EmployeeManagementPage = lazy(() =>
     default: page.EmployeeManagementPage,
   })),
 );
+export const AdminSecurityPage = lazy(() =>
+  import('@/features/workspace/admin-security-page').then((page) => ({
+    default: page.AdminSecurityPage,
+  })),
+);
+export const EmployeeSalaryPage = lazy(() =>
+  import('@/features/salaries/employee-salary-pages').then((page) => ({
+    default: page.EmployeeSalaryPage,
+  })),
+);
+export const EmployeeBankDetailsPage = lazy(() =>
+  import('@/features/salaries/employee-salary-pages').then((page) => ({
+    default: page.EmployeeBankDetailsPage,
+  })),
+);

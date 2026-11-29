@@ -13,6 +13,8 @@ import {
   X,
   UserRound,
   KeyRound,
+  Banknote,
+  Landmark,
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ActionMenu } from '@/components/ui/action-menu';
@@ -32,6 +34,8 @@ const links = {
     { to: '/employee/invoices', label: 'Invoices', icon: FileText },
     { to: '/employee/collections', label: 'Collections', icon: Wallet },
     { to: '/employee/payment-verification', label: 'Payment verification', icon: ShieldCheck },
+    { to: '/employee/salary', label: 'My Salary', icon: Banknote },
+    { to: '/employee/bank-details', label: 'My Bank Details', icon: Landmark },
     { to: '/employee/profile', label: 'Profile & security', icon: KeyRound },
   ],
   CUSTOMER: [
@@ -67,6 +71,8 @@ export function PortalLayout({ role }: { role: PortalRole }) {
     ? links.EMPLOYEE.filter((link) => {
         if (
           link.to === '/employee/profile' ||
+          link.to === '/employee/salary' ||
+          link.to === '/employee/bank-details' ||
           (link.to === '/employee' && user.data?.permissions?.includes('dashboard:read') === true)
         )
           return true;

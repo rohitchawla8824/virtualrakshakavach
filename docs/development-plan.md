@@ -56,3 +56,7 @@ tracked/retried in-app and configured email delivery.
 Automated checks are included; Atlas-backed UAT remains pending until the database connection is
 available. Tax legality, live payment, and SMS/WhatsApp remain subject to the
 [Business Decision Log](business-decisions.md).
+
+## Employee salary management
+
+Added a separate salary vertical slice: compensation, encrypted bank details and salary payment records; Admin salary setup/payment confirmation; Employee own salary/bank-details screens; audit events, notification and receipt PDF. Atlas-backed integration/UAT and live deployment verification remain required.
