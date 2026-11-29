@@ -47,6 +47,23 @@ const employeeUpiDetailsSchema = new Schema(
 const salaryPaymentEntrySchema = new Schema(
   {
     amountPaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+    paymentType: { type: String, enum: ['SALARY', 'ADVANCE'], default: 'SALARY', immutable: true },
+    salaryAppliedPaise: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+      default: 0,
+      immutable: true,
+    },
+    advanceCreditPaise: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+      default: 0,
+      immutable: true,
+    },
     paymentDate: { type: Date, required: true },
     paymentMethod: { type: String, enum: ['BANK_TRANSFER', 'UPI', 'CASH'], required: true },
     upiId: { type: String, trim: true, lowercase: true, maxlength: 120 },
@@ -64,6 +81,20 @@ const salaryPaymentSchema = new Schema(
     month: { type: String, required: true, match: /^\d{4}-(0[1-9]|1[0-2])$/ },
     amountPaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
     paidAmountPaise: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+      default: 0,
+    },
+    advanceAppliedPaise: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+      default: 0,
+    },
+    advanceCreditPaise: {
       type: Number,
       required: true,
       min: 0,

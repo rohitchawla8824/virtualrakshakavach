@@ -59,4 +59,4 @@ available. Tax legality, live payment, and SMS/WhatsApp remain subject to the
 
 ## Employee salary management
 
-Added a separate salary vertical slice: compensation, encrypted bank details and salary payment records; Admin salary setup/payment confirmation; Employee own salary/bank-details screens; audit events, notification and receipt PDF. Atlas-backed integration/UAT and live deployment verification remain required.
+Added a separate salary vertical slice: compensation, encrypted bank details and salary payment records; Admin salary setup/payment confirmation; Employee own salary/bank-details screens; audit events, notification and receipt PDF. Salary accrues monthly, is due by the following month's 1st, supports recorded partial salary instalments and separately recorded advances, and applies advance credits to the next salary cycle. Atlas-backed integration/UAT and live deployment verification remain required.

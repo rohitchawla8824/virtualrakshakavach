@@ -86,18 +86,24 @@ export const salaryReceiptController: RequestHandler = async (req, res) => {
     /* logo is optional */
   }
   const lines = [
-    'EMPLOYEE SALARY RECEIPT',
+    payment.isSettlementStatement
+      ? 'EMPLOYEE SALARY SETTLEMENT STATEMENT'
+      : 'EMPLOYEE SALARY RECEIPT',
     '',
     `Receipt number: ${payment.receiptNumber}`,
     `Employee: ${payment.employeeName}`,
     `Salary month: ${payment.month}`,
-    `Amount paid: INR ${(payment.receiptAmountPaise / 100).toFixed(2)}`,
-    `Payment date: ${payment.paymentDate ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone: 'Asia/Kolkata' }).format(payment.paymentDate) : 'Not recorded'}`,
-    `Payment method: ${payment.paymentMethod?.replaceAll('_', ' ') ?? 'Not recorded'}`,
+    `${payment.isSettlementStatement ? 'Salary settled by prior advance: INR' : 'Amount paid: INR'} ${(payment.receiptAmountPaise / 100).toFixed(2)}`,
+    `Payment date: ${payment.paymentDate ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone: 'Asia/Kolkata' }).format(payment.paymentDate) : payment.isSettlementStatement ? 'Adjusted from an earlier recorded advance' : 'Not recorded'}`,
+    `Payment method: ${payment.isSettlementStatement ? 'Advance adjustment' : (payment.paymentMethod?.replaceAll('_', ' ') ?? 'Not recorded')}`,
     `UPI ID: ${payment.upiId ?? 'Not applicable'}`,
     `UTR number: ${payment.utrNumber ?? 'Not recorded'}`,
     '',
-    'Salary payment confirmed by an authorized administrator after transfer.',
+    payment.paymentType === 'ADVANCE'
+      ? 'Advance payment confirmed by an authorized administrator after transfer. It is carried forward for salary adjustment.'
+      : payment.isSettlementStatement
+        ? 'This statement records salary settled by an advance previously paid and audited.'
+        : 'Salary payment confirmed by an authorized administrator after transfer.',
     'This receipt is for employee salary records and is not a customer tax invoice.',
   ];
   res

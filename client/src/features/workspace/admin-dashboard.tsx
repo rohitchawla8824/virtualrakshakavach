@@ -416,6 +416,9 @@ export function AdminDashboardPage() {
           employeeName: string;
           amountPaise: number;
           status: string;
+          advanceAppliedPaise: number;
+          advanceCreditPaise: number;
+          settlementDueDate: string;
         }>;
       }>(`/salary/overview?month=${today.slice(0, 7)}`),
     retry: false,
@@ -661,7 +664,8 @@ export function AdminDashboardPage() {
             <div>
               <h2 className="font-bold">Salary overview · {today.slice(0, 7)}</h2>
               <p className="mt-1 text-xs text-slate-500">
-                Employee salaries are tracked separately from customer payments.
+                Monthly salary is settled by the 1st; recorded advances carry forward and reduce the
+                next settlement. Salary stays separate from customer payments.
               </p>
             </div>
             <Link
@@ -696,7 +700,10 @@ export function AdminDashboardPage() {
                   key={item.employeeId}
                   className="rounded-full border border-slate-200 px-3 py-1.5 text-xs text-slate-600"
                 >
-                  {item.employeeName}: {money(item.amountPaise)} · {item.status}
+                  {item.employeeName}: {money(item.amountPaise)} due · {item.status}
+                  {item.advanceCreditPaise > 0
+                    ? ` · ${money(item.advanceCreditPaise)} advance credit`
+                    : ''}
                 </span>
               ))}
             </div>

@@ -112,7 +112,7 @@ export function PortalLayout({ role }: { role: PortalRole }) {
       <aside
         id="portal-navigation"
         style={employee ? { backgroundColor: '#121316', color: '#FFFFFF' } : undefined}
-        className={`fixed inset-y-0 left-0 z-40 flex ${employee ? 'w-64' : 'w-72'} max-w-[calc(100%-3rem)] flex-col overflow-y-auto overscroll-contain border-r transition-transform duration-300 ${employee ? 'border-white/10 bg-[#121316] text-white' : 'border-slate-200 bg-white'} ${mobileOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'} lg:visible lg:translate-x-0`}
+        className={`fixed inset-y-0 left-0 z-40 flex ${employee ? 'w-64' : 'w-72'} max-w-[calc(100%-3rem)] flex-col overflow-y-auto overscroll-contain border-r transition-transform duration-300 ${employee ? 'employee-sidebar-scroll border-white/10 bg-[#121316] text-white' : 'border-slate-200 bg-white'} ${mobileOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'} lg:visible lg:translate-x-0`}
       >
         <div
           className={`flex min-h-20 shrink-0 items-center gap-3 border-b px-4 ${employee ? 'border-white/10' : 'border-slate-100'}`}
@@ -157,17 +157,7 @@ export function PortalLayout({ role }: { role: PortalRole }) {
         </nav>
         <div className="mt-auto p-4">
           <div className="hidden lg:block">
-            {employee ? (
-              <div className="mb-4 rounded-2xl border border-white/10 bg-white/[.04] p-4">
-                <div className="grid size-9 place-items-center rounded-xl bg-white/10 text-rose-300">
-                  <ShieldCheck size={18} />
-                </div>
-                <p className="mt-3 text-sm font-semibold text-white">Secure workspace</p>
-                <p className="mt-1 text-xs leading-5 text-slate-400">
-                  Your access follows assigned work and approved permissions.
-                </p>
-              </div>
-            ) : (
+            {!employee && (
               <Panel className="p-4">
                 <div className="flex items-start gap-3">
                   <Bell size={17} className="mt-0.5 text-[#C8102E]" />

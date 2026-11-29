@@ -50,8 +50,12 @@ type EmployeeDraft = { displayName: string; phone: string; permissions: string[]
 type SalaryPayment = {
   id: string;
   month: string;
+  settlementDueDate: string;
+  paymentType: 'SALARY' | 'ADVANCE';
   amountPaise: number;
   paidAmountPaise: number;
+  advanceAppliedPaise: number;
+  advanceCreditPaise: number;
   remainingPaise: number;
   status: 'PENDING' | 'PAID';
   receiptNumber: string;
@@ -62,6 +66,9 @@ type SalaryPayment = {
   paymentEntries: Array<{
     id: string;
     amountPaise: number;
+    paymentType: 'SALARY' | 'ADVANCE';
+    salaryAppliedPaise: number;
+    advanceCreditPaise: number;
     paymentDate: string;
     paymentMethod: 'BANK_TRANSFER' | 'UPI' | 'CASH';
     upiId?: string;
@@ -474,6 +481,7 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
   const [month, setMonth] = useState(monthNow);
   const [amount, setAmount] = useState('');
   const [paidNow, setPaidNow] = useState('');
+  const [paymentType, setPaymentType] = useState<'SALARY' | 'ADVANCE'>('SALARY');
   const [paymentDate, setPaymentDate] = useState(
     new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Kolkata',
@@ -585,11 +593,12 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
   const remainingForMonth = currentMonthRecord?.remainingPaise ?? 0;
   const pendingBalance = pending?.remainingPaise ?? 0;
   const confirmPayment = useMutation({
-    mutationFn: (input: { id: string; amountPaise: number }) =>
+    mutationFn: (input: { id: string; amountPaise: number; paymentType: 'SALARY' | 'ADVANCE' }) =>
       authenticatedApiRequest<{ payment: SalaryPayment }>(`/salary/payments/${input.id}/confirm`, {
         method: 'PATCH',
         body: JSON.stringify({
           amountPaise: input.amountPaise,
+          paymentType: input.paymentType,
           paymentDate,
           paymentMethod,
           ...(paymentMethod === 'UPI' ? { upiId } : {}),
@@ -600,11 +609,14 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
       setUtr('');
       setUpiId('');
       setPaidNow('');
+      setPaymentType('SALARY');
       await refresh();
       show(
-        payment.remainingPaise > 0
-          ? `Partial payment recorded. ${formatPaise(payment.remainingPaise)} remains.`
-          : 'Salary paid in full and employee notified.',
+        payment.paymentType === 'ADVANCE'
+          ? `Advance recorded. ${formatPaise(payment.advanceCreditPaise)} will be adjusted against the next salary settlement.`
+          : payment.remainingPaise > 0
+            ? `Partial payment recorded. ${formatPaise(payment.remainingPaise)} remains.`
+            : 'Salary paid in full and employee notified.',
         'success',
       );
     },
@@ -762,13 +774,31 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
             <Panel className="p-4">
               <h3 className="font-semibold">Prepare salary payment</h3>
               <p className="mt-1 text-xs text-slate-500">
-                Create one monthly salary record. Later record full or partial instalments against
-                that same month; each confirmed instalment gets its own receipt.
+                Salary accrues from the 1st through the month end and is settled by the 1st of the
+                next month. Record advances during the cycle; they are adjusted against the next
+                salary settlement.
               </p>
               {currentMonthRecord && (
                 <p className="mt-2 text-sm font-medium text-slate-700">
-                  Paid so far: {formatPaise(paidForMonth)} · Remaining:{' '}
-                  {formatPaise(remainingForMonth)}
+                  Settlement due by{' '}
+                  {new Date(
+                    `${currentMonthRecord.settlementDueDate}T12:00:00+05:30`,
+                  ).toLocaleDateString('en-IN', {
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                    timeZone: 'Asia/Kolkata',
+                  })}{' '}
+                  · Paid so far: {formatPaise(paidForMonth)} · Remaining:{' '}
+                  {formatPaise(remainingForMonth)} · Advance credit:{' '}
+                  {formatPaise(currentMonthRecord.advanceCreditPaise)}
+                  {currentMonthRecord.advanceAppliedPaise > 0 && (
+                    <>
+                      {' '}
+                      · Previous advance adjusted:{' '}
+                      {formatPaise(currentMonthRecord.advanceAppliedPaise)}
+                    </>
+                  )}
                 </p>
               )}
               <div className="mt-3 grid gap-3 sm:grid-cols-3">
@@ -808,23 +838,41 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
                 </div>
               </div>
             </Panel>
-            {pending && (
+            {currentMonthRecord && (
               <Panel className="border-amber-200 bg-amber-50/50 p-4">
-                <h3 className="font-semibold">Record a salary instalment</h3>
+                <h3 className="font-semibold">Record a payment or advance</h3>
                 <p className="mt-1 text-sm text-slate-600">
-                  Remaining balance: {formatPaise(pendingBalance)}. Enter only an amount already
-                  paid by bank, UPI or cash.
+                  {paymentType === 'ADVANCE'
+                    ? 'Only record an advance after it has actually been transferred. It will reduce the next salary settlement.'
+                    : `Settlement due by the 1st of next month. Remaining salary: ${formatPaise(pendingBalance)}.`}
                 </p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1.5 text-sm font-medium text-slate-700">
+                    <span>Record type</span>
+                    <select
+                      className="field w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-normal text-slate-900"
+                      value={paymentType}
+                      onChange={(e) => setPaymentType(e.target.value as 'SALARY' | 'ADVANCE')}
+                    >
+                      <option value="SALARY">Salary payment / settlement</option>
+                      <option value="ADVANCE">Advance for next settlement</option>
+                    </select>
+                  </label>
                   <Field
-                    label="Amount paid now (₹)"
+                    label={
+                      paymentType === 'ADVANCE' ? 'Advance paid now (₹)' : 'Salary paid now (₹)'
+                    }
                     type="number"
                     min="0.01"
                     step="0.01"
                     inputMode="decimal"
                     value={paidNow}
                     onChange={(e) => setPaidNow(e.target.value)}
-                    placeholder={paiseToRupees(pendingBalance)}
+                    placeholder={
+                      paymentType === 'SALARY'
+                        ? paiseToRupees(pendingBalance)
+                        : 'Enter advance amount'
+                    }
                   />
                   <Field
                     label="Payment date"
@@ -879,7 +927,8 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
                       disabled={
                         confirmPayment.isPending ||
                         !paymentDate ||
-                        !pendingBalance ||
+                        (paymentType === 'SALARY' && !pendingBalance) ||
+                        (paymentType === 'ADVANCE' && !paidNow.trim()) ||
                         (paymentMethod !== 'CASH' && utr.trim().length < 6) ||
                         (paymentMethod === 'UPI' &&
                           (!detail.data.upiDetails?.upiId ||
@@ -891,8 +940,15 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
                         const amountPaise = paidNow.trim()
                           ? rupeesToPaise(paidNow)
                           : pendingBalance;
-                        if (!amountPaise || amountPaise > pendingBalance) {
-                          setError(`Enter a valid amount up to ${formatPaise(pendingBalance)}.`);
+                        if (
+                          !amountPaise ||
+                          (paymentType === 'SALARY' && amountPaise > pendingBalance)
+                        ) {
+                          setError(
+                            paymentType === 'SALARY'
+                              ? `Enter a valid amount up to ${formatPaise(pendingBalance)}.`
+                              : 'Enter a valid advance amount.',
+                          );
                           return;
                         }
                         if (
@@ -900,11 +956,21 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
                             `Confirm that ${formatPaise(amountPaise)} was paid to ${employee.displayName} by ${paymentMethod === 'CASH' ? 'cash' : paymentMethod === 'UPI' ? `UPI to ${upiId}` : 'bank transfer'}?`,
                           )
                         )
-                          confirmPayment.mutate({ id: pending.id, amountPaise });
+                          confirmPayment.mutate({
+                            id: currentMonthRecord.id,
+                            amountPaise,
+                            paymentType,
+                          });
                       }}
                     >
-                      Record payment ·{' '}
-                      {formatPaise(paidNow ? (rupeesToPaise(paidNow) ?? 0) : pendingBalance)}
+                      {paymentType === 'ADVANCE' ? 'Record advance' : 'Record salary payment'} ·{' '}
+                      {formatPaise(
+                        paidNow
+                          ? (rupeesToPaise(paidNow) ?? 0)
+                          : paymentType === 'SALARY'
+                            ? pendingBalance
+                            : 0,
+                      )}
                     </Button>
                   </div>
                 </div>
@@ -933,12 +999,23 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
                               : 'PENDING'}
                           {p.utrNumber ? ` · UTR ${p.utrNumber}` : ''}
                         </p>
+                        {(p.advanceAppliedPaise > 0 || p.advanceCreditPaise > 0) && (
+                          <p className="mt-1 text-xs text-slate-600">
+                            {p.advanceAppliedPaise > 0
+                              ? `Previous advance adjusted: ${formatPaise(p.advanceAppliedPaise)} · `
+                              : ''}
+                            {p.advanceCreditPaise > 0
+                              ? `Advance to adjust next month: ${formatPaise(p.advanceCreditPaise)}`
+                              : ''}
+                          </p>
+                        )}
                         {p.paymentEntries.map((entry) => (
                           <div
                             key={entry.id}
                             className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600"
                           >
                             <span>
+                              {entry.paymentType === 'ADVANCE' ? 'Advance' : 'Salary'}{' '}
                               {formatPaise(entry.amountPaise)} ·{' '}
                               {entry.paymentMethod.replaceAll('_', ' ')}
                               {entry.upiId ? ` · ${entry.upiId}` : ''}

@@ -93,6 +93,15 @@ a transfer records an audit entry and queues an in-app employee notification.
 Entering a UTR does not verify payment. Admin must confirm the transfer was actually completed
 before a Pending salary record changes to Paid.
 
+The salary month is the accrual cycle. Settlement is due by the 1st of the next month. `POST
+/salary/employees/:employeeId/payments` creates the cycle and applies the previous cycle's remaining
+advance credit to it. `PATCH /salary/payments/:salaryId/confirm` accepts `paymentType: "SALARY"`
+(default) for a salary instalment up to the remaining amount, or `paymentType: "ADVANCE"` for an
+advance confirmed after the actual transfer. Advance entries do not mark salary as paid; they are
+carried as credit and applied to the next prepared month. A cycle cannot be prepared out of order,
+and a historical advance is rejected after a later cycle exists. All amounts, carry-forward
+adjustments, and payment entries are audited and remain separate from customer finance records.
+
 ## Customer management endpoints
 
 All customer routes require an active session and validate input with Zod. State-changing routes

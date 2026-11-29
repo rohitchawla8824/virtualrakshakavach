@@ -80,6 +80,8 @@ Admin confirms a completed transfer with date, method and UTR. Configure `BANK_D
 (at least 32 characters) for stable encryption. If omitted, the JWT access secret is used as the key
 source, so bank ciphertext must be migrated before rotating that secret.
 
+Salary accrues for the calendar month and is due for settlement by the 1st of the following month. Admin records salary instalments and advances only after the real transfer. Advances are separately classified, auditable cash outflows; the next salary cycle applies the prior cycle's remaining advance credit against gross monthly salary before showing the amount still payable. Any unused credit carries forward. Salary cycles are prepared in month order to prevent a late advance from bypassing an already prepared next cycle. This is a manual settlement workflow; it does not initiate bank transfers automatically.
+
 Relationships are initial schema definitions and indexes, not finalized business workflows. Important invariants:
 
 - `User` holds login identity and status; Customer and Employee hold role-specific profiles.

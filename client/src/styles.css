@@ -36,6 +36,17 @@
 * {
   box-sizing: border-box;
 }
+html:has(.authenticated-layout--employee) {
+  scrollbar-width: none;
+}
+html:has(.authenticated-layout--employee)::-webkit-scrollbar,
+.employee-sidebar-scroll::-webkit-scrollbar {
+  display: none;
+}
+.employee-sidebar-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
 body {
   min-width: 0;
   min-height: 100vh;

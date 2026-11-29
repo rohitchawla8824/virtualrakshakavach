@@ -44,6 +44,8 @@ common practice. Record future approvals here with date, owner, and affected mod
   through one-time activation links; previously issued links remain valid only until their original
   expiry. Invitation resend limits remain pending and are not implemented.
 
-## Employee salary management (2026-11-29)
+## Employee salary management (2026-11-29; settlement workflow updated 2026-11-30)
 
 Admin maintains monthly compensation, creates one salary record per employee/month and confirms only after completing the actual bank, UPI, or cash payment with date and applicable reference. Salary records use collections and APIs separate from customer invoice/payment records. Paid salary history is audited and cannot be edited or deleted through the application. Employees can view only their own salary history, submit bank details once, and add their own UPI ID once; Admin owns corrections. Admin UPI salary payments use the saved employee UPI ID. Account numbers are AES-256-GCM encrypted and masked in Employee responses. A UTR is a reference only and is not treated as proof of a completed transfer.
+
+Salary accrues for each calendar month and the remaining balance is due by the 1st of the next month. Admin may record a salary instalment or a separate advance after the actual transfer. Prior-cycle advance credit is applied against the next month's salary; excess credit carries forward. This process is a manual ledger and does not send or initiate automatic transfers. Salary cycles must be prepared in chronological order so advances cannot skip an already prepared month.

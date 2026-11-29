@@ -83,9 +83,14 @@ type SalaryPaymentRecord = {
   month: string;
   amountPaise: number;
   paidAmountPaise?: number;
+  advanceAppliedPaise?: number;
+  advanceCreditPaise?: number;
   paymentEntries?: Array<{
     _id: Types.ObjectId;
     amountPaise: number;
+    paymentType?: 'SALARY' | 'ADVANCE';
+    salaryAppliedPaise?: number;
+    advanceCreditPaise?: number;
     paymentDate: Date;
     paymentMethod: 'BANK_TRANSFER' | 'UPI' | 'CASH';
     upiId?: string | null;
@@ -162,8 +167,17 @@ function toPublicPayment(row: SalaryPaymentRecord, receiptEntryId?: string) {
     employeeId: row.employeeId.toString(),
     employeeName: row.employeeNameSnapshot,
     month: row.month,
+    settlementDueDate: nextSalarySettlementDate(row.month),
+    paymentType: receiptEntry?.paymentType ?? 'SALARY',
     amountPaise: row.amountPaise,
+    advanceAppliedPaise: row.advanceAppliedPaise ?? 0,
+    advanceCreditPaise: row.advanceCreditPaise ?? 0,
     receiptAmountPaise: receiptEntry?.amountPaise ?? row.amountPaise,
+    isSettlementStatement:
+      !receiptEntryId &&
+      !receiptEntry &&
+      (row.advanceAppliedPaise ?? 0) > 0 &&
+      !row.paymentEntries?.length,
     amountDuePaise: row.amountPaise,
     paidAmountPaise,
     remainingPaise,
@@ -177,6 +191,9 @@ function toPublicPayment(row: SalaryPaymentRecord, receiptEntryId?: string) {
       row.paymentEntries?.map((entry) => ({
         id: entry._id.toString(),
         amountPaise: entry.amountPaise,
+        paymentType: entry.paymentType ?? 'SALARY',
+        salaryAppliedPaise: entry.salaryAppliedPaise ?? entry.amountPaise,
+        advanceCreditPaise: entry.advanceCreditPaise ?? 0,
         paymentDate: entry.paymentDate,
         paymentMethod: entry.paymentMethod,
         upiId: entry.upiId,
@@ -186,6 +203,12 @@ function toPublicPayment(row: SalaryPaymentRecord, receiptEntryId?: string) {
       })) ?? [],
     createdAt: row.createdAt,
   };
+}
+
+function nextSalarySettlementDate(month: string) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const next = new Date(Date.UTC(year, monthNumber, 1));
+  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-01`;
 }
 
 export function assertSalaryInstallmentAmount(amountPaise: number, remainingPaise: number) {
@@ -457,33 +480,46 @@ export async function getSalaryOverview(month = currentSalaryMonth()) {
     .sort({ displayName: 1 })
     .lean();
   const ids = employees.map((employee) => employee._id);
-  const [compensations, recorded] = await Promise.all([
+  const [compensations, recorded, prior] = await Promise.all([
     EmployeeCompensationModel.find({ employeeId: { $in: ids } }).lean(),
     SalaryPaymentModel.find({ employeeId: { $in: ids }, month }).lean(),
+    SalaryPaymentModel.find({ employeeId: { $in: ids }, month: { $lt: month } })
+      .sort({ month: -1 })
+      .lean(),
   ]);
   const compById = new Map(
     compensations.map((row) => [row.employeeId.toString(), row.monthlySalaryPaise]),
   );
   const payById = new Map(recorded.map((row) => [row.employeeId.toString(), row]));
+  const priorCreditById = new Map<string, number>();
+  for (const row of prior) {
+    const id = row.employeeId.toString();
+    if (!priorCreditById.has(id)) priorCreditById.set(id, row.advanceCreditPaise ?? 0);
+  }
   const items = employees
     .filter((e) => compById.has(e._id.toString()))
     .map((e) => {
       const id = e._id.toString();
       const salary = compById.get(id)!;
       const payment = payById.get(id);
+      const carryCredit = payment ? 0 : (priorCreditById.get(id) ?? 0);
       const amountDuePaise = payment?.amountPaise ?? salary;
       const paidAmountPaise = payment
         ? (payment.paidAmountPaise ?? (payment.status === 'PAID' ? payment.amountPaise : 0))
-        : 0;
+        : Math.min(carryCredit, amountDuePaise);
       const remainingPaise = Math.max(0, amountDuePaise - paidAmountPaise);
       return {
         employeeId: id,
         employeeName: e.displayName,
         monthlySalaryPaise: salary,
         month,
+        settlementDueDate: nextSalarySettlementDate(month),
         amountPaise: remainingPaise,
         amountDuePaise,
         paidAmountPaise,
+        advanceAppliedPaise: payment?.advanceAppliedPaise ?? Math.min(carryCredit, amountDuePaise),
+        advanceCreditPaise:
+          payment?.advanceCreditPaise ?? Math.max(0, carryCredit - amountDuePaise),
         status: remainingPaise === 0 ? 'PAID' : paidAmountPaise > 0 ? 'PARTIALLY_PAID' : 'PENDING',
         salaryPaymentId: payment?._id.toString() ?? null,
         receiptNumber: payment?.receiptNumber ?? null,
@@ -520,14 +556,34 @@ export async function prepareSalaryPayment(
     throw new AuthError(409, 'SALARY_NOT_CONFIGURED', 'Set the employee monthly salary first.');
   try {
     return await transaction(async (session) => {
+      const laterCycle = await SalaryPaymentModel.findOne({ employeeId, month: { $gt: month } })
+        .session(session)
+        .lean();
+      if (laterCycle)
+        throw new AuthError(
+          409,
+          'SALARY_CYCLE_OUT_OF_ORDER',
+          'Prepare salary cycles in month order so advance adjustments remain accurate.',
+        );
+      const previous = await SalaryPaymentModel.findOne({ employeeId, month: { $lt: month } })
+        .sort({ month: -1 })
+        .session(session)
+        .lean();
+      const carriedAdvancePaise = previous?.advanceCreditPaise ?? 0;
+      const monthlyAmountPaise = amountPaise ?? compensation.monthlySalaryPaise;
+      const advanceAppliedPaise = Math.min(carriedAdvancePaise, monthlyAmountPaise);
+      const remainingAdvancePaise = carriedAdvancePaise - advanceAppliedPaise;
       const [payment] = await SalaryPaymentModel.create(
         [
           {
             employeeId,
             employeeNameSnapshot: employee.displayName,
             month,
-            amountPaise: amountPaise ?? compensation.monthlySalaryPaise,
-            status: 'PENDING',
+            amountPaise: monthlyAmountPaise,
+            paidAmountPaise: advanceAppliedPaise,
+            advanceAppliedPaise,
+            advanceCreditPaise: remainingAdvancePaise,
+            status: advanceAppliedPaise >= monthlyAmountPaise ? 'PAID' : 'PENDING',
             receiptNumber: `SAL-${month.replace('-', '')}-${randomBytes(5).toString('hex').toUpperCase()}`,
             preparedBy: actorUserId,
           },
@@ -539,7 +595,14 @@ export async function prepareSalaryPayment(
         'SALARY_PAYMENT_PREPARED',
         'SalaryPayment',
         payment._id,
-        { employeeId, month, amountPaise: payment.amountPaise },
+        {
+          employeeId,
+          month,
+          amountPaise: payment.amountPaise,
+          settlementDueDate: nextSalarySettlementDate(month),
+          advanceAppliedPaise,
+          remainingAdvancePaise,
+        },
         session,
       );
       return toPublicPayment(payment.toObject());
@@ -559,6 +622,7 @@ export async function confirmSalaryPayment(
   salaryId: string,
   input: {
     amountPaise: number;
+    paymentType?: 'SALARY' | 'ADVANCE';
     paymentDate: string;
     paymentMethod: 'BANK_TRANSFER' | 'UPI' | 'CASH';
     upiId?: string;
@@ -571,15 +635,30 @@ export async function confirmSalaryPayment(
     throw new AuthError(400, 'INVALID_PAYMENT_DATE', 'Enter a valid payment date.');
   const normalizedUtr = input.utrNumber?.trim().toUpperCase();
   const normalizedUpi = input.upiId?.trim().toLowerCase();
+  const paymentType = input.paymentType ?? 'SALARY';
   try {
     return await transaction(async (session) => {
       const payment = await SalaryPaymentModel.findById(salaryId).session(session);
-      if (!payment || payment.status !== 'PENDING')
+      if (!payment || (payment.status !== 'PENDING' && paymentType !== 'ADVANCE'))
         throw new AuthError(
           409,
           'SALARY_NOT_PENDING',
           'Salary is not pending or has already been fully paid.',
         );
+      if (paymentType === 'ADVANCE') {
+        const laterCycle = await SalaryPaymentModel.findOne({
+          employeeId: payment.employeeId,
+          month: { $gt: payment.month },
+        })
+          .session(session)
+          .lean();
+        if (laterCycle)
+          throw new AuthError(
+            409,
+            'SALARY_CYCLE_ALREADY_SETTLED',
+            'An advance cannot be added to a closed month after the next salary cycle is prepared.',
+          );
+      }
       if (input.paymentMethod === 'UPI') {
         const payout = await EmployeeUpiDetailsModel.findOne({ employeeId: payment.employeeId })
           .session(session)
@@ -589,14 +668,25 @@ export async function confirmSalaryPayment(
       const recordedPaid =
         payment.paidAmountPaise ??
         (payment.paymentEntries?.length
-          ? payment.paymentEntries.reduce((sum, entry) => sum + entry.amountPaise, 0)
+          ? payment.paymentEntries.reduce(
+              (sum, entry) => sum + (entry.salaryAppliedPaise ?? entry.amountPaise),
+              0,
+            )
           : 0);
       const remainingPaise = Math.max(0, payment.amountPaise - recordedPaid);
-      assertSalaryInstallmentAmount(input.amountPaise, remainingPaise);
+      if (paymentType === 'SALARY')
+        assertSalaryInstallmentAmount(input.amountPaise, remainingPaise);
+      else if (!Number.isSafeInteger(input.amountPaise) || input.amountPaise <= 0)
+        throw new AuthError(400, 'INVALID_SALARY_AMOUNT', 'Enter a valid positive advance amount.');
+      const salaryAppliedPaise = paymentType === 'SALARY' ? input.amountPaise : 0;
+      const advanceCreditPaise = paymentType === 'ADVANCE' ? input.amountPaise : 0;
 
       const entryReceipt = `SAL-${payment.month.replace('-', '')}-${randomBytes(5).toString('hex').toUpperCase()}`;
       payment.paymentEntries.push({
         amountPaise: input.amountPaise,
+        paymentType,
+        salaryAppliedPaise,
+        advanceCreditPaise,
         paymentDate: date,
         paymentMethod: input.paymentMethod,
         ...(normalizedUpi ? { upiId: normalizedUpi } : {}),
@@ -604,7 +694,8 @@ export async function confirmSalaryPayment(
         receiptNumber: entryReceipt,
         paidBy: new Types.ObjectId(actorUserId),
       });
-      payment.paidAmountPaise = recordedPaid + input.amountPaise;
+      payment.paidAmountPaise = recordedPaid + salaryAppliedPaise;
+      payment.advanceCreditPaise = (payment.advanceCreditPaise ?? 0) + advanceCreditPaise;
       payment.status = payment.paidAmountPaise >= payment.amountPaise ? 'PAID' : 'PENDING';
       payment.paymentDate = date;
       payment.paymentMethod = input.paymentMethod;
@@ -623,6 +714,11 @@ export async function confirmSalaryPayment(
           employeeId: payment.employeeId.toString(),
           month: payment.month,
           amountPaise: input.amountPaise,
+          settlementDueDate: nextSalarySettlementDate(payment.month),
+          paymentType,
+          salaryAppliedPaise,
+          advanceCreditPaise,
+          totalAdvanceCreditPaise: payment.advanceCreditPaise,
           paidAmountPaise: payment.paidAmountPaise,
           remainingPaise: remainingAfterPayment,
           paymentMethod: input.paymentMethod,
@@ -638,9 +734,12 @@ export async function confirmSalaryPayment(
         await enqueueNotification({
           userId: employee.userId,
           type: 'SALARY_PAYMENT_RECEIVED',
-          message: remainingAfterPayment
-            ? `A partial salary payment of ₹${(input.amountPaise / 100).toFixed(2)} for ${payment.month} was recorded. ₹${(remainingAfterPayment / 100).toFixed(2)} remains. Receipt ${entryReceipt} is available in Salary.`
-            : `Your salary for ${payment.month} has been paid in full. Receipt ${entryReceipt} is available in Salary.`,
+          message:
+            paymentType === 'ADVANCE'
+              ? `An advance of ₹${(input.amountPaise / 100).toFixed(2)} was recorded for ${payment.month}. It will be adjusted against the next salary settlement. Receipt ${entryReceipt} is available in Salary.`
+              : remainingAfterPayment
+                ? `A partial salary payment of ₹${(input.amountPaise / 100).toFixed(2)} for ${payment.month} was recorded. ₹${(remainingAfterPayment / 100).toFixed(2)} remains. Receipt ${entryReceipt} is available in Salary.`
+                : `Your salary for ${payment.month} has been paid in full. Receipt ${entryReceipt} is available in Salary.`,
           entityType: 'SalaryPayment',
           entityId: payment._id,
           deduplicationKey: `salary-paid:${payment._id}:${entryReceipt}`,

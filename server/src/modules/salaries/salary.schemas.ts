@@ -32,6 +32,7 @@ export const prepareSalaryBody = z
 export const confirmSalaryBody = z
   .object({
     amountPaise: z.number().int().safe().positive().max(100_000_000_000),
+    paymentType: z.enum(['SALARY', 'ADVANCE']).default('SALARY'),
     paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     paymentMethod: z.enum(['BANK_TRANSFER', 'UPI', 'CASH']),
     upiId: z.string().trim().max(120).optional(),

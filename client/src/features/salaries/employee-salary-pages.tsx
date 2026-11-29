@@ -9,8 +9,12 @@ import { authenticatedApiDownload, authenticatedApiRequest } from '@/features/au
 type SalaryPayment = {
   id: string;
   month: string;
+  settlementDueDate: string;
+  paymentType: 'SALARY' | 'ADVANCE';
   amountPaise: number;
   paidAmountPaise: number;
+  advanceAppliedPaise: number;
+  advanceCreditPaise: number;
   remainingPaise: number;
   status: 'PENDING' | 'PAID';
   paymentDate?: string;
@@ -20,6 +24,9 @@ type SalaryPayment = {
   paymentEntries: Array<{
     id: string;
     amountPaise: number;
+    paymentType: 'SALARY' | 'ADVANCE';
+    salaryAppliedPaise: number;
+    advanceCreditPaise: number;
     paymentDate: string;
     paymentMethod: string;
     upiId?: string;
@@ -85,9 +92,9 @@ export function EmployeeSalaryPage() {
         </p>
       </header>
       <section className="grid gap-4 sm:grid-cols-2">
-        <Panel className="border-slate-200 bg-[#10233F] p-5 text-white">
-          <p className="text-sm text-cyan-100">Monthly salary</p>
-          <p className="mt-2 text-3xl font-bold">
+        <Panel className="p-5">
+          <p className="text-sm text-slate-500">Monthly salary</p>
+          <p className="mt-2 text-3xl font-bold text-slate-900">
             {salary.data.monthlySalaryPaise === null
               ? 'Not set'
               : money(salary.data.monthlySalaryPaise)}
@@ -104,6 +111,11 @@ export function EmployeeSalaryPage() {
           </p>
         </Panel>
       </section>
+      <Panel className="border-cyan-200 bg-cyan-50/60 p-4 text-sm text-cyan-950">
+        Salary is earned during each calendar month and normally settled by the 1st of the following
+        month. Recorded advances are adjusted against a later salary balance and remain visible in
+        your payment history.
+      </Panel>
       <Panel className="overflow-hidden">
         <div className="border-b border-slate-100 p-5">
           <h2 className="font-bold">Salary payment history</h2>
@@ -129,18 +141,36 @@ export function EmployeeSalaryPage() {
                           : 'PENDING'}
                     </Badge>
                   </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Settlement date:{' '}
+                    {new Date(`${payment.settlementDueDate}T12:00:00+05:30`).toLocaleDateString(
+                      'en-IN',
+                      { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' },
+                    )}
+                  </p>
                   <p className="mt-1 text-sm text-slate-500">
                     Salary {money(payment.amountPaise)} · Paid {money(payment.paidAmountPaise)}
                     {payment.remainingPaise > 0
                       ? ` · Remaining ${money(payment.remainingPaise)}`
                       : ''}
                   </p>
+                  {(payment.advanceAppliedPaise > 0 || payment.advanceCreditPaise > 0) && (
+                    <p className="mt-1 text-sm text-cyan-800">
+                      {payment.advanceAppliedPaise > 0
+                        ? `Previous advance adjusted ${money(payment.advanceAppliedPaise)}. `
+                        : ''}
+                      {payment.advanceCreditPaise > 0
+                        ? `Advance credit for next settlement ${money(payment.advanceCreditPaise)}.`
+                        : ''}
+                    </p>
+                  )}
                   {payment.paymentEntries.map((entry) => (
                     <div
                       key={entry.id}
                       className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500"
                     >
                       <span>
+                        {entry.paymentType === 'ADVANCE' ? 'Advance' : 'Salary'} ·{' '}
                         {money(entry.amountPaise)} · {entry.paymentMethod.replaceAll('_', ' ')}
                         {entry.paymentDate
                           ? ` · ${new Date(entry.paymentDate).toLocaleDateString('en-IN')}`
