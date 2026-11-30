@@ -1,10 +1,11 @@
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { useSessionLogout } from '@/features/auth/session-logout';
+import { Navigate, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { LogOut } from 'lucide-react';
 import { Button, Skeleton } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
-import { getCurrentUser, signOut, type AccountRole } from './auth-api';
+import { getCurrentUser, type AccountRole } from './auth-api';
 
 const rolePaths: Record<AccountRole, string> = {
   ADMIN: '/admin',
@@ -13,15 +14,12 @@ const rolePaths: Record<AccountRole, string> = {
 };
 
 function AdminRouteLogout() {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const endSession = useSessionLogout();
   const { show, view } = useToasts();
 
   async function logout() {
     try {
-      await signOut();
-      queryClient.clear();
-      navigate('/login', { replace: true });
+      await endSession();
     } catch (error) {
       show(
         error instanceof Error ? error.message : 'Could not sign out. Please try again.',
@@ -31,7 +29,7 @@ function AdminRouteLogout() {
   }
 
   return (
-    <header className="sticky top-0 z-30 flex justify-end border-b border-slate-200 bg-white/95 px-4 py-2 backdrop-blur sm:px-7">
+    <header className="sticky top-0 z-30 hidden justify-end border-b border-slate-200 bg-white/95 px-4 py-2 backdrop-blur sm:px-7 lg:flex">
       <Button variant="ghost" aria-label="Logout" onClick={() => void logout()}>
         <LogOut size={16} /> Logout
       </Button>

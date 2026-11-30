@@ -159,7 +159,10 @@ describe('salary validation and access boundaries', () => {
   });
 
   it('blocks an authenticated employee from admin reads and salary writes over HTTP', async () => {
-    vi.spyOn(AuthSessionModel, 'findOne').mockResolvedValue({ id: employee.sessionId });
+    vi.spyOn(AuthSessionModel, 'findOne').mockResolvedValue({
+      id: employee.sessionId,
+      lastUsedAt: new Date(),
+    });
     vi.spyOn(UserModel, 'findById').mockResolvedValue({
       id: employee.userId,
       _id: employee.userId,

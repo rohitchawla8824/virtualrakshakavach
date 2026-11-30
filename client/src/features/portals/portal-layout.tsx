@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useSessionLogout } from '@/features/auth/session-logout';
+import { Suspense, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -16,10 +17,11 @@ import {
   Banknote,
   Landmark,
 } from 'lucide-react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { BrandLogo } from '@/components/brand/brand-logo';
+import { MobilePortalHeader } from '@/components/layout/mobile-portal-header';
 import { Badge, Button, Panel, Skeleton } from '@/components/ui/primitives';
-import { signOut, getCurrentUser } from '@/features/auth/auth-api';
+import { getCurrentUser } from '@/features/auth/auth-api';
 import { fetchNotifications } from '@/features/finance/finance-api';
 import { useToasts } from '@/components/ui/use-toasts';
 import { ThemeToggle } from '@/components/theme/theme-toggle';
@@ -50,7 +52,7 @@ export function PortalLayout({ role }: { role: PortalRole }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const endSession = useSessionLogout();
   const { show } = useToasts();
   const user = useQuery({ queryKey: ['current-user'], queryFn: getCurrentUser });
   const notifications = useQuery({ queryKey: ['notifications'], queryFn: fetchNotifications });
@@ -59,9 +61,7 @@ export function PortalLayout({ role }: { role: PortalRole }) {
 
   async function logout() {
     try {
-      await signOut();
-      queryClient.clear();
-      navigate('/login', { replace: true });
+      await endSession();
     } catch (error) {
       show(error instanceof Error ? error.message : 'Could not sign out. Try again.', 'error');
     }
@@ -202,24 +202,26 @@ export function PortalLayout({ role }: { role: PortalRole }) {
         </div>
       </aside>
       <div className={`min-h-screen ${employee ? 'lg:pl-64' : 'lg:pl-72'}`}>
+        <MobilePortalHeader
+          controls={
+            <>
+              <ThemeToggle />
+              <button
+                type="button"
+                aria-label="Open navigation"
+                aria-controls="portal-navigation"
+                aria-expanded={mobileOpen}
+                onClick={() => setMobileOpen(true)}
+                className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action dark:text-slate-300"
+              >
+                <Menu size={20} />
+              </button>
+            </>
+          }
+        />
         <header
-          className={`sticky top-0 z-20 flex h-[76px] items-center gap-1 border-b px-4 backdrop-blur-xl sm:gap-3 sm:px-7 ${employee ? 'border-slate-200 bg-white/90' : 'border-slate-200 bg-white/95'}`}
+          className={`sticky top-0 z-20 hidden h-[76px] items-center gap-1 border-b px-4 backdrop-blur-xl sm:gap-3 sm:px-7 lg:flex ${employee ? 'border-slate-200 bg-white/90' : 'border-slate-200 bg-white/95'}`}
         >
-          <div className="flex min-w-0 items-center gap-1 lg:hidden">
-            <button
-              aria-label="Open navigation"
-              aria-controls="portal-navigation"
-              aria-expanded={mobileOpen}
-              onClick={() => setMobileOpen(true)}
-              className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
-            >
-              <Menu size={20} />
-            </button>
-            <BrandLogo size="small" />
-            <span className="text-xs font-bold leading-tight sm:text-sm">
-              Virtual Raksha Kavach
-            </span>
-          </div>
           <div className="hidden items-center gap-2 text-sm text-slate-400 lg:flex">
             <span>{employee ? 'Workspace' : 'Portal'}</span>
             <span>/</span>
@@ -249,7 +251,9 @@ export function PortalLayout({ role }: { role: PortalRole }) {
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.22, ease: 'easeOut' }}
             >
-              <Outlet />
+              <Suspense fallback={<Skeleton className="h-32" />}>
+                <Outlet />
+              </Suspense>
             </motion.div>
           </AnimatePresence>
         </div>

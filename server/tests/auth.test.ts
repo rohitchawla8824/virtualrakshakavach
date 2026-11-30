@@ -370,7 +370,10 @@ describe('authorization middleware', () => {
   it('blocks protected requests for an account that must change its temporary password', async () => {
     const sessionId = 'forced-password-session';
     const token = await signAccessToken(activeAdmin.id, sessionId);
-    vi.spyOn(AuthSessionModel, 'findOne').mockResolvedValue({ id: sessionId } as never);
+    vi.spyOn(AuthSessionModel, 'findOne').mockResolvedValue({
+      id: sessionId,
+      lastUsedAt: new Date(),
+    } as never);
     vi.spyOn(UserModel, 'findById').mockResolvedValue({
       ...activeAdmin,
       mustChangePassword: true,
@@ -394,7 +397,10 @@ describe('authorization middleware', () => {
   it('allows the password setup route to authenticate a forced-change account', async () => {
     const sessionId = 'forced-password-session';
     const token = await signAccessToken(activeAdmin.id, sessionId);
-    vi.spyOn(AuthSessionModel, 'findOne').mockResolvedValue({ id: sessionId } as never);
+    vi.spyOn(AuthSessionModel, 'findOne').mockResolvedValue({
+      id: sessionId,
+      lastUsedAt: new Date(),
+    } as never);
     vi.spyOn(UserModel, 'findById').mockResolvedValue({
       ...activeAdmin,
       mustChangePassword: true,

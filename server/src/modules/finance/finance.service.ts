@@ -1122,6 +1122,24 @@ export async function decidePaymentSubmission(
             'INVALID_VERIFIED_AMOUNT',
             'Enter a positive integer-paise verified amount.',
           );
+        if (!Number.isSafeInteger(pending.amountPaise) || pending.amountPaise < 1)
+          throw new AuthError(
+            409,
+            'INVALID_SUBMITTED_AMOUNT',
+            'The submitted payment amount is invalid. Review the submission before deciding.',
+          );
+        if (!/^[A-Za-z0-9][A-Za-z0-9./_-]{5,79}$/.test(pending.transactionReference))
+          throw new AuthError(
+            409,
+            'INVALID_PAYMENT_REFERENCE',
+            'The submitted UTR or payment reference is invalid. Review the submission before deciding.',
+          );
+        if (verifiedAmountPaise! > pending.amountPaise)
+          throw new AuthError(
+            409,
+            'VERIFIED_AMOUNT_EXCEEDS_SUBMITTED',
+            'Verified amount cannot exceed the amount submitted by the customer.',
+          );
         const invoice = await InvoiceModel.findOne({
           _id: pending.invoiceId,
           customerId: pending.customerId,
@@ -1216,6 +1234,7 @@ export async function decidePaymentSubmission(
               metadata: {
                 paymentId: payment._id,
                 verifiedAmountPaise,
+                transactionReference: pending.transactionReference,
                 note: input.note.trim(),
               },
             },
@@ -1231,7 +1250,7 @@ export async function decidePaymentSubmission(
               },
             },
           ],
-          { session },
+          { session, ordered: true },
         );
         await enqueueForCustomer({
           customerId: pending.customerId,

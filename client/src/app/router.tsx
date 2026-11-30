@@ -1,7 +1,10 @@
-import type { ReactNode } from 'react';
-import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { Suspense } from 'react';
+import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
+import { StaffSessionMonitor } from '@/features/auth/staff-session-monitor';
 import { AuthGuard, PermissionGuard } from '@/features/auth/auth-guard';
 import { BusinessContactPage } from '@/components/business-contact/business-contact';
+import { MobilePortalHeader } from '@/components/layout/mobile-portal-header';
+import { Skeleton } from '@/components/ui/primitives';
 import {
   CustomerManagementPage,
   CustomerPaymentsPage,
@@ -24,11 +27,7 @@ import {
   EmployeeBankDetailsPage,
 } from './lazy-pages';
 
-function adminPage(page: ReactNode) {
-  return <AuthGuard role="ADMIN">{page}</AuthGuard>;
-}
-
-export const router = createBrowserRouter([
+const routes = [
   { path: '/', element: <Navigate to="/admin" replace /> },
   { path: '/login', element: <LoginPage /> },
   { path: '/contact', element: <BusinessContactPage /> },
@@ -130,44 +129,29 @@ export const router = createBrowserRouter([
     ],
   },
   {
-    path: '/admin/reports',
-    element: adminPage(<ReportsPage />),
-  },
-  {
-    path: '/admin/invoices',
-    element: adminPage(<FinancePage role="ADMIN" />),
-  },
-  {
-    path: '/admin/invoices/:invoiceId',
-    element: adminPage(<InvoiceDetailPage role="ADMIN" />),
-  },
-  {
-    path: '/admin/payments',
-    element: adminPage(<FinancePage role="ADMIN" />),
-  },
-  {
-    path: '/admin/subscriptions',
-    element: adminPage(<SubscriptionsPage role="ADMIN" />),
-  },
-  {
-    path: '/admin/customers',
-    element: adminPage(<CustomerManagementPage role="ADMIN" />),
-  },
-  {
-    path: '/admin/customers/:customerId',
-    element: adminPage(<CustomerManagementPage role="ADMIN" />),
-  },
-  {
-    path: '/admin/employees',
-    element: adminPage(<EmployeeManagementPage />),
-  },
-  {
-    path: '/admin/security',
-    element: adminPage(<AdminSecurityPage />),
-  },
-  {
     path: '/admin',
-    element: adminPage(<AdminDashboardPage />),
+    element: (
+      <AuthGuard role="ADMIN">
+        <MobilePortalHeader />
+        <Suspense fallback={<Skeleton className="mx-4 mt-6 h-32" />}>
+          <Outlet />
+        </Suspense>
+      </AuthGuard>
+    ),
+    children: [
+      { index: true, element: <AdminDashboardPage /> },
+      { path: 'reports', element: <ReportsPage /> },
+      { path: 'invoices', element: <FinancePage role="ADMIN" /> },
+      { path: 'invoices/:invoiceId', element: <InvoiceDetailPage role="ADMIN" /> },
+      { path: 'payments', element: <FinancePage role="ADMIN" /> },
+      { path: 'subscriptions', element: <SubscriptionsPage role="ADMIN" /> },
+      { path: 'customers', element: <CustomerManagementPage role="ADMIN" /> },
+      { path: 'customers/:customerId', element: <CustomerManagementPage role="ADMIN" /> },
+      { path: 'employees', element: <EmployeeManagementPage /> },
+      { path: 'security', element: <AdminSecurityPage /> },
+    ],
   },
   { path: '*', element: <Navigate to="/admin" replace /> },
-]);
+];
+
+export const router = createBrowserRouter([{ element: <StaffSessionMonitor />, children: routes }]);

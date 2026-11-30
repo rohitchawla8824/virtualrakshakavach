@@ -1,5 +1,5 @@
 import type { RequestHandler } from 'express';
-import { AuthSessionModel } from '../identity/identity.model.js';
+import { AuthSessionModel, UserModel } from '../identity/identity.model.js';
 import { AuthError } from './auth.errors.js';
 import {
   ACCESS_COOKIE,
@@ -8,12 +8,16 @@ import {
   clearAuthCookies,
   refreshCookieOptions,
 } from './auth.cookies.js';
-import { createCsrfToken, hashOpaqueToken } from './auth.crypto.js';
+import { createCsrfToken } from './auth.crypto.js';
+import { idleSessionStatus } from './auth.idle.js';
 import {
   acceptInvitation,
   confirmEmailChange,
   changePassword,
   customerLogin,
+  getActiveSession,
+  getRefreshSession,
+  recordSessionActivity,
   loadPublicUser,
   login,
   requestEmailChange,
@@ -66,22 +70,29 @@ export const refreshController: RequestHandler = async (request, response) => {
 export const csrfController: RequestHandler = async (request, response) => {
   const refreshToken = request.cookies[REFRESH_COOKIE] as string | undefined;
   const session = refreshToken
-    ? await AuthSessionModel.findOne({
-        refreshTokenHash: hashOpaqueToken(refreshToken),
-        revokedAt: null,
-        expiresAt: { $gt: new Date() },
-        familyExpiresAt: { $gt: new Date() },
-      })
+    ? await getRefreshSession(refreshToken)
     : request.auth
-      ? await AuthSessionModel.findOne({
-          _id: request.auth.sessionId,
-          userId: request.auth.userId,
-          revokedAt: null,
-          expiresAt: { $gt: new Date() },
-        })
+      ? await getActiveSession(request.auth.sessionId, request.auth.userId)
       : null;
   if (!session) throw new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
-  response.status(200).json({ csrfToken: createCsrfToken(session.id) });
+  const user = await UserModel.findById(session.userId);
+  if (!user || user.status !== 'ACTIVE')
+    throw new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
+  // Keep CSRF available at idle expiry so the existing logout endpoint can clear cookies.
+  response.status(200).json({
+    csrfToken: createCsrfToken(session.id),
+    idle: idleSessionStatus(session, user.role),
+  });
+};
+
+export const sessionActivityController: RequestHandler = async (request, response) => {
+  const refreshToken = request.cookies[REFRESH_COOKIE] as string;
+  const idle = await recordSessionActivity(refreshToken, request.body.ageMs);
+  const renewed = request.cookies[ACCESS_COOKIE]
+    ? undefined
+    : await rotateRefreshToken(refreshToken, request.get('user-agent'));
+  if (renewed) setSessionCookies(response, renewed);
+  response.status(200).json({ idle, csrfToken: renewed?.csrfToken });
 };
 
 export const logoutController: RequestHandler = async (request, response) => {

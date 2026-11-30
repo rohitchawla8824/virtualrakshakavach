@@ -5,10 +5,12 @@ import {
   EmployeeModel,
   UserModel,
 } from '../identity/identity.model.js';
-import { hashOpaqueToken, verifyAccessToken, verifyCsrfToken } from './auth.crypto.js';
+import { verifyAccessToken, verifyCsrfToken } from './auth.crypto.js';
 import { ACCESS_COOKIE, REFRESH_COOKIE } from './auth.cookies.js';
 import { AuthError } from './auth.errors.js';
+import { requireActiveIdleSession } from './auth.idle.js';
 import type { AuthContext, UserRole } from './auth.types.js';
+import { getRefreshSession } from './auth.service.js';
 
 function unauthorized() {
   return new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
@@ -31,6 +33,7 @@ function createAuthenticateUser(allowPasswordChange: boolean): RequestHandler {
         UserModel.findById(claims.userId),
       ]);
       if (!session || !user || user.status !== 'ACTIVE') throw unauthorized();
+      requireActiveIdleSession(session, user.role);
       if (user.mustChangePassword && !allowPasswordChange)
         throw new AuthError(
           403,
@@ -146,12 +149,7 @@ export const requireRefreshCsrf: RequestHandler = async (request, _response, nex
   try {
     const refreshToken = request.cookies?.[REFRESH_COOKIE];
     if (typeof refreshToken !== 'string') throw unauthorized();
-    const session = await AuthSessionModel.findOne({
-      refreshTokenHash: hashOpaqueToken(refreshToken),
-      revokedAt: null,
-      expiresAt: { $gt: new Date() },
-      familyExpiresAt: { $gt: new Date() },
-    });
+    const session = await getRefreshSession(refreshToken);
     if (!session) throw unauthorized();
     if (!verifyCsrfToken(session.id, request.get('x-csrf-token'))) {
       throw new AuthError(

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound } from 'lucide-react';
@@ -8,6 +8,7 @@ import { LoginContactLinks } from '@/components/business-contact/business-contac
 import { BackButton } from '@/components/ui/back-button';
 import { Button, Field } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
+import { IDLE_LOGOUT_MESSAGE } from './session-logout';
 import { hasValidPasswordLength, PASSWORD_LENGTH_ERROR } from './password-validation';
 import {
   acceptInvitation,
@@ -59,6 +60,8 @@ function BrandPanel() {
 }
 
 export function LoginPage() {
+  const { state } = useLocation();
+  const idleLogout = (state as { idleLogout?: boolean } | null)?.idleLogout;
   const [visible, setVisible] = useState(false);
   const [email, setEmail] = useState('');
   const [customerNumber, setCustomerNumber] = useState('');
@@ -82,7 +85,6 @@ export function LoginPage() {
       queryClient.setQueryData(['auth', 'session'], user);
       navigate(user.mustChangePassword ? '/first-login-password' : '/welcome', {
         replace: true,
-        state: { user },
       });
     } catch (error) {
       show(error instanceof Error ? error.message : 'Sign-in failed. Please try again.', 'error');
@@ -106,7 +108,9 @@ export function LoginPage() {
           className="auth-card w-full max-w-[480px] self-start rounded-3xl border border-white/10 bg-white/[0.045] p-4 shadow-[0_24px_100px_rgba(0,0,0,0.45)] backdrop-blur-xl sm:p-5 lg:self-auto"
         >
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-rose-400">Welcome back</p>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-rose-400">
+              Welcome back
+            </p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
               Sign in to your account
             </h1>
@@ -114,6 +118,11 @@ export function LoginPage() {
               Enter your details to access your workspace.
             </p>
           </div>
+          {idleLogout && (
+            <p role="status" className="mt-3 text-sm text-rose-200">
+              {IDLE_LOGOUT_MESSAGE}
+            </p>
+          )}
           <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/30 p-1">
             {[
               { label: 'Admin & Employee', customer: false },
@@ -336,7 +345,7 @@ function CompleteAccountForm() {
     try {
       const user = await acceptInvitation(token, password);
       queryClient.setQueryData(['auth', 'session'], user);
-      navigate('/welcome', { replace: true, state: { user } });
+      navigate('/welcome', { replace: true });
     } catch (error) {
       show(error instanceof Error ? error.message : 'The link could not be used.', 'error');
     } finally {

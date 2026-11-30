@@ -37,7 +37,8 @@ cookies; neither token is returned in JSON. Authenticated state-changing request
 | `POST /auth/customer/login`                  | Public, rate limited                        | Customer ID/password login; returns safe user data and a CSRF token; sets access and refresh cookies        |
 | `POST /auth/logout`                          | Refresh cookie + CSRF when a session exists | Revokes the refresh session and clears auth cookies                                                         |
 | `POST /auth/refresh`                         | Refresh cookie + CSRF                       | Rotates the refresh secret and issues a new access cookie                                                   |
-| `GET /auth/csrf`                             | Refresh cookie                              | Returns a session-bound CSRF token to the same-origin frontend                                              |
+| `GET /auth/csrf`                             | Refresh cookie                              | Returns a session-bound CSRF token and, for staff, the idle deadline as remaining milliseconds              |
+| `POST /auth/activity`                        | Admin/Employee refresh cookie + CSRF        | Records recent browser activity for the current session and returns its updated idle deadline               |
 | `GET /auth/me`                               | Authenticated                               | Returns the database-backed active user, role, and server-loaded employee permissions                       |
 | `POST /auth/change-password`                 | Authenticated + CSRF                        | Changes only the signed-in user's password after current-password verification; audits and revokes sessions |
 | `POST /auth/invitations/accept`              | Public, one-time invitation token           | Accepts a customer activation link, sets the initial password, activates the account and opens session      |
@@ -61,6 +62,12 @@ changes are bcrypt-hashed, audited, and revoke the target user's active sessions
 Session defaults are configurable: access JWT 15 minutes, refresh token 7 days, and absolute session
 family limit 30 days. Refresh token use rotates the opaque token; reuse of a rotated token revokes its
 session family. Production cookies require HTTPS and use Secure, HttpOnly and SameSite Strict flags.
+Admin and Employee sessions expire after 600 seconds without reported user activity. Protected requests
+and refreshes enforce the deadline. Loading a page, checking CSRF, and rotating refresh tokens do not
+extend it. The activity endpoint accepts an elapsed event age in milliseconds from 0 to 60,000. The
+server uses its own clock and only lets the age move the effective event time earlier. Sessions that
+predate this policy use the stored session timestamp as their initial activity time. Customer sessions
+retain their existing expiry rules.
 
 Unknown paths return HTTP `404` with a stable error code and safe message. Unexpected errors return
 HTTP `500` without stack traces or secret values in the response.

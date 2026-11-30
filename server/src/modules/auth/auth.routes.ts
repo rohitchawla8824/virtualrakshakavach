@@ -11,6 +11,7 @@ import {
   loginController,
   logoutController,
   refreshController,
+  sessionActivityController,
   setAccountStatusController,
 } from './auth.controller.js';
 import {
@@ -68,6 +69,10 @@ const oneTimeActionLimiter = rateLimit({
 });
 
 export const authRouter = Router();
+authRouter.use((_request, response, next) => {
+  response.setHeader('Cache-Control', 'no-store');
+  next();
+});
 authRouter.post('/login', loginLimiter, validateRequest({ body: loginSchema }), loginController);
 authRouter.post(
   '/customer/login',
@@ -88,6 +93,12 @@ authRouter.post(
 );
 authRouter.post('/logout', requireRefreshCsrfWhenPresent, logoutController);
 authRouter.post('/refresh', requireRefreshCsrf, refreshController);
+authRouter.post(
+  '/activity',
+  requireRefreshCsrf,
+  validateRequest({ body: z.object({ ageMs: z.number().int().min(0).max(60_000) }).strict() }),
+  sessionActivityController,
+);
 authRouter.get('/csrf', authenticateCsrfSource, csrfController);
 authRouter.get('/me', authenticateUserForPasswordChange, currentUserController);
 authRouter.post(

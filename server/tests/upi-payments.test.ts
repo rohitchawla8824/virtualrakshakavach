@@ -308,6 +308,73 @@ describe('UPI payment submissions', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it('blocks approval when the stored UTR is malformed', async () => {
+    startTransaction();
+    vi.spyOn(PaymentSubmissionModel, 'findOne').mockReturnValue(
+      sessionQuery({
+        _id: new Types.ObjectId(submissionId),
+        customerId: new Types.ObjectId(customerId),
+        invoiceId: new Types.ObjectId(invoiceId),
+        amountPaise: 1_000,
+        transactionReference: 'bad ref!',
+      }) as never,
+    );
+    const findInvoice = vi.spyOn(InvoiceModel, 'findOne');
+    const createPayment = vi.spyOn(PaymentModel, 'create');
+
+    await expect(
+      decidePaymentSubmission(
+        submissionId,
+        { approve: true, verifiedAmountPaise: 1_000, note: 'Verified at bank' },
+        admin,
+      ),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'INVALID_PAYMENT_REFERENCE' });
+    expect(findInvoice).not.toHaveBeenCalled();
+    expect(createPayment).not.toHaveBeenCalled();
+  });
+
+  it('rejects a verified amount greater than the submitted amount', async () => {
+    startTransaction();
+    vi.spyOn(PaymentSubmissionModel, 'findOne').mockReturnValue(
+      sessionQuery({
+        _id: new Types.ObjectId(submissionId),
+        customerId: new Types.ObjectId(customerId),
+        invoiceId: new Types.ObjectId(invoiceId),
+        amountPaise: 1_000,
+        transactionReference: 'UTR-VALID-01',
+      }) as never,
+    );
+    const findInvoice = vi.spyOn(InvoiceModel, 'findOne');
+    const createPayment = vi.spyOn(PaymentModel, 'create');
+
+    await expect(
+      decidePaymentSubmission(
+        submissionId,
+        { approve: true, verifiedAmountPaise: 1_001, note: 'Verified at bank' },
+        admin,
+      ),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'VERIFIED_AMOUNT_EXCEEDS_SUBMITTED' });
+    expect(findInvoice).not.toHaveBeenCalled();
+    expect(createPayment).not.toHaveBeenCalled();
+  });
+
+  it('prevents duplicate decisions before creating any second ledger payment', async () => {
+    startTransaction();
+    vi.spyOn(PaymentSubmissionModel, 'findOne').mockReturnValue(sessionQuery(null) as never);
+    const createPayment = vi.spyOn(PaymentModel, 'create');
+    const createAllocation = vi.spyOn(PaymentAllocationModel, 'create');
+
+    await expect(
+      decidePaymentSubmission(
+        submissionId,
+        { approve: true, verifiedAmountPaise: 1_000, note: 'Verified at bank' },
+        admin,
+      ),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'PAYMENT_SUBMISSION_ALREADY_REVIEWED' });
+    expect(createPayment).not.toHaveBeenCalled();
+    expect(createAllocation).not.toHaveBeenCalled();
+  });
+
   it('does not expose another customer’s proof by changing the submission ID', async () => {
     const find = vi.spyOn(PaymentSubmissionModel, 'findById').mockReturnValue({
       select: vi.fn().mockReturnThis(),
@@ -409,11 +476,21 @@ describe('UPI payment submissions', () => {
   });
 
   it.each([
-    { verifiedAmountPaise: 4_000, expectedStatus: 'PARTIALLY_PAID' },
-    { verifiedAmountPaise: 10_000, expectedStatus: 'PAID' },
+    { auth: admin, verifiedAmountPaise: 4_000, expectedStatus: 'PARTIALLY_PAID' },
+    { auth: admin, verifiedAmountPaise: 10_000, expectedStatus: 'PAID' },
+    {
+      auth: assignedEmployeeWithVerification,
+      verifiedAmountPaise: 4_000,
+      expectedStatus: 'PARTIALLY_PAID',
+    },
+    {
+      auth: assignedEmployeeWithVerification,
+      verifiedAmountPaise: 10_000,
+      expectedStatus: 'PAID',
+    },
   ])(
-    'allocates only the staff-verified amount ($verifiedAmountPaise paise)',
-    async ({ verifiedAmountPaise, expectedStatus }) => {
+    'allocates only the staff-verified amount ($verifiedAmountPaise paise) for $auth.role',
+    async ({ auth, verifiedAmountPaise, expectedStatus }) => {
       const session = startTransaction();
       const customerObjectId = new Types.ObjectId(customerId);
       const invoiceObjectId = new Types.ObjectId(invoiceId);
@@ -421,7 +498,7 @@ describe('UPI payment submissions', () => {
         _id: new Types.ObjectId(submissionId),
         customerId: customerObjectId,
         invoiceId: invoiceObjectId,
-        amountPaise: 8_000,
+        amountPaise: 10_000,
         transactionReference: 'UTR-VERIFIED-01',
         referenceKey: 'UTR-VERIFIED-01',
         receivedAt: new Date(),
@@ -463,7 +540,11 @@ describe('UPI payment submissions', () => {
       );
       vi.spyOn(RefundModel, 'aggregate').mockReturnValue(aggregateQuery([]) as never);
       vi.spyOn(CustomerModel, 'findById').mockReturnValue(leanQuery({}) as never);
-      vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
+      if (auth.role === 'EMPLOYEE')
+        vi.spyOn(CustomerModel, 'exists').mockReturnValue(
+          sessionQuery({ _id: customerObjectId }) as never,
+        );
+      const createAudit = vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
       const payment = { _id: new Types.ObjectId('665f00000000000000000037') };
       const createPayment = vi.spyOn(PaymentModel, 'create').mockResolvedValue([payment] as never);
       const createAllocation = vi
@@ -473,7 +554,7 @@ describe('UPI payment submissions', () => {
       await decidePaymentSubmission(
         submissionId,
         { approve: true, verifiedAmountPaise, note: 'Confirmed in bank statement' },
-        admin,
+        auth,
       );
 
       expect(createPayment).toHaveBeenCalledWith(
@@ -495,6 +576,18 @@ describe('UPI payment submissions', () => {
           }),
         ],
         { session },
+      );
+      expect(createAudit).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({
+            action: 'UPI_PAYMENT_APPROVED',
+            metadata: expect.objectContaining({
+              verifiedAmountPaise,
+              transactionReference: 'UTR-VERIFIED-01',
+            }),
+          }),
+        ]),
+        { session, ordered: true },
       );
       expect(recalculatedInvoice.status).toBe(expectedStatus);
     },

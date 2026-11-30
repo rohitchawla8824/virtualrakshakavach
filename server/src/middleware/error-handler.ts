@@ -30,7 +30,13 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, request, respo
     return;
   }
 
-  const candidate = error as { statusCode?: number; code?: string | number; message?: string };
+  const candidate = error as {
+    statusCode?: number;
+    code?: string | number;
+    codeName?: string;
+    keyPattern?: Record<string, number>;
+    message?: string;
+  };
   const transactionUnavailable =
     candidate.code === 20 ||
     (typeof candidate.message === 'string' &&
@@ -55,32 +61,43 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, request, respo
     : statusCode === 404
       ? 'NOT_FOUND'
       : (candidate.code ?? 'INTERNAL_SERVER_ERROR');
-  if (statusCode >= 500)
+  if (statusCode >= 500) {
+    const stackFrames =
+      error instanceof Error ? error.stack?.split('\n').slice(1, 9).join('\n') : undefined;
+    const safeMessage = candidate.message
+      ?.replace(/mongodb(?:\+srv)?:\/\/\S+/gi, '[database connection redacted]')
+      .replace(/dup key:\s*\{[^}]*\}/gi, 'dup key: [values redacted]')
+      .slice(0, 500);
     logger.error(
       {
         errorName: error instanceof Error ? error.name : 'UnknownError',
         errorCode: candidate.code,
+        errorCodeName: candidate.codeName,
+        errorMessage: safeMessage,
+        errorKeyPattern: candidate.keyPattern,
         requestId: request.id,
+        stackFrames,
       },
       'Unhandled request error',
     );
+  }
   response.status(statusCode).json({
     error: {
       code,
-      message:
-        transactionUnavailable
-          ? 'This action needs MongoDB transaction support. Use a replica set or MongoDB Atlas, then retry.'
-          : statusCode === 404
-            ? 'The requested endpoint was not found.'
-            : emailUnavailable
-              ? candidate.code === 'EMAIL_NOT_CONFIGURED'
-                ? 'Account email delivery is not configured. Configure SMTP on the server.'
-                : candidate.code === 'SMTP_AUTH_FAILED'
-                  ? 'SMTP authentication failed. Check the SMTP username and password configured on the server.'
-                  : 'Email delivery failed. Verify the server SMTP settings and try again.'
-              : statusCode >= 500
-                ? 'An unexpected server error occurred.'
-                : (candidate.message ?? 'The request could not be processed.'),
+      requestId: request.id,
+      message: transactionUnavailable
+        ? 'This action needs MongoDB transaction support. Use a replica set or MongoDB Atlas, then retry.'
+        : statusCode === 404
+          ? 'The requested endpoint was not found.'
+          : emailUnavailable
+            ? candidate.code === 'EMAIL_NOT_CONFIGURED'
+              ? 'Account email delivery is not configured. Configure SMTP on the server.'
+              : candidate.code === 'SMTP_AUTH_FAILED'
+                ? 'SMTP authentication failed. Check the SMTP username and password configured on the server.'
+                : 'Email delivery failed. Verify the server SMTP settings and try again.'
+            : statusCode >= 500
+              ? 'An unexpected server error occurred.'
+              : (candidate.message ?? 'The request could not be processed.'),
     },
   });
 };

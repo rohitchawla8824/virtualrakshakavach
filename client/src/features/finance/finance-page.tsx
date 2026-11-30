@@ -12,7 +12,7 @@ import {
   Skeleton,
 } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
-import { getCurrentUser } from '@/features/auth/auth-api';
+import { AuthApiError, getCurrentUser } from '@/features/auth/auth-api';
 import { fetchCustomers, fetchOwnCustomer } from '@/features/customers/customer-api';
 import { fetchProducts } from '@/features/catalogue/catalogue-api';
 import {
@@ -111,6 +111,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const [refundReason, setRefundReason] = useState('');
   const [verifiedAmounts, setVerifiedAmounts] = useState<Record<string, string>>({});
   const [verificationNotes, setVerificationNotes] = useState<Record<string, string>>({});
+  const [verificationErrors, setVerificationErrors] = useState<Record<string, string>>({});
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { show, view } = useToasts();
@@ -272,17 +273,42 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
       refresh();
       show('Payment verification decision saved.', 'success');
     },
-    onError: (error) =>
-      show(error instanceof Error ? error.message : 'Could not save payment decision.', 'error'),
+    onError: (error) => {
+      if (error instanceof AuthApiError && error.status >= 500) {
+        show(
+          `The server could not complete this payment decision. Reference: ${error.requestId ?? 'unavailable'}.`,
+          'error',
+        );
+        return;
+      }
+      show(error instanceof Error ? error.message : 'Could not save payment decision.', 'error');
+    },
   });
   const reviewPaymentSubmission = (id: string, approve: boolean) => {
     const note = verificationNotes[id]?.trim() ?? '';
     if (note.length < 3) {
+      setVerificationErrors((current) => ({
+        ...current,
+        [`${id}:note`]: 'Add an internal note of at least 3 characters.',
+      }));
       show('Add an internal verification note of at least 3 characters.', 'error');
       return;
     }
     try {
       const verifiedAmountPaise = approve ? rupeesToPaise(verifiedAmounts[id] ?? '') : undefined;
+      if (approve && (!verifiedAmountPaise || verifiedAmountPaise < 1)) {
+        setVerificationErrors((current) => ({
+          ...current,
+          [id]: 'Verified amount must be greater than ₹0.',
+        }));
+        return;
+      }
+      setVerificationErrors((current) => {
+        const next = { ...current };
+        delete next[id];
+        delete next[`${id}:note`];
+        return next;
+      });
       paymentSubmissionDecisionMutation.mutate({
         id,
         approve,
@@ -290,6 +316,10 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
         note,
       });
     } catch (error) {
+      setVerificationErrors((current) => ({
+        ...current,
+        [id]: error instanceof Error ? error.message : 'Enter a valid verified amount.',
+      }));
       show(error instanceof Error ? error.message : 'Enter a valid verified amount.', 'error');
     }
   };
@@ -611,16 +641,35 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                           </label>
                           <input
                             id={`verified-${submission.id}`}
-                            className="field w-32 rounded-lg border p-2"
+                            className={`field w-32 rounded-lg border p-2 ${verificationErrors[submission.id] ? 'border-red-600' : ''}`}
+                            aria-invalid={Boolean(verificationErrors[submission.id])}
+                            aria-describedby={
+                              verificationErrors[submission.id]
+                                ? `verified-error-${submission.id}`
+                                : undefined
+                            }
                             inputMode="decimal"
                             value={verifiedAmounts[submission.id] ?? ''}
-                            onChange={(event) =>
+                            onChange={(event) => {
                               setVerifiedAmounts((current) => ({
                                 ...current,
                                 [submission.id]: event.target.value,
-                              }))
-                            }
+                              }));
+                              setVerificationErrors((current) => {
+                                const next = { ...current };
+                                delete next[submission.id];
+                                return next;
+                              });
+                            }}
                           />
+                          {verificationErrors[submission.id] && (
+                            <p
+                              className="mt-1 max-w-36 text-xs text-red-700"
+                              id={`verified-error-${submission.id}`}
+                            >
+                              {verificationErrors[submission.id]}
+                            </p>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <label className="sr-only" htmlFor={`note-${submission.id}`}>
@@ -628,16 +677,35 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                           </label>
                           <input
                             id={`note-${submission.id}`}
-                            className="field min-w-48 rounded-lg border p-2"
+                            className={`field min-w-48 rounded-lg border p-2 ${verificationErrors[`${submission.id}:note`] ? 'border-red-600' : ''}`}
+                            aria-invalid={Boolean(verificationErrors[`${submission.id}:note`])}
+                            aria-describedby={
+                              verificationErrors[`${submission.id}:note`]
+                                ? `note-error-${submission.id}`
+                                : undefined
+                            }
                             value={verificationNotes[submission.id] ?? ''}
-                            onChange={(event) =>
+                            onChange={(event) => {
                               setVerificationNotes((current) => ({
                                 ...current,
                                 [submission.id]: event.target.value,
-                              }))
-                            }
+                              }));
+                              setVerificationErrors((current) => {
+                                const next = { ...current };
+                                delete next[`${submission.id}:note`];
+                                return next;
+                              });
+                            }}
                             placeholder="Verification note"
                           />
+                          {verificationErrors[`${submission.id}:note`] && (
+                            <p
+                              className="mt-1 max-w-48 text-xs text-red-700"
+                              id={`note-error-${submission.id}`}
+                            >
+                              {verificationErrors[`${submission.id}:note`]}
+                            </p>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex gap-2">
@@ -645,14 +713,24 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                               disabled={paymentSubmissionDecisionMutation.isPending}
                               onClick={() => reviewPaymentSubmission(submission.id, true)}
                             >
-                              <Check size={15} /> Approve
+                              <Check size={15} />
+                              {paymentSubmissionDecisionMutation.isPending &&
+                              paymentSubmissionDecisionMutation.variables?.id === submission.id &&
+                              paymentSubmissionDecisionMutation.variables?.approve
+                                ? 'Approving…'
+                                : 'Approve'}
                             </Button>
                             <Button
                               variant="secondary"
                               disabled={paymentSubmissionDecisionMutation.isPending}
                               onClick={() => reviewPaymentSubmission(submission.id, false)}
                             >
-                              <X size={15} /> Reject
+                              <X size={15} />
+                              {paymentSubmissionDecisionMutation.isPending &&
+                              paymentSubmissionDecisionMutation.variables?.id === submission.id &&
+                              !paymentSubmissionDecisionMutation.variables?.approve
+                                ? 'Rejecting…'
+                                : 'Reject'}
                             </Button>
                           </div>
                         </td>

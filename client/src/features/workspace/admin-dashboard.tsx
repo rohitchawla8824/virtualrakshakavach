@@ -1,5 +1,6 @@
+import { useSessionLogout } from '@/features/auth/session-logout';
 import { useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   ArrowDownRight,
   ArrowRight,
@@ -25,12 +26,12 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { BrandLogo } from '@/components/brand/brand-logo';
 import { ThemeToggle } from '@/components/theme/theme-toggle';
 import { Button, Field, Skeleton } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
-import { authenticatedApiRequest, signOut } from '@/features/auth/auth-api';
+import { authenticatedApiRequest } from '@/features/auth/auth-api';
 import { hasValidPasswordLength, PASSWORD_LENGTH_ERROR } from '@/features/auth/password-validation';
 import { fetchCustomers } from '@/features/customers/customer-api';
 import { fetchReport, type ReportPayload } from '@/features/reports/report-api';
@@ -382,8 +383,7 @@ export function AdminDashboardPage() {
   const today = useMemo(() => indiaDay(new Date()), []);
   const start = useMemo(() => addDays(today, -29), [today]);
   const end = useMemo(() => addDays(today, 30), [today]);
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const endSession = useSessionLogout();
   const { show } = useToasts();
   const customers = useQuery({
     queryKey: ['admin-dashboard', 'customers'],
@@ -457,9 +457,7 @@ export function AdminDashboardPage() {
 
   async function logout() {
     try {
-      await signOut();
-      queryClient.clear();
-      navigate('/login', { replace: true });
+      await endSession();
     } catch (error) {
       show(
         error instanceof Error ? error.message : 'Could not sign out. Please try again.',
@@ -469,7 +467,9 @@ export function AdminDashboardPage() {
   }
 
   return (
-    <div className="app-surface min-h-screen bg-[#f4f5f7] text-slate-900 lg:flex">
+    <div
+      className={`app-surface min-h-screen bg-[#f4f5f7] text-slate-900 lg:flex ${mobileMenuOpen ? 'relative z-30 lg:z-auto' : ''}`}
+    >
       {mobileMenuOpen && (
         <button
           aria-label="Close admin navigation"
@@ -547,7 +547,7 @@ export function AdminDashboardPage() {
 
       <main className="min-w-0 flex-1 px-3 py-4 sm:px-7 lg:px-10 lg:py-8">
         <header className="flex items-center justify-between gap-2 sm:gap-4">
-          <div className="flex min-w-0 items-center gap-1 sm:gap-3 lg:hidden">
+          <div className="lg:hidden">
             <button
               type="button"
               aria-label="Open admin navigation"
@@ -558,10 +558,6 @@ export function AdminDashboardPage() {
             >
               <Menu size={20} />
             </button>
-            <BrandLogo size="small" />
-            <span className="text-xs font-bold leading-tight sm:text-sm">
-              Virtual Raksha Kavach
-            </span>
           </div>
           <div className="hidden lg:block">
             <p className="text-xs font-bold uppercase tracking-[.16em] text-[#C8102E]">

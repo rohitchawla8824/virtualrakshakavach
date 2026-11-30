@@ -1,3 +1,4 @@
+import { useSessionLogout } from '@/features/auth/session-logout';
 import { useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -30,8 +31,6 @@ import {
 import { BrandLogo } from '@/components/brand/brand-logo';
 import { Badge, Button, Dialog, EmptyState, Field, Panel } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
-import { useQueryClient } from '@tanstack/react-query';
-import { signOut } from '@/features/auth/auth-api';
 
 type Role = 'admin' | 'employee' | 'customer';
 const titles: Record<Role, string> = {
@@ -143,7 +142,7 @@ export function WorkspacePage({ role }: { role: Role }) {
   const [activeTab, setActiveTab] = useState('Overview');
   const location = useLocation();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const endSession = useSessionLogout();
   const { show, view } = useToasts();
   const customers = useMemo(
     () =>
@@ -169,9 +168,7 @@ export function WorkspacePage({ role }: { role: Role }) {
   }
   async function handleLogout() {
     try {
-      await signOut();
-      queryClient.clear();
-      navigate('/login', { replace: true });
+      await endSession();
     } catch (error) {
       show(
         error instanceof Error ? error.message : 'Could not sign out. Please try again.',

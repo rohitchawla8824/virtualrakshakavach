@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { ShieldCheck } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import type { CurrentUser } from './auth-api';
+import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { getCurrentUser, type CurrentUser } from './auth-api';
 
 const destinations: Record<CurrentUser['role'], string> = {
   ADMIN: '/admin',
@@ -25,11 +26,16 @@ function displayName(user: CurrentUser) {
 }
 
 export function WelcomePage() {
-  const location = useLocation();
   const navigate = useNavigate();
-  const user = (location.state as { user?: CurrentUser } | null)?.user;
+  const { data: user, isPending } = useQuery({
+    queryKey: ['auth', 'session'],
+    queryFn: getCurrentUser,
+    retry: false,
+    staleTime: 60_000,
+  });
 
   useEffect(() => {
+    if (isPending) return;
     if (!user) {
       navigate('/login', { replace: true });
       return;
@@ -39,7 +45,7 @@ export function WelcomePage() {
       2200,
     );
     return () => window.clearTimeout(timer);
-  }, [navigate, user]);
+  }, [isPending, navigate, user]);
 
   if (!user) return null;
   return (

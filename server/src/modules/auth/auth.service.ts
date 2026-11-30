@@ -23,6 +23,12 @@ import {
 } from './auth.crypto.js';
 import { emailDeliveryConfigured, sendAccountLink } from './auth.mailer.js';
 import type { UserRole } from './auth.types.js';
+import {
+  activeIdleFilter,
+  idleSessionStatus,
+  isStaff,
+  requireActiveIdleSession,
+} from './auth.idle.js';
 
 const dummyPasswordHash = bcrypt.hash(randomBytes(32).toString('hex'), env.BCRYPT_ROUNDS);
 const EMAIL_CHANGE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -66,6 +72,7 @@ async function createSession(
   familyId: string = randomUUID(),
   familyExpiresAt?: Date,
   userAgent?: string,
+  lastActivity?: Date,
 ): Promise<IssuedSession> {
   assertAuthConfiguration();
   const now = new Date();
@@ -85,7 +92,7 @@ async function createSession(
     expiresAt: refreshExpiresAt,
     familyExpiresAt: absoluteExpiry,
     userAgent: userAgent?.slice(0, 300),
-    lastUsedAt: now,
+    lastUsedAt: lastActivity ?? now,
   });
   const accessToken = await signAccessToken(user.id, session.id);
   return {
@@ -250,17 +257,28 @@ export async function rotateRefreshToken(refreshToken: string, userAgent?: strin
     throw new AuthError(401, 'INVALID_SESSION', 'Your session has expired. Please sign in again.');
   }
 
+  const staff = isStaff(user.role);
+  requireActiveIdleSession(session, user.role);
   const next = await createSession(
     { id: user.id, role: user.role as UserRole, email: user.email },
     session.familyId,
     session.familyExpiresAt,
     userAgent,
+    staff ? (session.lastUsedAt ?? session.createdAt) : undefined,
   );
-  const rotated = await AuthSessionModel.updateOne(
-    { _id: session._id, revokedAt: null, expiresAt: { $gt: now } },
-    { $set: { revokedAt: now, replacedBySessionId: next.sessionId } },
+  const rotationTime = new Date();
+  const rotated = await AuthSessionModel.findOneAndUpdate(
+    {
+      _id: session._id,
+      revokedAt: null,
+      expiresAt: { $gt: rotationTime },
+      familyExpiresAt: { $gt: rotationTime },
+      ...(staff ? activeIdleFilter(rotationTime) : {}),
+    },
+    { $set: { revokedAt: rotationTime, replacedBySessionId: next.sessionId } },
+    { returnDocument: 'before' },
   );
-  if (rotated.modifiedCount !== 1) {
+  if (!rotated) {
     await AuthSessionModel.updateOne(
       { refreshTokenHash: hashOpaqueToken(next.refreshToken) },
       { $set: { revokedAt: now } },
@@ -269,16 +287,65 @@ export async function rotateRefreshToken(refreshToken: string, userAgent?: strin
       { familyId: session.familyId, revokedAt: null },
       { $set: { revokedAt: now } },
     );
+    requireActiveIdleSession(session, user.role);
     throw new AuthError(401, 'INVALID_SESSION', 'Your session has expired. Please sign in again.');
   }
+  // Carry activity recorded on the previous token while rotation was in flight.
+  if (staff)
+    await AuthSessionModel.updateOne(
+      { _id: next.sessionId, revokedAt: null },
+      { $max: { lastUsedAt: rotated.lastUsedAt ?? rotated.createdAt } },
+    );
   return next;
 }
 
 export async function revokeRefreshToken(refreshToken: string) {
-  await AuthSessionModel.updateOne(
-    { refreshTokenHash: hashOpaqueToken(refreshToken), revokedAt: null },
-    { $set: { revokedAt: new Date() } },
+  const session = await AuthSessionModel.findOne({
+    refreshTokenHash: hashOpaqueToken(refreshToken),
+  });
+  if (session)
+    await AuthSessionModel.updateMany(
+      { familyId: session.familyId, revokedAt: null },
+      { $set: { revokedAt: new Date() } },
+    );
+}
+
+export async function recordSessionActivity(refreshToken: string, ageMs: number) {
+  const session = await getRefreshSession(refreshToken);
+  if (!session) throw new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
+  const user = await UserModel.findById(session.userId);
+  if (!user || user.status !== 'ACTIVE')
+    throw new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
+  if (!isStaff(user.role))
+    throw new AuthError(403, 'FORBIDDEN', 'This action is available to staff only.');
+
+  const now = new Date();
+  const updated = await AuthSessionModel.findOneAndUpdate(
+    {
+      _id: session._id,
+      revokedAt: null,
+      expiresAt: { $gt: now },
+      familyExpiresAt: { $gt: now },
+      ...activeIdleFilter(now),
+    },
+    { $max: { lastUsedAt: new Date(now.getTime() - ageMs) } },
+    { returnDocument: 'after' },
   );
+  if (!updated) {
+    requireActiveIdleSession(session, user.role);
+    throw new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
+  }
+  return idleSessionStatus(updated, user.role);
+}
+
+export function getRefreshSession(refreshToken: string) {
+  const now = new Date();
+  return AuthSessionModel.findOne({
+    refreshTokenHash: hashOpaqueToken(refreshToken),
+    revokedAt: null,
+    expiresAt: { $gt: now },
+    familyExpiresAt: { $gt: now },
+  });
 }
 
 export async function getActiveSession(sessionId: string, userId: string) {
