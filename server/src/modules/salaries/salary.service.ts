@@ -12,7 +12,13 @@ import {
   EmployeeUpiDetailsModel,
   SalaryPaymentModel,
 } from './salary.model.js';
-import { currentSalaryMonth } from './salary.schemas.js';
+import { currentSalaryMonth, salaryBusinessDate, setSalaryBody } from './salary.schemas.js';
+import type { z } from 'zod';
+
+function requireAdmin(auth: AuthContext) {
+  if (auth.role !== 'ADMIN') throw new AuthError(403, 'FORBIDDEN', 'Admin access is required.');
+  return auth.userId;
+}
 
 function requireEmployee(auth: AuthContext) {
   if (auth.role !== 'EMPLOYEE' || !auth.employeeId)
@@ -81,6 +87,7 @@ type SalaryPaymentRecord = {
   employeeId: Types.ObjectId;
   employeeNameSnapshot: string;
   month: string;
+  salaryEffectiveDate?: string | null;
   amountPaise: number;
   paidAmountPaise?: number;
   advanceAppliedPaise?: number;
@@ -167,6 +174,7 @@ function toPublicPayment(row: SalaryPaymentRecord, receiptEntryId?: string) {
     employeeId: row.employeeId.toString(),
     employeeName: row.employeeNameSnapshot,
     month: row.month,
+    salaryEffectiveDate: row.salaryEffectiveDate ?? null,
     settlementDueDate: nextSalarySettlementDate(row.month),
     paymentType: receiptEntry?.paymentType ?? 'SALARY',
     amountPaise: row.amountPaise,
@@ -236,20 +244,104 @@ export function assertSalaryUpiRecipient(
     );
 }
 
+type SalaryRate = { monthlySalaryPaise: number; effectiveDate: string };
+type SalaryChange = SalaryRate & {
+  previousSalaryPaise?: number | null;
+  changedAt: Date;
+  changedBy: Types.ObjectId;
+  reason?: string | null;
+};
+type Compensation = {
+  monthlySalaryPaise: number;
+  createdAt?: Date;
+  updatedAt?: Date;
+  legacySalary?: { monthlySalaryPaise?: number | null; effectiveDate?: string | null } | null;
+  salaryChanges?: SalaryChange[];
+};
+
+function legacySalary(comp: Compensation | null): SalaryRate | undefined {
+  if (comp?.legacySalary?.effectiveDate && typeof comp.legacySalary.monthlySalaryPaise === 'number')
+    return {
+      effectiveDate: comp.legacySalary.effectiveDate,
+      monthlySalaryPaise: comp.legacySalary.monthlySalaryPaise,
+    };
+  if (!comp || comp.salaryChanges?.length) return;
+  const lastSetAt = comp.updatedAt ?? comp.createdAt;
+  if (lastSetAt)
+    return {
+      monthlySalaryPaise: comp.monthlySalaryPaise,
+      effectiveDate: salaryBusinessDate(lastSetAt),
+    };
+}
+
+function salaryRateOn(comp: Compensation | null, date: string, excluded?: SalaryRate) {
+  const baseline = legacySalary(comp);
+  let rate = baseline && baseline.effectiveDate <= date ? baseline : undefined;
+  for (const change of comp?.salaryChanges ?? []) {
+    if (
+      change !== excluded &&
+      change.effectiveDate <= date &&
+      (!rate || change.effectiveDate >= rate.effectiveDate)
+    )
+      rate = change;
+  }
+  return rate;
+}
+
+export function salaryForMonth(comp: Compensation | null, month: string) {
+  return salaryRateOn(comp, `${month}-31`);
+}
+
+function publicCompensation(comp: Compensation | null) {
+  const current = salaryRateOn(comp, salaryBusinessDate());
+  const prior =
+    current && 'previousSalaryPaise' in current
+      ? salaryRateOn(comp, current.effectiveDate, current)
+      : undefined;
+  return {
+    monthlySalaryPaise: current?.monthlySalaryPaise ?? null,
+    effectiveDate: current?.effectiveDate ?? null,
+    previousSalaryPaise: prior?.monthlySalaryPaise ?? null,
+    salaryChanges: (comp?.salaryChanges ?? [])
+      .slice()
+      .reverse()
+      .map((change) => ({
+        ...change,
+        previousSalaryPaise: change.previousSalaryPaise ?? null,
+        changedBy: change.changedBy.toString(),
+      })),
+  };
+}
+
 export async function setEmployeeMonthlySalary(
   employeeId: string,
-  monthlySalaryPaise: number,
-  actorUserId: string,
+  input: z.infer<typeof setSalaryBody>,
+  auth: AuthContext,
 ) {
+  const actorUserId = requireAdmin(auth);
   const employee = await EmployeeModel.findById(employeeId).select('displayName');
   if (!employee) throw new AuthError(404, 'EMPLOYEE_NOT_FOUND', 'Employee was not found.');
   return transaction(async (session) => {
     const previous = await EmployeeCompensationModel.findOne({ employeeId })
       .session(session)
       .lean();
+    const priorRate = salaryRateOn(previous, input.effectiveDate);
+    const baseline = legacySalary(previous);
+    const change = {
+      ...input,
+      previousSalaryPaise: priorRate?.monthlySalaryPaise ?? null,
+      changedAt: new Date(),
+      changedBy: new Types.ObjectId(actorUserId),
+    };
     const doc = await EmployeeCompensationModel.findOneAndUpdate(
       { employeeId },
-      { $set: { monthlySalaryPaise } },
+      {
+        $set: {
+          monthlySalaryPaise: input.monthlySalaryPaise,
+          ...(baseline ? { legacySalary: baseline } : {}),
+        },
+        $push: { salaryChanges: change },
+      },
       { upsert: true, new: true, runValidators: true, session },
     );
     await audit(
@@ -257,13 +349,13 @@ export async function setEmployeeMonthlySalary(
       'EMPLOYEE_MONTHLY_SALARY_SET',
       'EmployeeCompensation',
       doc._id,
-      { employeeId, from: previous?.monthlySalaryPaise ?? null, to: monthlySalaryPaise },
+      { employeeId, ...change },
       session,
     );
     return {
       employeeId,
       employeeName: employee.displayName,
-      monthlySalaryPaise: doc.monthlySalaryPaise,
+      ...publicCompensation(doc.toObject()),
     };
   });
 }
@@ -420,7 +512,7 @@ export async function addOwnEmployeeUpiId(auth: AuthContext, upiId: string) {
   }
 }
 
-export async function getAdminEmployeeSalary(employeeId: string) {
+export async function getAdminEmployeeSalary(employeeId: string, month = currentSalaryMonth()) {
   const employee = await EmployeeModel.findById(employeeId)
     .select('displayName phone status userId')
     .lean();
@@ -430,7 +522,7 @@ export async function getAdminEmployeeSalary(employeeId: string) {
     EmployeeBankDetailsModel.findOne({ employeeId })
       .select('+accountNumberCiphertext +accountNumberIv +accountNumberTag')
       .lean(),
-    SalaryPaymentModel.find({ employeeId }).sort({ month: -1 }).limit(36).lean(),
+    SalaryPaymentModel.find({ employeeId }).sort({ month: -1 }).lean(),
   ]);
   const upiDetails = await EmployeeUpiDetailsModel.findOne({ employeeId }).lean();
   return {
@@ -440,7 +532,11 @@ export async function getAdminEmployeeSalary(employeeId: string) {
       phone: employee.phone,
       status: employee.status,
     },
-    monthlySalaryPaise: comp?.monthlySalaryPaise ?? null,
+    ...publicCompensation(comp),
+    applicableSalaryPaise:
+      payments.find((payment) => payment.month === month)?.amountPaise ??
+      salaryForMonth(comp, month)?.monthlySalaryPaise ??
+      null,
     bankDetails: publicBank(bank, true),
     upiDetails: publicUpi(upiDetails),
     payments: payments.map((payment) => toPublicPayment(payment)),
@@ -462,15 +558,39 @@ export async function getMySalary(auth: AuthContext) {
     EmployeeBankDetailsModel.findOne({ employeeId })
       .select('accountLast4 accountHolderName bankName ifscCode branchName updatedAt')
       .lean(),
-    SalaryPaymentModel.find({ employeeId }).sort({ month: -1 }).limit(36).lean(),
+    SalaryPaymentModel.find({ employeeId }).sort({ month: -1 }).lean(),
     EmployeeUpiDetailsModel.findOne({ employeeId }).lean(),
   ]);
+  const month = currentSalaryMonth();
+  const history = payments.map((payment) => toPublicPayment(payment));
+  const recorded = history.find((payment) => payment.month === month);
+  const prior = history.find((payment) => payment.month < month);
+  const applicableAmount = salaryForMonth(comp, month)?.monthlySalaryPaise;
+  const currentMonth = recorded
+    ? {
+        month,
+        amountPaise: recorded.amountPaise,
+        remainingPaise: recorded.remainingPaise,
+        status: recorded.status,
+      }
+    : applicableAmount === undefined
+      ? null
+      : {
+          month,
+          amountPaise: applicableAmount,
+          remainingPaise: Math.max(0, applicableAmount - (prior?.advanceCreditPaise ?? 0)),
+          status: 'UNPREPARED' as const,
+        };
   return {
     employeeName: employee.displayName,
-    monthlySalaryPaise: comp?.monthlySalaryPaise ?? null,
+    ...publicCompensation(comp),
+    currentMonth,
+    pendingSalaryPaise:
+      history.reduce((sum, payment) => sum + payment.remainingPaise, 0) +
+      (recorded ? 0 : (currentMonth?.remainingPaise ?? 0)),
     bankDetails: publicBank(bank, false),
     upiDetails: publicUpi(upiDetails),
-    payments: payments.map((payment) => toPublicPayment(payment)),
+    payments: history,
   };
 }
 
@@ -488,7 +608,7 @@ export async function getSalaryOverview(month = currentSalaryMonth()) {
       .lean(),
   ]);
   const compById = new Map(
-    compensations.map((row) => [row.employeeId.toString(), row.monthlySalaryPaise]),
+    compensations.map((row) => [row.employeeId.toString(), salaryForMonth(row, month)]),
   );
   const payById = new Map(recorded.map((row) => [row.employeeId.toString(), row]));
   const priorCreditById = new Map<string, number>();
@@ -497,15 +617,15 @@ export async function getSalaryOverview(month = currentSalaryMonth()) {
     if (!priorCreditById.has(id)) priorCreditById.set(id, row.advanceCreditPaise ?? 0);
   }
   const items = employees
-    .filter((e) => compById.has(e._id.toString()))
+    .filter((e) => compById.get(e._id.toString()) || payById.has(e._id.toString()))
     .map((e) => {
       const id = e._id.toString();
-      const salary = compById.get(id)!;
       const payment = payById.get(id);
+      const salary = (payment?.amountPaise ?? compById.get(id)?.monthlySalaryPaise)!;
       const carryCredit = payment ? 0 : (priorCreditById.get(id) ?? 0);
       const amountDuePaise = payment?.amountPaise ?? salary;
       const paidAmountPaise = payment
-        ? (payment.paidAmountPaise ?? (payment.status === 'PAID' ? payment.amountPaise : 0))
+        ? toPublicPayment(payment).paidAmountPaise
         : Math.min(carryCredit, amountDuePaise);
       const remainingPaise = Math.max(0, amountDuePaise - paidAmountPaise);
       return {
@@ -537,12 +657,8 @@ export async function getSalaryOverview(month = currentSalaryMonth()) {
   };
 }
 
-export async function prepareSalaryPayment(
-  employeeId: string,
-  month: string,
-  amountPaise: number | undefined,
-  actorUserId: string,
-) {
+export async function prepareSalaryPayment(employeeId: string, month: string, auth: AuthContext) {
+  const actorUserId = requireAdmin(auth);
   const employee = await EmployeeModel.findById(employeeId).select('displayName status');
   if (!employee) throw new AuthError(404, 'EMPLOYEE_NOT_FOUND', 'Employee was not found.');
   if (employee.status !== 'ACTIVE')
@@ -551,11 +667,16 @@ export async function prepareSalaryPayment(
       'EMPLOYEE_INACTIVE',
       'Salary cannot be prepared for an inactive employee.',
     );
-  const compensation = await EmployeeCompensationModel.findOne({ employeeId }).lean();
-  if (!compensation)
-    throw new AuthError(409, 'SALARY_NOT_CONFIGURED', 'Set the employee monthly salary first.');
   try {
     return await transaction(async (session) => {
+      const compensation = await lockEmployeeSalaryCycle(employeeId, session);
+      const rate = salaryForMonth(compensation, month);
+      if (!rate)
+        throw new AuthError(
+          409,
+          'SALARY_NOT_CONFIGURED',
+          'Set an effective salary for this month first.',
+        );
       const laterCycle = await SalaryPaymentModel.findOne({ employeeId, month: { $gt: month } })
         .session(session)
         .lean();
@@ -570,7 +691,7 @@ export async function prepareSalaryPayment(
         .session(session)
         .lean();
       const carriedAdvancePaise = previous?.advanceCreditPaise ?? 0;
-      const monthlyAmountPaise = amountPaise ?? compensation.monthlySalaryPaise;
+      const monthlyAmountPaise = rate.monthlySalaryPaise;
       const advanceAppliedPaise = Math.min(carriedAdvancePaise, monthlyAmountPaise);
       const remainingAdvancePaise = carriedAdvancePaise - advanceAppliedPaise;
       const [payment] = await SalaryPaymentModel.create(
@@ -580,6 +701,7 @@ export async function prepareSalaryPayment(
             employeeNameSnapshot: employee.displayName,
             month,
             amountPaise: monthlyAmountPaise,
+            salaryEffectiveDate: rate.effectiveDate,
             paidAmountPaise: advanceAppliedPaise,
             advanceAppliedPaise,
             advanceCreditPaise: remainingAdvancePaise,
@@ -599,6 +721,7 @@ export async function prepareSalaryPayment(
           employeeId,
           month,
           amountPaise: payment.amountPaise,
+          salaryEffectiveDate: rate.effectiveDate,
           settlementDueDate: nextSalarySettlementDate(month),
           advanceAppliedPaise,
           remainingAdvancePaise,
@@ -618,6 +741,18 @@ export async function prepareSalaryPayment(
   }
 }
 
+function lockEmployeeSalaryCycle(
+  employeeId: string | Types.ObjectId,
+  session: mongoose.ClientSession,
+) {
+  // Serialize preparation, confirmation and compensation changes for each employee.
+  return EmployeeCompensationModel.findOneAndUpdate(
+    { employeeId },
+    { $inc: { paymentRevision: 1 } },
+    { session, new: true, timestamps: false },
+  ).lean();
+}
+
 export async function confirmSalaryPayment(
   salaryId: string,
   input: {
@@ -626,24 +761,38 @@ export async function confirmSalaryPayment(
     paymentDate: string;
     paymentMethod: 'BANK_TRANSFER' | 'UPI' | 'CASH';
     upiId?: string;
-    utrNumber?: string;
+    utrNumber: string;
   },
-  actorUserId: string,
+  auth: AuthContext,
 ) {
+  const actorUserId = requireAdmin(auth);
   const date = new Date(`${input.paymentDate}T12:00:00+05:30`);
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== input.paymentDate)
     throw new AuthError(400, 'INVALID_PAYMENT_DATE', 'Enter a valid payment date.');
   const normalizedUtr = input.utrNumber?.trim().toUpperCase();
+  if (!normalizedUtr || !/^[A-Z0-9-]{6,80}$/.test(normalizedUtr))
+    throw new AuthError(400, 'INVALID_SALARY_REFERENCE', 'Enter a valid UTR or payment reference.');
   const normalizedUpi = input.upiId?.trim().toLowerCase();
   const paymentType = input.paymentType ?? 'SALARY';
   try {
     return await transaction(async (session) => {
       const payment = await SalaryPaymentModel.findById(salaryId).session(session);
-      if (!payment || (payment.status !== 'PENDING' && paymentType !== 'ADVANCE'))
+      if (!payment || payment.status !== 'PENDING')
         throw new AuthError(
           409,
           'SALARY_NOT_PENDING',
           'Salary is not pending or has already been fully paid.',
+        );
+      await lockEmployeeSalaryCycle(payment.employeeId, session);
+      if (
+        await SalaryPaymentModel.exists({
+          $or: [{ utrNumber: normalizedUtr }, { 'paymentEntries.utrNumber': normalizedUtr }],
+        }).session(session)
+      )
+        throw new AuthError(
+          409,
+          'SALARY_REFERENCE_EXISTS',
+          'That UTR or payment reference has already been recorded.',
         );
       if (paymentType === 'ADVANCE') {
         const laterCycle = await SalaryPaymentModel.findOne({

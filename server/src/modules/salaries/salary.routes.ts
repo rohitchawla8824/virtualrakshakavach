@@ -66,7 +66,7 @@ salaryRouter.get(
 salaryRouter.get(
   '/employees/:employeeId',
   requireRole('ADMIN'),
-  validateRequest({ params: employeeIdParams }),
+  validateRequest({ params: employeeIdParams, query: monthQuery }),
   adminEmployeeSalaryController,
 );
 salaryRouter.put(

@@ -28,6 +28,12 @@ const employee: AuthContext = {
   employeeId: '665f00000000000000000002',
   permissions: [],
 };
+const admin: AuthContext = {
+  userId: '665f00000000000000000009',
+  sessionId: 'sub-admin-test',
+  role: 'ADMIN',
+  permissions: [],
+};
 const customerProfileId = '665f00000000000000000011';
 const customerSession: AuthContext = {
   userId: '665f00000000000000000010',
@@ -92,6 +98,23 @@ describe('subscription rules', () => {
       ),
     ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
     expect(find).not.toHaveBeenCalled();
+  });
+
+  it('rejects a second active or upcoming subscription for the same customer', async () => {
+    vi.spyOn(CustomerModel, 'findOne').mockReturnValue(chain({ _id: customerProfileId }) as never);
+    vi.spyOn(SubscriptionModel, 'exists').mockResolvedValue({ _id: 'existing' } as never);
+    const create = vi.spyOn(SubscriptionModel, 'create');
+    await expect(
+      assignSubscription(
+        {
+          customerId: customerProfileId,
+          planId: '665f00000000000000000012',
+          startsAt: '2026-12-10T00:00:00.000Z',
+        },
+        admin,
+      ),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'ACTIVE_SUBSCRIPTION_EXISTS' });
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('adds exact custom days and rejects invalid durations', () => {

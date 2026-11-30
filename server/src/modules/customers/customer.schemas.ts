@@ -36,6 +36,8 @@ export const createCustomerSchema = z
       .min(6, 'Password must be between 6 and 12 characters.')
       .max(12, 'Password must be between 6 and 12 characters.')
       .optional(),
+    subscriptionPlanId: objectId,
+    subscriptionStartsAt: z.iso.datetime({ offset: true }),
     installationChargePaise: z.number().int().safe().min(0).optional(),
     assignedEmployeeIds: z.array(objectId).max(50).optional(),
     primaryEmployeeId: objectId.optional(),

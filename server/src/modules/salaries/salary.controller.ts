@@ -29,14 +29,15 @@ export const salaryOverviewController: RequestHandler = async (req, res) =>
 export const salaryPaymentsController: RequestHandler = async (req, res) =>
   res.json({ items: await listSalaryPayments(req.query as never) });
 export const adminEmployeeSalaryController: RequestHandler = async (req, res) =>
-  res.json(await getAdminEmployeeSalary(String(req.params.employeeId)));
+  res.json(
+    await getAdminEmployeeSalary(
+      String(req.params.employeeId),
+      typeof req.query.month === 'string' ? req.query.month : undefined,
+    ),
+  );
 export const setEmployeeSalaryController: RequestHandler = async (req, res) =>
   res.json({
-    salary: await setEmployeeMonthlySalary(
-      String(req.params.employeeId),
-      req.body.monthlySalaryPaise,
-      auth(req).userId,
-    ),
+    salary: await setEmployeeMonthlySalary(String(req.params.employeeId), req.body, auth(req)),
   });
 export const adminBankDetailsController: RequestHandler = async (req, res) =>
   res.json({
@@ -56,16 +57,11 @@ export const adminEmployeeUpiIdController: RequestHandler = async (req, res) =>
   });
 export const prepareSalaryController: RequestHandler = async (req, res) =>
   res.status(201).json({
-    payment: await prepareSalaryPayment(
-      String(req.params.employeeId),
-      req.body.month,
-      req.body.amountPaise,
-      auth(req).userId,
-    ),
+    payment: await prepareSalaryPayment(String(req.params.employeeId), req.body.month, auth(req)),
   });
 export const confirmSalaryController: RequestHandler = async (req, res) =>
   res.json({
-    payment: await confirmSalaryPayment(String(req.params.salaryId), req.body, auth(req).userId),
+    payment: await confirmSalaryPayment(String(req.params.salaryId), req.body, auth(req)),
   });
 export const mySalaryController: RequestHandler = async (req, res) =>
   res.json(await getMySalary(auth(req)));

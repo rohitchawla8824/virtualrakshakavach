@@ -42,10 +42,10 @@ export const assignSubscription = (input: {
       startsAt: new Date(`${input.startsAt}T12:00:00+05:30`).toISOString(),
     }),
   });
-export const renewSubscription = (id: string) =>
+export const renewSubscription = (id: string, input: { planId?: string } = {}) =>
   authenticatedApiRequest(`/subscriptions/${id}/renew`, {
     method: 'POST',
-    body: JSON.stringify({ renewalKey: crypto.randomUUID() }),
+    body: JSON.stringify({ renewalKey: crypto.randomUUID(), ...input }),
   });
 export const cancelSubscription = (id: string) =>
   authenticatedApiRequest(`/subscriptions/${id}/cancel`, {

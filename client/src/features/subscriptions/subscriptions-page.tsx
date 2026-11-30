@@ -44,6 +44,8 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
   const [showAssign, setShowAssign] = useState(false);
   const [duration, setDuration] = useState('MONTHLY');
   const [history, setHistory] = useState<Subscription | null>(null);
+  const [renewing, setRenewing] = useState<Subscription | null>(null);
+  const [renewPlanId, setRenewPlanId] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [planId, setPlanId] = useState('');
   const [startsAt, setStartsAt] = useState(new Date().toISOString().slice(0, 10));
@@ -96,10 +98,12 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     onError: (e) => show(e instanceof Error ? e.message : 'Could not cancel.', 'error'),
   });
   const renewMutation = useMutation({
-    mutationFn: renewSubscription,
+    mutationFn: ({ id, planId }: { id: string; planId?: string }) =>
+      renewSubscription(id, { planId }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['subscriptions'] });
-      show('Renewal period and invoice created.', 'success');
+      setRenewing(null);
+      show('Next subscription period and unpaid invoice created.', 'success');
     },
     onError: (e) => show(e instanceof Error ? e.message : 'Could not renew.', 'error'),
   });
@@ -244,11 +248,11 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                               variant="ghost"
                               className="min-h-8 px-2"
                               onClick={() => {
-                                if (window.confirm('Create a new renewal period and invoice?'))
-                                  renewMutation.mutate(sub.id);
+                                setRenewPlanId(typeof sub.planId === 'object' ? sub.planId.id : '');
+                                setRenewing(sub);
                               }}
                             >
-                              Renew
+                              Renew / change plan
                             </Button>
                           )}
                           {canAssign && ['ACTIVE', 'UPCOMING'].includes(sub.status) && (
@@ -316,6 +320,42 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                 <Button disabled={planMutation.isPending}>Save plan</Button>
               </div>
             </form>
+          </Panel>
+        </div>
+      )}
+      {renewing && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
+          <Panel className="w-full max-w-lg p-6">
+            <h2 className="text-xl font-bold">Renew or change plan</h2>
+            <p className="mt-2 text-sm text-slate-500">
+              The new period starts when the current period ends (or today if it has expired). A new
+              unpaid invoice will be generated; no payment is marked successful.
+            </p>
+            <label className="mt-4 block text-sm font-medium">
+              Next subscription plan
+              <select
+                className="field mt-1 w-full rounded-xl border p-2.5"
+                value={renewPlanId}
+                onChange={(event) => setRenewPlanId(event.target.value)}
+              >
+                {(plansQuery.data?.items ?? []).map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {plan.name} · {inr(plan.pricePaise)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setRenewing(null)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={!renewPlanId || renewMutation.isPending}
+                onClick={() => renewMutation.mutate({ id: renewing.id, planId: renewPlanId })}
+              >
+                {renewMutation.isPending ? 'Saving…' : 'Save next period'}
+              </Button>
+            </div>
           </Panel>
         </div>
       )}
@@ -402,6 +442,53 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                   <p className="text-xs text-slate-500">
                     {event.occurredAt ? indiaDate(String(event.occurredAt)) : ''}
                   </p>
+                  {typeof event.metadata === 'object' &&
+                    event.metadata !== null &&
+                    (() => {
+                      const metadata = event.metadata as Record<string, unknown>;
+                      const rows = [
+                        ['Previous plan', metadata.previousPlanName],
+                        ['New plan', metadata.newPlanName],
+                        [
+                          'Previous amount',
+                          typeof metadata.previousAmountPaise === 'number'
+                            ? inr(metadata.previousAmountPaise)
+                            : undefined,
+                        ],
+                        [
+                          'New amount',
+                          typeof metadata.newAmountPaise === 'number'
+                            ? inr(metadata.newAmountPaise)
+                            : undefined,
+                        ],
+                        [
+                          'Period start',
+                          metadata.startsAt ? indiaDate(String(metadata.startsAt)) : undefined,
+                        ],
+                        [
+                          'Period end',
+                          metadata.endsAt ? indiaDate(String(metadata.endsAt)) : undefined,
+                        ],
+                        [
+                          'Changed by',
+                          metadata.changedByRole === 'EMPLOYEE'
+                            ? `Employee${metadata.changedByEmployeeId ? ` · ${String(metadata.changedByEmployeeId)}` : ''}`
+                            : metadata.changedByRole === 'ADMIN'
+                              ? 'Admin'
+                              : undefined,
+                        ],
+                      ].filter((row): row is [string, string] => typeof row[1] === 'string');
+                      return rows.length ? (
+                        <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                          {rows.map(([label, value]) => (
+                            <div key={label}>
+                              <dt className="text-slate-500">{label}</dt>
+                              <dd className="font-medium text-slate-700">{value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      ) : null;
+                    })()}
                 </div>
               ))
             )}

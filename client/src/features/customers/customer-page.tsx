@@ -44,6 +44,7 @@ import {
   type CustomerAccountActivation,
   type EmployeeOption,
 } from './customer-api';
+import { fetchPlans, type Plan } from '@/features/subscriptions/subscription-api';
 
 type WorkspaceRole = 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER';
 type CustomerFormValues = {
@@ -54,6 +55,8 @@ type CustomerFormValues = {
   phone: string;
   password?: string;
   confirmPassword?: string;
+  subscriptionPlanId: string;
+  subscriptionStartsAt: string;
   installationChargePaise?: number;
   assignedEmployeeIds: string[];
   primaryEmployeeId: string;
@@ -83,6 +86,23 @@ function rupeesToPaise(value: string) {
   const paise = BigInt(rupees) * 100n + BigInt(decimal.padEnd(2, '0'));
   if (paise > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Installation charge is too large.');
   return Number(paise);
+}
+
+function calculatePlanEnd(startDate: string, plan: Plan) {
+  const date = new Date(`${startDate}T12:00:00Z`);
+  if (plan.duration === 'CUSTOM')
+    date.setUTCDate(date.getUTCDate() + (plan.customDurationDays ?? 0));
+  else {
+    const months = { MONTHLY: 1, QUARTERLY: 3, HALF_YEARLY: 6, YEARLY: 12 }[plan.duration];
+    const day = date.getUTCDate();
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() + months);
+    const lastDay = new Date(
+      Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0),
+    ).getUTCDate();
+    date.setUTCDate(Math.min(day, lastDay));
+  }
+  return date;
 }
 
 const formatDate = (value: unknown) => {
@@ -131,6 +151,10 @@ function CustomerEditor({
   const [phone, setPhone] = useState(customer?.phone ?? '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [subscriptionPlanId, setSubscriptionPlanId] = useState('');
+  const [subscriptionStartsAt, setSubscriptionStartsAt] = useState(
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
+  );
   const [installationCharge, setInstallationCharge] = useState(
     moneyInput(customer?.installationChargePaise ?? 0),
   );
@@ -148,6 +172,12 @@ function CustomerEditor({
     queryFn: fetchAssignableEmployees,
     enabled: isAdmin,
   });
+  const plans = useQuery({
+    queryKey: ['subscription-plans'],
+    queryFn: fetchPlans,
+    enabled: isCreate,
+  });
+  const selectedPlan = plans.data?.items.find((plan) => plan.id === subscriptionPlanId);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -172,6 +202,8 @@ function CustomerEditor({
           email,
           phone,
           ...(isCreate && isAdmin ? { password, confirmPassword } : {}),
+          subscriptionPlanId,
+          subscriptionStartsAt: new Date(`${subscriptionStartsAt}T12:00:00+05:30`).toISOString(),
           ...(installationChargeEditable
             ? { installationChargePaise: rupeesToPaise(installationCharge) }
             : {}),
@@ -325,6 +357,93 @@ function CustomerEditor({
             />
           )}
         </div>
+        {isCreate && (
+          <section
+            className="mt-5 rounded-xl border border-slate-200 p-4"
+            aria-labelledby="customer-subscription-title"
+          >
+            <h3 id="customer-subscription-title" className="text-sm font-semibold text-slate-800">
+              Subscription details
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Select an active plan. An unpaid invoice is generated for the plan amount.
+            </p>
+            {plans.isLoading ? (
+              <Skeleton className="mt-3 h-11" />
+            ) : plans.isError ? (
+              <div className="mt-3 flex items-center justify-between gap-2 text-sm text-danger">
+                <span>Subscription plans could not be loaded.</span>
+                <Button type="button" variant="secondary" onClick={() => void plans.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            ) : !plans.data?.items.length ? (
+              <p role="alert" className="mt-3 text-sm text-danger">
+                No active subscription plans are available. Create a plan before adding a customer.
+              </p>
+            ) : (
+              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                <label className="block space-y-1.5 text-sm font-medium text-slate-700">
+                  Subscription plan
+                  <select
+                    required
+                    value={subscriptionPlanId}
+                    onChange={(event) => setSubscriptionPlanId(event.target.value)}
+                    className="field w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm"
+                  >
+                    <option value="">Choose a plan</option>
+                    {plans.data.items.map((plan: Plan) => (
+                      <option key={plan.id} value={plan.id}>
+                        {plan.name} ·{' '}
+                        {plan.duration === 'CUSTOM'
+                          ? `${plan.customDurationDays} days`
+                          : plan.duration.replaceAll('_', ' ').toLowerCase()}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Field
+                  label="Subscription amount (₹)"
+                  value={selectedPlan ? formatRupees(selectedPlan.pricePaise) : ''}
+                  readOnly
+                  placeholder="Set by selected plan"
+                />
+                <Field
+                  label="Subscription start date"
+                  type="date"
+                  value={subscriptionStartsAt}
+                  onChange={(event) => setSubscriptionStartsAt(event.target.value)}
+                  required
+                />
+                <Field
+                  label="Subscription end date"
+                  value={
+                    selectedPlan
+                      ? new Intl.DateTimeFormat('en-IN', {
+                          dateStyle: 'medium',
+                          timeZone: 'Asia/Kolkata',
+                        }).format(calculatePlanEnd(subscriptionStartsAt, selectedPlan))
+                      : ''
+                  }
+                  readOnly
+                  placeholder="Calculated from plan duration"
+                />
+                <div className="sm:col-span-2">
+                  <p className="text-xs text-slate-500">
+                    Initial status:{' '}
+                    {subscriptionStartsAt &&
+                    new Date(`${subscriptionStartsAt}T23:59:59+05:30`) < new Date()
+                      ? 'Expired'
+                      : subscriptionStartsAt > new Date().toISOString().slice(0, 10)
+                        ? 'Upcoming'
+                        : 'Active'}
+                    . Payment remains unpaid until recorded through Finance.
+                  </p>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
         {isAdmin && (
           <div className="mt-5 rounded-xl border border-slate-200 p-4">
             <h3 className="text-sm font-semibold text-slate-800">Employee assignments</h3>
@@ -423,7 +542,10 @@ function CustomerEditor({
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button
+            type="submit"
+            disabled={saving || (isCreate && (!selectedPlan || plans.isLoading || plans.isError))}
+          >
             {saving ? 'Saving…' : isCreate ? 'Create customer' : 'Save changes'}
           </Button>
         </div>
@@ -471,7 +593,7 @@ function RecordList({
                 ? String(record.invoiceNumber ?? 'Invoice')
                 : kind === 'payments'
                   ? String(record.method ?? 'Payment')
-                  : String(plan?.name ?? 'Subscription');
+                  : String(record.planNameSnapshot ?? plan?.name ?? 'Subscription');
             const date =
               kind === 'subscriptions'
                 ? `${formatDate(record.startsAt)} – ${formatDate(record.endsAt)}`
@@ -482,7 +604,7 @@ function RecordList({
                 ? record.totalPaise
                 : kind === 'payments'
                   ? record.amountPaise
-                  : plan?.pricePaise;
+                  : (record.amountPaise ?? plan?.pricePaise);
             return (
               <tr key={id}>
                 <td className="px-4 py-3 font-semibold text-slate-800">{title}</td>
@@ -529,7 +651,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:read') === true);
   const canCreateCustomers =
     role === 'ADMIN' ||
-    (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:create') === true);
+    (role === 'EMPLOYEE' &&
+      session.data?.permissions?.includes('customers:create') === true &&
+      session.data?.permissions?.includes('subscriptions:assign') === true);
   const canUpdateCustomer =
     role === 'ADMIN' ||
     (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:update') === true);
@@ -625,6 +749,8 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     if (!customer) {
       const created = await createCustomer({
         displayName: values.displayName,
+        subscriptionPlanId: values.subscriptionPlanId,
+        subscriptionStartsAt: values.subscriptionStartsAt,
         ...(values.password ? { password: values.password } : {}),
         ...(values.email.trim() ? { email: values.email.trim() } : {}),
         ...(values.shopName.trim() ? { shopName: values.shopName.trim() } : {}),
@@ -779,11 +905,12 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
               ) : list.data?.items.length ? (
                 <>
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[760px] text-left text-sm">
+                    <table className="w-full min-w-[950px] text-left text-sm">
                       <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                         <tr>
                           <th className="px-5 py-3">Customer</th>
                           <th className="px-5 py-3">Phone</th>
+                          <th className="px-5 py-3">Current subscription</th>
                           <th className="px-5 py-3">Assigned employees</th>
                           <th className="px-5 py-3">Status</th>
                           <th className="px-5 py-3 text-right">Action</th>
@@ -812,6 +939,24 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                               )}
                             </td>
                             <td className="px-5 py-4 text-slate-600">{customer.phone || '—'}</td>
+                            <td className="px-5 py-4 text-slate-600">
+                              {customer.currentSubscription ? (
+                                <>
+                                  <p className="font-medium text-slate-800">
+                                    {customer.currentSubscription.planName}
+                                  </p>
+                                  <p>
+                                    {formatRupees(customer.currentSubscription.amountPaise)} ·{' '}
+                                    {customer.currentSubscription.status}
+                                  </p>
+                                  <p className="text-xs">
+                                    Expires {formatDate(customer.currentSubscription.endsAt)}
+                                  </p>
+                                </>
+                              ) : (
+                                'No active subscription'
+                              )}
+                            </td>
                             <td className="px-5 py-4 text-slate-600">
                               {customer.assignedEmployeeIds?.length
                                 ? customer.assignedEmployeeIds.map(employeeName).join(', ')

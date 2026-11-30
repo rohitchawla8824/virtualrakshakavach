@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 import { AuthError } from '../auth/auth.errors.js';
 import type { AuthContext } from '../auth/auth.types.js';
-import { CustomerModel } from '../identity/identity.model.js';
+import { CustomerModel, EmployeeModel } from '../identity/identity.model.js';
 import { InvoiceModel } from '../finance/finance.model.js';
 import { PlanModel } from '../catalogue/catalogue.model.js';
 import { AuditLogModel } from '../operations/operations.model.js';
@@ -52,6 +52,15 @@ function formatPaise(amountPaise: number) {
   return `${new Intl.NumberFormat('en-IN').format(amount / 100n)}.${String(amount % 100n).padStart(2, '0')}`;
 }
 
+async function changedBy(auth: AuthContext) {
+  if (auth.role !== 'EMPLOYEE' || !auth.employeeId) return { changedByRole: auth.role };
+  const employee = await EmployeeModel.findById(auth.employeeId).select('employeeCode').lean();
+  return {
+    changedByRole: auth.role,
+    ...(employee?.employeeCode ? { changedByEmployeeId: employee.employeeCode } : {}),
+  };
+}
+
 async function customerAccess(
   customerId: string,
   auth: AuthContext,
@@ -92,7 +101,13 @@ async function event(
 }
 
 export async function listPlans(auth: AuthContext, q = '', status = 'ACTIVE', p = 1, limit = 20) {
-  permission(auth, 'subscriptions:read');
+  if (
+    auth.role === 'CUSTOMER' ||
+    (auth.role === 'EMPLOYEE' &&
+      !auth.permissions.includes('subscriptions:read') &&
+      !auth.permissions.includes('subscriptions:assign'))
+  )
+    throw deny();
   const filter: Record<string, unknown> = { status };
   if (q) filter.name = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
   const [items, total] = await Promise.all([
@@ -190,10 +205,13 @@ async function createPeriod(
     plan.duration as Duration,
     plan.customDurationDays ?? undefined,
   );
-  const status = period.startsAt > new Date() ? 'UPCOMING' : 'ACTIVE';
+  const now = new Date();
+  const status = period.endsAt < now ? 'EXPIRED' : period.startsAt > now ? 'UPCOMING' : 'ACTIVE';
   const subscription = await SubscriptionModel.create({
     customerId,
     planId,
+    planNameSnapshot: plan.name,
+    amountPaise: plan.pricePaise,
     startsAt: period.startsAt,
     endsAt: period.endsAt,
     status,
@@ -237,10 +255,15 @@ async function createPeriod(
     await SubscriptionModel.deleteOne({ _id: subscription._id });
     throw error;
   }
+  const actor = await changedBy(auth);
   await event(subscription._id, auth.userId, opts.previousId ? 'RENEWED' : 'ASSIGNED', {
     invoiceId: invoiceId.toString(),
+    newPlanId: String(plan._id),
+    newPlanName: plan.name,
+    newAmountPaise: plan.pricePaise,
     startsAt: period.startsAt,
     endsAt: period.endsAt,
+    ...actor,
     periodNumber: subscription.periodNumber,
   });
   const dueLabel = formatPaise(plan.pricePaise);
@@ -265,6 +288,30 @@ async function createPeriod(
   return subscription;
 }
 
+/** Create the required first subscription while a staff member creates a customer. */
+export async function assignInitialSubscription(
+  input: { customerId: string; planId: string; startsAt: string },
+  auth: AuthContext,
+) {
+  if (auth.role === 'CUSTOMER') throw deny();
+  permission(auth, 'subscriptions:assign');
+  await customerAccess(input.customerId, auth, 'subscriptions:assign');
+  const startsAt = new Date(input.startsAt);
+  if (!Number.isFinite(startsAt.getTime()))
+    throw new AuthError(400, 'INVALID_DATE', 'Provide a valid subscription start date.');
+  const existing = await SubscriptionModel.exists({
+    customerId: input.customerId,
+    status: { $in: ['ACTIVE', 'UPCOMING'] },
+  });
+  if (existing)
+    throw new AuthError(
+      409,
+      'ACTIVE_SUBSCRIPTION_EXISTS',
+      'This customer already has an active or upcoming subscription.',
+    );
+  return createPeriod(input.customerId, input.planId, startsAt, auth);
+}
+
 export async function assignSubscription(
   input: { customerId: string; planId: string; startsAt: string; invoiceDueAt?: string },
   auth: AuthContext,
@@ -275,6 +322,16 @@ export async function assignSubscription(
   const startsAt = new Date(input.startsAt);
   if (!Number.isFinite(startsAt.getTime()))
     throw new AuthError(400, 'INVALID_DATE', 'Provide a valid subscription start date.');
+  const existing = await SubscriptionModel.exists({
+    customerId: input.customerId,
+    status: { $in: ['ACTIVE', 'UPCOMING'] },
+  });
+  if (existing)
+    throw new AuthError(
+      409,
+      'ACTIVE_SUBSCRIPTION_EXISTS',
+      'This customer already has an active or upcoming subscription.',
+    );
   return createPeriod(input.customerId, input.planId, startsAt, auth, {
     invoiceDueAt: input.invoiceDueAt ? new Date(input.invoiceDueAt) : undefined,
   });
@@ -293,6 +350,16 @@ export async function renewSubscription(
   await customerAccess(ref(current.customerId), auth, 'subscriptions:assign');
   const existing = await SubscriptionModel.findOne({ renewalKey: input.renewalKey });
   if (existing) return existing;
+  const alreadyScheduled = await SubscriptionModel.exists({
+    previousSubscriptionId: current._id,
+    status: { $in: ['ACTIVE', 'UPCOMING'] },
+  });
+  if (alreadyScheduled)
+    throw new AuthError(
+      409,
+      'RENEWAL_ALREADY_SCHEDULED',
+      'A next subscription period is already scheduled for this customer.',
+    );
   const startsAt = input.startsAt
     ? new Date(input.startsAt)
     : new Date(Math.max(current.endsAt.getTime(), Date.now()));
@@ -317,9 +384,19 @@ export async function renewSubscription(
     }
     throw error;
   }
+  const actor = await changedBy(auth);
   await event(current._id, auth.userId, 'RENEWED', {
     nextSubscriptionId: next.id,
     renewalKey: input.renewalKey,
+    previousPlanId: ref(current.planId),
+    previousPlanName: current.planNameSnapshot,
+    previousAmountPaise: current.amountPaise,
+    newPlanId: ref(next.planId),
+    newPlanName: next.planNameSnapshot,
+    newAmountPaise: next.amountPaise,
+    startsAt: next.startsAt,
+    endsAt: next.endsAt,
+    ...actor,
   });
   return next;
 }
@@ -335,7 +412,15 @@ export async function cancelSubscription(subscriptionId: string, auth: AuthConte
     const before = subscription.status;
     subscription.status = 'CANCELLED';
     await subscription.save();
-    await event(subscription._id, auth.userId, 'CANCELLED', { previousStatus: before });
+    const actor = await changedBy(auth);
+    await event(subscription._id, auth.userId, 'CANCELLED', {
+      previousStatus: before,
+      previousPlanName: subscription.planNameSnapshot,
+      previousAmountPaise: subscription.amountPaise,
+      startsAt: subscription.startsAt,
+      endsAt: subscription.endsAt,
+      ...actor,
+    });
   }
   return subscription;
 }

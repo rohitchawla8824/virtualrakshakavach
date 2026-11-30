@@ -5,6 +5,8 @@ import { BackButton } from '@/components/ui/back-button';
 import { Badge, Button, EmptyState, Field, Panel, Skeleton } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
 import { authenticatedApiDownload, authenticatedApiRequest } from '@/features/auth/auth-api';
+import { SalaryChangeHistory } from './salary-change-history';
+import { formatSalaryDate, type SalaryCompensation } from './salary-compensation';
 
 type SalaryPayment = {
   id: string;
@@ -34,9 +36,15 @@ type SalaryPayment = {
     receiptNumber: string;
   }>;
 };
-type SalaryResponse = {
+type SalaryResponse = SalaryCompensation & {
   employeeName: string;
-  monthlySalaryPaise: number | null;
+  pendingSalaryPaise: number;
+  currentMonth: null | {
+    month: string;
+    amountPaise: number;
+    remainingPaise: number;
+    status: 'PAID' | 'PENDING' | 'UNPREPARED';
+  };
   upiDetails: null | { upiId: string; updatedAt?: string };
   bankDetails: null | {
     accountHolderName: string;
@@ -68,6 +76,7 @@ async function downloadReceipt(id: string, entryId?: string) {
 
 export function EmployeeSalaryPage() {
   const { show } = useToasts();
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'pending'>('all');
   const salary = useQuery({
     queryKey: ['employee-salary'],
     queryFn: () => authenticatedApiRequest<SalaryResponse>('/salary/me'),
@@ -79,6 +88,13 @@ export function EmployeeSalaryPage() {
         Salary details could not be loaded. Refresh and try again.
       </Panel>
     );
+  const { currentMonth, payments } = salary.data;
+  const visiblePayments = payments.filter((payment) => {
+    if (paymentFilter === 'paid')
+      return payment.status === 'PAID' || payment.paymentEntries.length > 0;
+    if (paymentFilter === 'pending') return payment.status === 'PENDING';
+    return true;
+  });
   return (
     <main className="space-y-6">
       <BackButton fallbackTo="/employee" />
@@ -91,26 +107,55 @@ export function EmployeeSalaryPage() {
           Salary and payment history for {salary.data.employeeName}.
         </p>
       </header>
-      <section className="grid gap-4 sm:grid-cols-2">
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Panel className="p-5">
-          <p className="text-sm text-slate-500">Monthly salary</p>
+          <p className="text-sm text-slate-500">Current monthly salary</p>
           <p className="mt-2 text-3xl font-bold text-slate-900">
             {salary.data.monthlySalaryPaise === null
               ? 'Not set'
               : money(salary.data.monthlySalaryPaise)}
           </p>
-        </Panel>
-        <Panel className="p-5">
-          <p className="text-sm text-slate-500">Paid salary records</p>
-          <p className="mt-2 text-3xl font-bold text-slate-900">
-            {salary.data.payments.reduce(
-              (count, payment) =>
-                count + (payment.paymentEntries.length || (payment.status === 'PAID' ? 1 : 0)),
-              0,
-            )}
+          {salary.data.effectiveDate && (
+            <p className="mt-2 text-sm">Effective {formatSalaryDate(salary.data.effectiveDate)}</p>
+          )}
+          <p className="mt-1 text-sm">
+            Previous salary{' '}
+            {salary.data.previousSalaryPaise === null
+              ? '—'
+              : money(salary.data.previousSalaryPaise)}
           </p>
         </Panel>
+        <Panel className="p-5">
+          <p className="text-sm text-slate-500">Pending salary</p>
+          <p className="mt-2 text-3xl font-bold text-slate-900">
+            {money(salary.data.pendingSalaryPaise)}
+          </p>
+        </Panel>
+        <Panel className="p-5">
+          <p className="text-sm text-slate-500">This month’s payment status</p>
+          {currentMonth ? (
+            <>
+              <p className="mt-2 font-semibold">
+                {currentMonth.month} ·{' '}
+                {currentMonth.status === 'PAID'
+                  ? 'Paid'
+                  : currentMonth.status === 'UNPREPARED'
+                    ? 'Awaiting preparation'
+                    : currentMonth.remainingPaise < currentMonth.amountPaise
+                      ? 'Partially paid'
+                      : 'Pending'}
+              </p>
+              <p className="mt-1 text-sm">
+                Salary {money(currentMonth.amountPaise)} · Remaining{' '}
+                {money(currentMonth.remainingPaise)}
+              </p>
+            </>
+          ) : (
+            <p className="mt-2 text-sm">No salary for this month.</p>
+          )}
+        </Panel>
       </section>
+      <SalaryChangeHistory changes={salary.data.salaryChanges} money={money} />
       <Panel className="border-cyan-200 bg-cyan-50/60 p-4 text-sm text-cyan-950">
         Salary is earned during each calendar month and normally settled by the 1st of the following
         month. Recorded advances are adjusted against a later salary balance and remain visible in
@@ -119,13 +164,22 @@ export function EmployeeSalaryPage() {
       <Panel className="overflow-hidden">
         <div className="border-b border-slate-100 p-5">
           <h2 className="font-bold">Salary payment history</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Only confirmed salary transfers are marked Paid.
-          </p>
+          <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            Show payments
+            <select
+              className="rounded-lg border border-slate-200 bg-white p-2"
+              value={paymentFilter}
+              onChange={(event) => setPaymentFilter(event.target.value as typeof paymentFilter)}
+            >
+              <option value="all">All months</option>
+              <option value="paid">Paid history</option>
+              <option value="pending">Pending months</option>
+            </select>
+          </label>
         </div>
-        {salary.data.payments.length ? (
+        {visiblePayments.length ? (
           <div className="divide-y divide-slate-100">
-            {salary.data.payments.map((payment) => (
+            {visiblePayments.map((payment) => (
               <div
                 key={payment.id}
                 className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
@@ -211,8 +265,8 @@ export function EmployeeSalaryPage() {
           </div>
         ) : (
           <EmptyState
-            title="No salary history yet"
-            description="Confirmed salary payments will appear here."
+            title="No matching salary records"
+            description="Monthly records appear here after Admin prepares them."
           />
         )}
       </Panel>

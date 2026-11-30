@@ -53,7 +53,22 @@ body {
   margin: 0;
 }
 .authenticated-layout {
+  --authenticated-watermark-offset: 0px;
   isolation: isolate;
+}
+.authenticated-layout::before,
+.authenticated-layout .app-surface::before {
+  position: fixed;
+  top: 50%;
+  left: calc(50% + var(--authenticated-watermark-offset));
+  z-index: -1;
+  width: clamp(280px, 24vw, 360px);
+  aspect-ratio: 584 / 765;
+  transform: translate(-50%, -50%);
+  background: url('/virtuallogo-transparent.png') center / contain no-repeat;
+  content: '';
+  opacity: 0.055;
+  pointer-events: none;
 }
 .authenticated-layout .app-surface {
   isolation: isolate;

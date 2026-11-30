@@ -16,6 +16,14 @@ export type CustomerRecord = {
   assignedEmployeeIds?: (EmployeeOption | string)[];
   primaryEmployeeId?: EmployeeOption | string | null;
   createdAt?: string;
+  currentSubscription?: {
+    id: string;
+    planName: string;
+    amountPaise: number;
+    startsAt: string;
+    endsAt: string;
+    status: 'ACTIVE' | 'UPCOMING' | 'EXPIRED' | 'CANCELLED';
+  } | null;
 };
 export type CustomerPage = {
   items: CustomerRecord[];
@@ -98,6 +106,8 @@ export function createCustomer(input: {
   email?: string;
   phone?: string;
   password?: string;
+  subscriptionPlanId: string;
+  subscriptionStartsAt: string;
   installationChargePaise?: number;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;

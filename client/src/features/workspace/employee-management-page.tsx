@@ -15,6 +15,8 @@ import { useToasts } from '@/components/ui/use-toasts';
 import { authenticatedApiRequest } from '@/features/auth/auth-api';
 import { hasValidPasswordLength, PASSWORD_LENGTH_ERROR } from '@/features/auth/password-validation';
 import { authenticatedApiDownload } from '@/features/auth/auth-api';
+import { SalaryChangeHistory } from '@/features/salaries/salary-change-history';
+import { formatSalaryDate, type SalaryCompensation } from '@/features/salaries/salary-compensation';
 
 const permissions = [
   ['dashboard:read', 'View dashboard'],
@@ -76,9 +78,9 @@ type SalaryPayment = {
     receiptNumber: string;
   }>;
 };
-type SalaryDetails = {
+type SalaryDetails = SalaryCompensation & {
   employee: { id: string; displayName: string };
-  monthlySalaryPaise: number | null;
+  applicableSalaryPaise: number | null;
   upiDetails: null | { upiId: string; updatedAt?: string };
   bankDetails: null | {
     accountHolderName: string;
@@ -291,7 +293,7 @@ export function EmployeeManagementPage() {
                     variant="secondary"
                     onClick={() => setSalaryEmployee(employee)}
                   >
-                    <Banknote size={15} /> Salary details
+                    <Banknote size={15} /> Set salary
                   </Button>
                   <Button
                     className="w-full sm:w-auto"
@@ -479,7 +481,6 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
   }).format(now);
   const [salaryText, setSalaryText] = useState<string | null>(null);
   const [month, setMonth] = useState(monthNow);
-  const [amount, setAmount] = useState('');
   const [paidNow, setPaidNow] = useState('');
   const [paymentType, setPaymentType] = useState<'SALARY' | 'ADVANCE'>('SALARY');
   const [paymentDate, setPaymentDate] = useState(
@@ -490,6 +491,8 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
       day: '2-digit',
     }).format(now),
   );
+  const [effectiveDate, setEffectiveDate] = useState(paymentDate);
+  const [salaryReason, setSalaryReason] = useState('');
   const [utr, setUtr] = useState('');
   const [upiId, setUpiId] = useState('');
   const [adminUpiId, setAdminUpiId] = useState<string | null>(null);
@@ -503,8 +506,10 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
   const [branch, setBranch] = useState('');
   const [error, setError] = useState('');
   const detail = useQuery({
-    queryKey: ['admin-employee-salary', employee.id],
-    queryFn: () => authenticatedApiRequest<SalaryDetails>(`/salary/employees/${employee.id}`),
+    queryKey: ['admin-employee-salary', employee.id, month],
+    queryFn: () =>
+      authenticatedApiRequest<SalaryDetails>(`/salary/employees/${employee.id}?month=${month}`),
+    placeholderData: (previous) => previous,
   });
   const refresh = async () => {
     await Promise.all([
@@ -520,10 +525,16 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
       if (!amountPaise) throw new Error('Enter a valid positive salary amount.');
       return authenticatedApiRequest(`/salary/employees/${employee.id}/monthly-salary`, {
         method: 'PUT',
-        body: JSON.stringify({ monthlySalaryPaise: amountPaise }),
+        body: JSON.stringify({
+          monthlySalaryPaise: amountPaise,
+          effectiveDate,
+          reason: salaryReason.trim() || undefined,
+        }),
       });
     },
     onSuccess: async () => {
+      setSalaryText(null);
+      setSalaryReason('');
       await refresh();
       show('Monthly salary saved.', 'success');
     },
@@ -531,18 +542,15 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
   });
   const prepare = useMutation({
     mutationFn: () => {
-      const amountPaise = amount ? rupeesToPaise(amount) : undefined;
-      if (amount && !amountPaise) throw new Error('Enter a valid positive payment amount.');
       return authenticatedApiRequest(`/salary/employees/${employee.id}/payments`, {
         method: 'POST',
-        body: JSON.stringify({ month, ...(amountPaise ? { amountPaise } : {}) }),
+        body: JSON.stringify({ month }),
       });
     },
     onSuccess: async () => {
       setError('');
-      setAmount('');
       await refresh();
-      show('Pending salary record created.', 'success');
+      show('Monthly salary record created.', 'success');
     },
     onError: (e) =>
       setError(e instanceof Error ? e.message : 'Payment record could not be created.'),
@@ -602,7 +610,7 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
           paymentDate,
           paymentMethod,
           ...(paymentMethod === 'UPI' ? { upiId } : {}),
-          ...(paymentMethod !== 'CASH' ? { utrNumber: utr } : {}),
+          utrNumber: utr,
         }),
       }),
     onSuccess: async ({ payment }) => {
@@ -661,28 +669,51 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
         ) : (
           <>
             <Panel className="p-4">
-              <h3 className="font-semibold">Monthly salary</h3>
-              <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+              <h3 className="font-semibold">Current monthly salary</h3>
+              <p className="mt-1 text-sm">
+                {detail.data.monthlySalaryPaise === null
+                  ? 'Not set'
+                  : formatPaise(detail.data.monthlySalaryPaise)}
+                {detail.data.effectiveDate &&
+                  ` · Effective ${formatSalaryDate(detail.data.effectiveDate)}`}
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <Field
-                  label="Amount (₹)"
+                  label="New monthly salary (₹)"
                   type="number"
                   min="0.01"
                   step="0.01"
                   value={salaryText ?? paiseToRupees(detail.data.monthlySalaryPaise)}
                   onChange={(e) => setSalaryText(e.target.value)}
                 />
+                <Field
+                  label="Effective date"
+                  type="date"
+                  value={effectiveDate}
+                  onChange={(e) => setEffectiveDate(e.target.value)}
+                  required
+                />
+                <Field
+                  label="Change reason (optional)"
+                  value={salaryReason}
+                  onChange={(e) => setSalaryReason(e.target.value)}
+                  maxLength={300}
+                />
                 <Button
-                  className="self-end"
-                  disabled={saveSalary.isPending}
+                  className="self-end justify-self-start"
+                  disabled={saveSalary.isPending || !effectiveDate}
                   onClick={() => {
                     setError('');
                     saveSalary.mutate();
                   }}
                 >
-                  Save salary
+                  {detail.data.salaryChanges.length || detail.data.monthlySalaryPaise !== null
+                    ? 'Save salary change'
+                    : 'Create salary'}
                 </Button>
               </div>
             </Panel>
+            <SalaryChangeHistory changes={detail.data.salaryChanges} money={formatPaise} />
             <Panel className="p-4">
               <h3 className="font-semibold">
                 Bank details <span className="font-normal text-slate-500">(Admin only)</span>
@@ -806,26 +837,26 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
                   label="Salary month"
                   type="month"
                   value={month}
-                  onChange={(e) => setMonth(e.target.value)}
+                  onChange={(e) => {
+                    if (e.target.value) setMonth(e.target.value);
+                  }}
                 />
-                <Field
-                  label="Salary amount for month (₹)"
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  placeholder={
-                    detail.data.monthlySalaryPaise
-                      ? paiseToRupees(detail.data.monthlySalaryPaise)
-                      : 'Set monthly salary first'
-                  }
-                />
+                <div className="self-center text-sm">
+                  <p className="font-medium">Salary for selected month</p>
+                  <p>
+                    {detail.isPlaceholderData
+                      ? 'Loading…'
+                      : detail.data.applicableSalaryPaise === null
+                        ? 'No effective salary'
+                        : formatPaise(detail.data.applicableSalaryPaise)}
+                  </p>
+                </div>
                 <div className="flex items-end">
                   <Button
                     disabled={
                       prepare.isPending ||
-                      !detail.data.monthlySalaryPaise ||
+                      detail.isPlaceholderData ||
+                      detail.data.applicableSalaryPaise === null ||
                       Boolean(currentMonthRecord)
                     }
                     onClick={() => {
@@ -838,7 +869,7 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
                 </div>
               </div>
             </Panel>
-            {currentMonthRecord && (
+            {pending && !detail.isPlaceholderData && (
               <Panel className="border-amber-200 bg-amber-50/50 p-4">
                 <h3 className="font-semibold">Record a payment or advance</h3>
                 <p className="mt-1 text-sm text-slate-600">
@@ -910,18 +941,14 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
                       maxLength={120}
                     />
                   )}
-                  {paymentMethod !== 'CASH' && (
-                    <Field
-                      label={
-                        paymentMethod === 'UPI' ? 'UPI transaction reference / UTR' : 'UTR number'
-                      }
-                      value={utr}
-                      onChange={(e) => setUtr(e.target.value.toUpperCase())}
-                      maxLength={80}
-                      minLength={6}
-                      required
-                    />
-                  )}
+                  <Field
+                    label={paymentMethod === 'CASH' ? 'Cash payment reference' : 'UTR number'}
+                    value={utr}
+                    onChange={(e) => setUtr(e.target.value.toUpperCase())}
+                    maxLength={80}
+                    minLength={6}
+                    required
+                  />
                   <div className="flex items-end">
                     <Button
                       disabled={
@@ -929,7 +956,7 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
                         !paymentDate ||
                         (paymentType === 'SALARY' && !pendingBalance) ||
                         (paymentType === 'ADVANCE' && !paidNow.trim()) ||
-                        (paymentMethod !== 'CASH' && utr.trim().length < 6) ||
+                        !/^[A-Z0-9-]{6,80}$/.test(utr.trim()) ||
                         (paymentMethod === 'UPI' &&
                           (!detail.data.upiDetails?.upiId ||
                             upiId !== detail.data.upiDetails.upiId ||
@@ -957,7 +984,7 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
                           )
                         )
                           confirmPayment.mutate({
-                            id: currentMonthRecord.id,
+                            id: pending.id,
                             amountPaise,
                             paymentType,
                           });

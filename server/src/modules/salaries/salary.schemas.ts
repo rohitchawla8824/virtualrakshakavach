@@ -21,12 +21,15 @@ export const monthQuery = z
   })
   .strict();
 export const setSalaryBody = z
-  .object({ monthlySalaryPaise: z.number().int().safe().positive().max(100_000_000_000) })
+  .object({
+    monthlySalaryPaise: z.number().int().safe().positive().max(100_000_000_000),
+    effectiveDate: z.iso.date(),
+    reason: z.string().trim().max(300).optional(),
+  })
   .strict();
 export const prepareSalaryBody = z
   .object({
     month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
-    amountPaise: z.number().int().safe().positive().max(100_000_000_000).optional(),
   })
   .strict();
 export const confirmSalaryBody = z
@@ -41,17 +44,10 @@ export const confirmSalaryBody = z
       .trim()
       .min(6)
       .max(80)
-      .regex(/^[A-Za-z0-9-]+$/)
-      .optional(),
+      .regex(/^[A-Za-z0-9-]+$/),
   })
   .strict()
   .superRefine((value, context) => {
-    if (value.paymentMethod !== 'CASH' && !value.utrNumber)
-      context.addIssue({
-        code: 'custom',
-        path: ['utrNumber'],
-        message: 'A UTR/reference is required.',
-      });
     if (
       value.paymentMethod === 'UPI' &&
       (!value.upiId || !/^[\w.-]{2,}@[A-Za-z][A-Za-z0-9.-]{1,}$/.test(value.upiId))
@@ -111,5 +107,14 @@ export function currentSalaryMonth(now = new Date()) {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
     month: '2-digit',
+  }).format(now);
+}
+
+export function salaryBusinessDate(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
   }).format(now);
 }

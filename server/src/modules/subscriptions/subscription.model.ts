@@ -4,6 +4,8 @@ const subscriptionSchema = new Schema(
   {
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
     planId: { type: Schema.Types.ObjectId, ref: 'Plan', required: true },
+    planNameSnapshot: { type: String, trim: true, maxlength: 160 },
+    amountPaise: { type: Number, min: 0, validate: Number.isSafeInteger },
     invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice' },
     renewalKey: { type: String, trim: true, maxlength: 128 },
     previousSubscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription' },

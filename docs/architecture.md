@@ -99,6 +99,11 @@ Relationships are initial schema definitions and indexes, not finalized business
 - Payment allocation is a separate record: one payment may cover multiple invoices, and an invoice
   may receive multiple payments. Unallocated excess remains customer advance.
 - Subscription periods and renewal/cancellation events remain historical records.
+- Customer creation requires an active subscription plan and start date. The period and price are
+  calculated from the plan and snapshotted on the subscription; the existing subscription workflow
+  generates an unpaid invoice. Plan changes are scheduled as a linked next period, so historic
+  subscription and invoice snapshots remain intact. Employees need both customer-creation and
+  subscription-assignment permissions to create customers.
 - Audit and webhook-event IDs are unique where required to support traceability and deduplication.
 
 ## Financial and subscription invariants

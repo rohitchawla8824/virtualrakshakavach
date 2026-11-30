@@ -1,9 +1,27 @@
 import { model, Schema } from 'mongoose';
 
+const salaryChangeSchema = new Schema(
+  {
+    previousSalaryPaise: { type: Number, default: null },
+    monthlySalaryPaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+    effectiveDate: { type: String, required: true },
+    changedAt: { type: Date, required: true },
+    changedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    reason: { type: String, maxlength: 300 },
+  },
+  { _id: false },
+);
+
 const compensationSchema = new Schema(
   {
     employeeId: { type: Schema.Types.ObjectId, ref: 'Employee', required: true, unique: true },
     monthlySalaryPaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+    legacySalary: {
+      monthlySalaryPaise: Number,
+      effectiveDate: String,
+    },
+    salaryChanges: { type: [salaryChangeSchema], default: [] },
+    paymentRevision: Number,
   },
   { timestamps: true, versionKey: false },
 );
@@ -79,7 +97,14 @@ const salaryPaymentSchema = new Schema(
     employeeId: { type: Schema.Types.ObjectId, ref: 'Employee', required: true },
     employeeNameSnapshot: { type: String, required: true, maxlength: 160 },
     month: { type: String, required: true, match: /^\d{4}-(0[1-9]|1[0-2])$/ },
-    amountPaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+    amountPaise: {
+      type: Number,
+      required: true,
+      min: 1,
+      validate: Number.isSafeInteger,
+      immutable: true,
+    },
+    salaryEffectiveDate: { type: String, immutable: true },
     paidAmountPaise: {
       type: Number,
       required: true,

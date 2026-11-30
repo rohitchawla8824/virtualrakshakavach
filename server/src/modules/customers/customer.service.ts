@@ -13,7 +13,8 @@ import {
 } from '../identity/identity.model.js';
 import { AuditLogModel } from '../operations/operations.model.js';
 import { InvoiceModel, PaymentAllocationModel, PaymentModel } from '../finance/finance.model.js';
-import { SubscriptionModel } from '../subscriptions/subscription.model.js';
+import { SubscriptionEventModel, SubscriptionModel } from '../subscriptions/subscription.model.js';
+import { assignInitialSubscription } from '../subscriptions/subscription.service.js';
 
 type CustomerCreateInput = {
   displayName: string;
@@ -22,6 +23,8 @@ type CustomerCreateInput = {
   email?: string;
   phone?: string;
   password?: string;
+  subscriptionPlanId: string;
+  subscriptionStartsAt: string;
   installationChargePaise?: number;
   assignedEmployeeIds?: string[];
   primaryEmployeeId?: string;
@@ -249,11 +252,48 @@ export async function listCustomers(
       })
     : [];
   const billed = new Set(billedCustomerIds.map(String));
+  const subscriptions = customerIds.length
+    ? await SubscriptionModel.find({
+        customerId: { $in: customerIds },
+        status: { $in: ['ACTIVE', 'UPCOMING'] },
+      })
+        .populate('planId', 'name pricePaise')
+        .populate('invoiceId', 'totalPaise lines')
+        .sort({ status: 1, startsAt: -1 })
+        .lean()
+    : [];
+  const currentSubscriptionByCustomer = new Map<string, (typeof subscriptions)[number]>();
+  for (const subscription of subscriptions) {
+    const key = String(subscription.customerId);
+    if (!currentSubscriptionByCustomer.has(key))
+      currentSubscriptionByCustomer.set(key, subscription);
+  }
   return pageResult(
     items.map((item) => ({
       ...item,
       installationChargePaise: item.installationChargePaise ?? 0,
       installationChargeBilled: billed.has(String(item._id)),
+      currentSubscription: (() => {
+        const subscription = currentSubscriptionByCustomer.get(String(item._id));
+        if (!subscription) return null;
+        const plan = subscription.planId as unknown as { name?: string; pricePaise?: number };
+        const invoice = subscription.invoiceId as unknown as {
+          totalPaise?: number;
+          lines?: { nameSnapshot?: string }[];
+        };
+        return {
+          id: String(subscription._id),
+          planName:
+            subscription.planNameSnapshot ??
+            invoice?.lines?.[0]?.nameSnapshot ??
+            plan?.name ??
+            'Subscription',
+          amountPaise: subscription.amountPaise ?? invoice?.totalPaise ?? plan?.pricePaise ?? 0,
+          startsAt: subscription.startsAt,
+          endsAt: subscription.endsAt,
+          status: subscription.status,
+        };
+      })(),
     })),
     total,
     query.page,
@@ -267,11 +307,41 @@ export async function getCustomer(customerId: string, auth: AuthContext) {
     getFinancialSummary(customer._id.toString()),
     installationChargeBilled(String(customer._id)),
   ]);
+  const currentSubscription = await SubscriptionModel.findOne({
+    customerId: customer._id,
+    status: { $in: ['ACTIVE', 'UPCOMING'] },
+  })
+    .populate('planId', 'name pricePaise')
+    .populate('invoiceId', 'totalPaise lines')
+    .sort({ status: 1, startsAt: -1 })
+    .lean();
+  const currentPlan = currentSubscription?.planId as unknown as
+    { name?: string; pricePaise?: number } | undefined;
+  const currentInvoice = currentSubscription?.invoiceId as unknown as
+    { totalPaise?: number; lines?: { nameSnapshot?: string }[] } | undefined;
   return {
     customer: {
       ...customer,
       installationChargePaise: customer.installationChargePaise ?? 0,
       installationChargeBilled: isInstallationChargeBilled,
+      currentSubscription: currentSubscription
+        ? {
+            id: String(currentSubscription._id),
+            planName:
+              currentSubscription.planNameSnapshot ??
+              currentInvoice?.lines?.[0]?.nameSnapshot ??
+              currentPlan?.name ??
+              'Subscription',
+            amountPaise:
+              currentSubscription.amountPaise ??
+              currentInvoice?.totalPaise ??
+              currentPlan?.pricePaise ??
+              0,
+            startsAt: currentSubscription.startsAt,
+            endsAt: currentSubscription.endsAt,
+            status: currentSubscription.status,
+          }
+        : null,
     },
     financialSummary,
   };
@@ -285,6 +355,7 @@ export async function getOwnCustomer(auth: AuthContext) {
 export async function createCustomer(input: CustomerCreateInput, auth: AuthContext) {
   if (auth.role === 'CUSTOMER') throw forbidden();
   if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:create');
+  if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'subscriptions:assign');
   if (auth.role === 'EMPLOYEE' && input.password) throw forbidden();
   const email = input.email?.trim().toLowerCase() || undefined;
   if (input.password && email && (await UserModel.exists({ email })))
@@ -352,6 +423,32 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
         installationChargePaise: input.installationChargePaise ?? 0,
       },
     });
+    try {
+      await assignInitialSubscription(
+        {
+          customerId: String(customerId),
+          planId: input.subscriptionPlanId,
+          startsAt: input.subscriptionStartsAt,
+        },
+        auth,
+      );
+    } catch (subscriptionError) {
+      // A failed initial subscription must not leave a customer profile that violates
+      // the required-subscription creation rule. Only this newly created profile is rolled back.
+      const createdSubscription = await SubscriptionModel.findOne({ customerId })
+        .select('_id invoiceId')
+        .lean();
+      if (createdSubscription) {
+        await Promise.all([
+          SubscriptionEventModel.deleteMany({ subscriptionId: createdSubscription._id }),
+          ...(createdSubscription.invoiceId
+            ? [InvoiceModel.deleteOne({ _id: createdSubscription.invoiceId, customerId })]
+            : []),
+          SubscriptionModel.deleteOne({ _id: createdSubscription._id }),
+        ]);
+      }
+      throw subscriptionError;
+    }
     return {
       customerId: allocatedCustomerNumber,
       email,
@@ -693,8 +790,11 @@ export async function listCustomerRecords(
   if (kind === 'subscriptions') {
     loadItems = () =>
       SubscriptionModel.find(filter)
-        .select('planId status startsAt endsAt gracePeriodDays createdAt updatedAt')
+        .select(
+          'planId planNameSnapshot amountPaise invoiceId status startsAt endsAt gracePeriodDays createdAt updatedAt',
+        )
         .populate('planId', 'name pricePaise currency')
+        .populate('invoiceId', 'totalPaise lines')
         .sort({ createdAt: -1, _id: -1 })
         .skip((query.page - 1) * query.limit)
         .limit(query.limit)

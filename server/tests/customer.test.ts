@@ -12,6 +12,8 @@ import {
 } from '../src/modules/identity/identity.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
 import { InvoiceModel } from '../src/modules/finance/finance.model.js';
+import { SubscriptionModel } from '../src/modules/subscriptions/subscription.model.js';
+import { assignInitialSubscription } from '../src/modules/subscriptions/subscription.service.js';
 import {
   requestCustomerPasswordReset,
   archiveCustomer,
@@ -40,6 +42,14 @@ vi.mock('../src/modules/auth/auth.service.js', async (importOriginal) => {
     requestEmailChange: vi.fn(),
   };
 });
+vi.mock('../src/modules/subscriptions/subscription.service.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../src/modules/subscriptions/subscription.service.js')>();
+  return {
+    ...actual,
+    assignInitialSubscription: vi.fn().mockResolvedValue({ id: 'new-subscription' }),
+  };
+});
 
 const admin: AuthContext = {
   userId: '665f00000000000000000001',
@@ -52,7 +62,11 @@ const employee: AuthContext = {
   employeeId: '665f00000000000000000003',
   sessionId: 'session-employee',
   role: 'EMPLOYEE',
-  permissions: ['customers:create', 'customers:read', 'customers:update'],
+  permissions: ['customers:create', 'customers:read', 'customers:update', 'subscriptions:assign'],
+};
+const requiredSubscription = {
+  subscriptionPlanId: '665f00000000000000000031',
+  subscriptionStartsAt: '2026-11-30T06:30:00.000Z',
 };
 
 function chain(value: unknown) {
@@ -76,6 +90,7 @@ describe('customer management service', () => {
     vi.spyOn(CustomerModel, 'find').mockReturnValue(query as never);
     vi.spyOn(CustomerModel, 'countDocuments').mockResolvedValue(0);
     vi.spyOn(InvoiceModel, 'distinct').mockResolvedValue([] as never);
+    vi.spyOn(SubscriptionModel, 'find').mockReturnValue(chain([]) as never);
 
     const result = await listCustomers(employee, {
       q: 'Asha',
@@ -165,11 +180,17 @@ describe('customer management service', () => {
 
     const [withoutEmail, withEmail] = await Promise.all([
       createCustomer(
-        { displayName: 'Asha Rao', password: 'Asha123', installationChargePaise: 0 },
+        {
+          ...requiredSubscription,
+          displayName: 'Asha Rao',
+          password: 'Asha123',
+          installationChargePaise: 0,
+        },
         admin,
       ),
       createCustomer(
         {
+          ...requiredSubscription,
           displayName: 'Asha Stores',
           email: 'asha@example.test',
           password: 'Store123',
@@ -217,6 +238,7 @@ describe('customer management service', () => {
         ?.installationChargePaise,
     ).toBe(50_000);
     expect(createUser).toHaveBeenCalledTimes(2);
+    expect(assignInitialSubscription).toHaveBeenCalledTimes(2);
     for (const [input] of createUser.mock.calls) {
       expect(input).toMatchObject({
         role: 'CUSTOMER',
@@ -232,11 +254,23 @@ describe('customer management service', () => {
     const restricted = { ...employee, permissions: ['customers:read'] };
     const createSpy = vi.spyOn(CustomerModel, 'create');
     await expect(
-      createCustomer({ displayName: 'Asha Rao', password: 'Asha123' }, restricted),
+      createCustomer(
+        { ...requiredSubscription, displayName: 'Asha Rao', password: 'Asha123' },
+        restricted,
+      ),
     ).rejects.toMatchObject({
       statusCode: 403,
       code: 'FORBIDDEN',
     });
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it('requires subscription assignment permission before an Employee creates a customer', async () => {
+    const restricted = { ...employee, permissions: ['customers:create'] };
+    const createSpy = vi.spyOn(CustomerModel, 'create');
+    await expect(
+      createCustomer({ ...requiredSubscription, displayName: 'Asha Rao' }, restricted),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
     expect(createSpy).not.toHaveBeenCalled();
   });
 
@@ -251,7 +285,10 @@ describe('customer management service', () => {
     } as never);
     vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
 
-    const result = await createCustomer({ displayName: 'Asha Rao' }, employee);
+    const result = await createCustomer(
+      { ...requiredSubscription, displayName: 'Asha Rao' },
+      employee,
+    );
 
     expect(createUser).not.toHaveBeenCalled();
     expect(result.delivery).toBe('NONE');
@@ -265,7 +302,10 @@ describe('customer management service', () => {
     const createSpy = vi.spyOn(UserModel, 'create');
     const profileSpy = vi.spyOn(CustomerModel, 'create');
     await expect(
-      createCustomer({ displayName: 'Asha Rao', password: 'Asha123' }, employee),
+      createCustomer(
+        { ...requiredSubscription, displayName: 'Asha Rao', password: 'Asha123' },
+        employee,
+      ),
     ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
     expect(createSpy).not.toHaveBeenCalled();
     expect(profileSpy).not.toHaveBeenCalled();
@@ -490,25 +530,42 @@ describe('customer API access boundaries', () => {
     expect(
       customerListQuerySchema.safeParse({ page: '0', limit: '500', unexpected: 'x' }).success,
     ).toBe(false);
+    expect(createCustomerSchema.safeParse({ displayName: 'Asha' }).success).toBe(false);
     expect(
       createCustomerSchema.safeParse({
+        ...requiredSubscription,
         displayName: 'Asha',
         email: 'not-an-email',
         password: 'Asha123',
       }).success,
     ).toBe(false);
     expect(
-      createCustomerSchema.safeParse({ displayName: 'Asha', password: 'Asha123' }).success,
+      createCustomerSchema.safeParse({
+        ...requiredSubscription,
+        displayName: 'Asha',
+        password: 'Asha123',
+      }).success,
     ).toBe(true);
-    expect(createCustomerSchema.safeParse({ displayName: 'Asha' }).success).toBe(true);
-    expect(createCustomerSchema.safeParse({ displayName: 'Asha', password: '12345' }).success).toBe(
-      false,
-    );
     expect(
-      createCustomerSchema.safeParse({ displayName: 'Asha', password: '1234567890123' }).success,
+      createCustomerSchema.safeParse({ ...requiredSubscription, displayName: 'Asha' }).success,
+    ).toBe(true);
+    expect(
+      createCustomerSchema.safeParse({
+        ...requiredSubscription,
+        displayName: 'Asha',
+        password: '12345',
+      }).success,
     ).toBe(false);
     expect(
       createCustomerSchema.safeParse({
+        ...requiredSubscription,
+        displayName: 'Asha',
+        password: '1234567890123',
+      }).success,
+    ).toBe(false);
+    expect(
+      createCustomerSchema.safeParse({
+        ...requiredSubscription,
         displayName: 'Asha',
         password: 'Asha123',
         installationChargePaise: 0,
@@ -516,6 +573,7 @@ describe('customer API access boundaries', () => {
     ).toBe(true);
     expect(
       createCustomerSchema.safeParse({
+        ...requiredSubscription,
         displayName: 'Asha',
         password: 'Asha123',
         installationChargePaise: -1,
@@ -523,6 +581,7 @@ describe('customer API access boundaries', () => {
     ).toBe(false);
     expect(
       createCustomerSchema.safeParse({
+        ...requiredSubscription,
         displayName: 'Asha',
         password: 'Asha123',
         email: 'asha@example.test',
@@ -530,6 +589,7 @@ describe('customer API access boundaries', () => {
     ).toBe(true);
     expect(
       createCustomerSchema.safeParse({
+        ...requiredSubscription,
         displayName: 'Asha',
         password: 'Asha123',
         shopName: 'Asha General Store',
@@ -538,6 +598,7 @@ describe('customer API access boundaries', () => {
     ).toBe(true);
     expect(
       createCustomerSchema.safeParse({
+        ...requiredSubscription,
         displayName: 'Asha',
         password: 'Asha123',
         shopName: 'S'.repeat(161),
@@ -545,6 +606,7 @@ describe('customer API access boundaries', () => {
     ).toBe(false);
     expect(
       createCustomerSchema.safeParse({
+        ...requiredSubscription,
         displayName: 'Asha',
         password: 'Asha123',
         email: 'invalid-email',
