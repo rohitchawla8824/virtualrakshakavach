@@ -72,6 +72,12 @@ export const voidInvoiceController: RequestHandler = async (req, res) =>
   });
 export const invoicePdfController: RequestHandler = async (req, res) => {
   const i = await getInvoice(String(req.params.invoiceId), auth(req));
+  if (i.documentKind === 'BALANCE' || (req.auth?.role === 'CUSTOMER' && !i.paidPaise))
+    throw new AuthError(
+      404,
+      'INVOICE_NOT_ISSUED',
+      'An invoice is available after verified payment.',
+    );
   res
     .type('application/pdf')
     .setHeader('Content-Disposition', `attachment; filename="${i.invoiceNumber}.pdf"`)

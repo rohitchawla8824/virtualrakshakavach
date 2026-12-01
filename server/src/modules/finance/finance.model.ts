@@ -39,6 +39,9 @@ const invoiceSchema = new Schema(
   {
     invoiceNumber: { type: String, required: true, trim: true, maxlength: 64 },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
+    serviceStartsAt: Date,
+    serviceEndsAt: Date,
+    documentKind: { type: String, enum: ['BALANCE'] },
     installationChargeCustomerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customerSnapshot: { type: invoiceCustomerSnapshotSchema },
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription' },
@@ -112,6 +115,7 @@ const invoiceCounterSchema = new Schema(
 
 const paymentBalanceSnapshotSchema = new Schema(
   {
+    totalPayablePaise: { type: Number, min: 0 },
     invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice', required: true },
     invoiceNumber: { type: String, trim: true, maxlength: 64 },
     previousOutstandingPaise: {

@@ -65,7 +65,7 @@ function OpenInvoiceRow({ invoice }: { invoice: Invoice }) {
     <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 px-5 py-4">
       <div className="min-w-40 flex-1">
         <Link
-          to={`/portal/invoices/${invoice.id}`}
+          to={`/portal/payments/dues/${invoice.id}`}
           className="font-semibold text-slate-900 hover:text-blue-700"
         >
           {invoice.invoiceNumber}
@@ -80,7 +80,7 @@ function OpenInvoiceRow({ invoice }: { invoice: Invoice }) {
       </div>
       <Badge tone={invoice.status === 'PARTIALLY_PAID' ? 'amber' : 'red'}>{status}</Badge>
       <Link
-        to={`/portal/invoices/${invoice.id}#pay-now`}
+        to={`/portal/payments/dues/${invoice.id}#pay-now`}
         className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-action px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
       >
         Pay Now <ArrowRight size={16} />
@@ -200,7 +200,7 @@ export function CustomerPaymentsPage() {
         <Panel className="overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5">
             <div>
-              <h2 className="font-semibold text-slate-900">Unpaid and partially paid invoices</h2>
+              <h2 className="font-semibold text-slate-900">Outstanding dues</h2>
               <p className="mt-1 text-sm text-slate-500">
                 Choose an invoice to pay its current balance.
               </p>

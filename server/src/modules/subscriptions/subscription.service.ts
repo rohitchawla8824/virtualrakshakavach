@@ -47,10 +47,6 @@ function ref(value: unknown) {
     value && typeof value === 'object' && '_id' in value ? (value as { _id: unknown })._id : value,
   );
 }
-function formatPaise(amountPaise: number) {
-  const amount = BigInt(amountPaise);
-  return `${new Intl.NumberFormat('en-IN').format(amount / 100n)}.${String(amount % 100n).padStart(2, '0')}`;
-}
 
 async function changedBy(auth: AuthContext) {
   if (auth.role !== 'EMPLOYEE' || !auth.employeeId) return { changedByRole: auth.role };
@@ -211,6 +207,7 @@ async function createPeriod(
     customerId,
     planId,
     planNameSnapshot: plan.name,
+    paymentStatus: 'UNPAID',
     amountPaise: plan.pricePaise,
     startsAt: period.startsAt,
     endsAt: period.endsAt,
@@ -220,17 +217,28 @@ async function createPeriod(
     periodNumber: opts.periodNumber ?? 1,
   });
   const invoiceId = new Types.ObjectId();
-  const invoiceNumber = `SUB-${invoiceId.toString().toUpperCase()}`;
+  const invoiceNumber = `DUE-${invoiceId.toString().toUpperCase()}`;
   const sourceKey = opts.renewalKey
     ? `subscription:${opts.renewalKey}`
     : `subscription:${subscription.id}:initial`;
   try {
+    const customer = await CustomerModel.findById(customerId)
+      .select('customerNumber displayName')
+      .lean();
+    if (!customer) throw missing();
     const invoice = await InvoiceModel.create({
+      customerSnapshot: {
+        customerNumber: customer.customerNumber,
+        displayName: customer.displayName,
+      },
+      serviceStartsAt: period.startsAt,
+      serviceEndsAt: period.endsAt,
       _id: invoiceId,
       invoiceNumber,
       customerId,
       subscriptionId: subscription._id,
       sourceKey,
+      documentKind: 'BALANCE',
       issuedAt: new Date(),
       dueAt: opts.invoiceDueAt ?? new Date(),
       lines: [
@@ -266,15 +274,7 @@ async function createPeriod(
     ...actor,
     periodNumber: subscription.periodNumber,
   });
-  const dueLabel = formatPaise(plan.pricePaise);
-  await enqueueForCustomer({
-    customerId,
-    type: 'INVOICE_GENERATED',
-    message: `Invoice ${invoiceNumber} was generated for subscription ${plan.name} (₹${dueLabel}).`,
-    entityType: 'Invoice',
-    entityId: invoiceId,
-    deduplicationKey: `invoice-generated:${invoiceId}`,
-  });
+
   if (opts.previousId) {
     await enqueueForCustomer({
       customerId,

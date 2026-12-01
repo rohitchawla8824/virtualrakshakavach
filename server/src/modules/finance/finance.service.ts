@@ -1,3 +1,4 @@
+import { SubscriptionModel } from '../subscriptions/subscription.model.js';
 import { createHash } from 'node:crypto';
 import mongoose, { Types } from 'mongoose';
 import { AuthError } from '../auth/auth.errors.js';
@@ -218,6 +219,10 @@ async function recomputeInvoice(invoiceId: Types.ObjectId, session: mongoose.Cli
           ? 'OVERDUE'
           : 'ISSUED';
   await invoice.save({ session });
+  if (invoice.subscriptionId) {
+    const paymentStatus = paid <= 0 ? 'UNPAID' : due === 0 ? 'PAID' : 'PARTIALLY_PAID';
+    await SubscriptionModel.updateOne({_id:invoice.subscriptionId, invoiceId:invoice._id}, { $set:{ paymentStatus } }, { session });
+  }
 }
 
 export async function createInvoice(
@@ -406,6 +411,7 @@ export async function createInvoice(
         [
           {
             invoiceNumber: number,
+            documentKind: 'BALANCE',
             customerId: input.customerId,
             ...(input.installationChargePaise !== undefined && action === 'ISSUE'
               ? { installationChargeCustomerId: customer._id }
@@ -850,6 +856,7 @@ export async function recordPayment(
               return {
                 invoiceId: invoice._id,
                 invoiceNumber: invoice.invoiceNumber,
+                totalPayablePaise: invoice.totalPaise,
                 previousOutstandingPaise,
                 remainingOutstandingPaise: previousOutstandingPaise - allocation.amountPaise,
               };
@@ -866,6 +873,10 @@ export async function recordPayment(
             idempotencyKey: input.idempotencyKey,
             requestFingerprint: print,
             reference: input.reference,
+            referenceKey:
+              input.status === 'SUCCEEDED' && input.reference
+                ? referenceKey(input.reference)
+                : undefined,
             receivedAt:
               input.status === 'SUCCEEDED'
                 ? input.receivedAt
@@ -1111,6 +1122,7 @@ export async function decidePaymentSubmission(
       let receiptBalanceSnapshots: Array<{
         invoiceId: Types.ObjectId;
         invoiceNumber: string;
+        totalPayablePaise: number;
         previousOutstandingPaise: number;
         remainingOutstandingPaise: number;
       }> = [];
@@ -1160,6 +1172,7 @@ export async function decidePaymentSubmission(
           {
             invoiceId: invoice._id,
             invoiceNumber: invoice.invoiceNumber,
+            totalPayablePaise: invoice.totalPaise,
             previousOutstandingPaise: outstanding,
             remainingOutstandingPaise: outstanding - verifiedAmountPaise!,
           },

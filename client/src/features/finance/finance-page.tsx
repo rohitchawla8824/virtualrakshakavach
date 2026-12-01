@@ -1,3 +1,4 @@
+import { PaidInvoicesPage } from './paid-invoices-page';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -549,13 +550,15 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                                 Pay Now
                               </Link>
                             )}
-                          <a
-                            className="ml-3 font-semibold text-red-700 underline"
-                            href={`/api/v1/invoices/${i.id}/pdf`}
-                            download={`${i.invoiceNumber}.pdf`}
-                          >
-                            PDF
-                          </a>
+                          {i.documentKind !== 'BALANCE' && (
+                            <a
+                              className="ml-3 font-semibold text-red-700 underline"
+                              href={`/api/v1/invoices/${i.id}/pdf`}
+                              download={`${i.invoiceNumber}.pdf`}
+                            >
+                              PDF
+                            </a>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -565,6 +568,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
           )}
         </Panel>
       )}
+      {role === 'ADMIN' && <PaidInvoicesPage admin />}
       {canVerifyPayments && (
         <Panel className="overflow-hidden">
           <h2 className="border-b p-5 font-semibold">UPI payment verification</h2>

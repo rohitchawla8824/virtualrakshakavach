@@ -1,3 +1,4 @@
+import { customerPaymentInvoices, customerPaymentInvoicePdf } from './payment-invoices.js';
 import { Router, type RequestHandler } from 'express';
 import multer, { MulterError } from 'multer';
 import { AuthError } from '../auth/auth.errors.js';
@@ -80,6 +81,8 @@ const parsePaymentProof: RequestHandler = (request, response, next) => {
 };
 export const invoiceRouter = Router();
 invoiceRouter.use(authenticateUser);
+invoiceRouter.get('/received', customerPaymentInvoices);
+invoiceRouter.get('/received/:paymentId/:balanceId/pdf', customerPaymentInvoicePdf);
 invoiceRouter.get('/', validateRequest({ query: invoiceListSchema }), listInvoicesController);
 invoiceRouter.post(
   '/',

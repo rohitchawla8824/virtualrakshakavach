@@ -213,16 +213,21 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           </Badge>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a
-            className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold"
-            href={`/api/v1/invoices/${invoice.id}/pdf`}
-            download={`${invoice.invoiceNumber}.pdf`}
-          >
-            <Download size={16} /> Download PDF
-          </a>
-          <Button variant="secondary" onClick={() => window.print()}>
-            <Printer size={16} /> Print invoice
-          </Button>
+          {role !== 'CUSTOMER' && invoice.documentKind !== 'BALANCE' && (
+            <>
+              {' '}
+              <a
+                className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold"
+                href={`/api/v1/invoices/${invoice.id}/pdf`}
+                download={`${invoice.invoiceNumber}.pdf`}
+              >
+                <Download size={16} /> Download PDF
+              </a>
+              <Button variant="secondary" onClick={() => window.print()}>
+                <Printer size={16} /> Print invoice
+              </Button>
+            </>
+          )}
           {canManage && invoice.status === 'DRAFT' && (
             <Button disabled={issueMutation.isPending} onClick={() => issueMutation.mutate()}>
               {issueMutation.isPending ? 'Issuing…' : 'Issue invoice'}

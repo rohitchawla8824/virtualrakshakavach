@@ -1,9 +1,9 @@
+import { PaidInvoicesPage } from '@/features/finance/paid-invoices-page';
 import { Suspense } from 'react';
-import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
+import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { StaffSessionMonitor } from '@/features/auth/staff-session-monitor';
 import { AuthGuard, PermissionGuard } from '@/features/auth/auth-guard';
 import { BusinessContactPage } from '@/components/business-contact/business-contact';
-import { MobilePortalHeader } from '@/components/layout/mobile-portal-header';
 import { Skeleton } from '@/components/ui/primitives';
 import {
   CustomerManagementPage,
@@ -39,7 +39,9 @@ const routes = [
     path: '/employee',
     element: (
       <AuthGuard role="EMPLOYEE">
-        <PortalLayout role="EMPLOYEE" />
+        <Suspense fallback={<Skeleton className="mx-4 mt-6 h-32" />}>
+          <PortalLayout role="EMPLOYEE" />
+        </Suspense>
       </AuthGuard>
     ),
     children: [
@@ -116,15 +118,17 @@ const routes = [
     path: '/portal',
     element: (
       <AuthGuard role="CUSTOMER">
-        <PortalLayout role="CUSTOMER" />
+        <Suspense fallback={<Skeleton className="mx-4 mt-6 h-32" />}>
+          <PortalLayout role="CUSTOMER" />
+        </Suspense>
       </AuthGuard>
     ),
     children: [
       { index: true, element: <PortalDashboard role="CUSTOMER" /> },
       { path: 'profile', element: <CustomerManagementPage role="CUSTOMER" /> },
       { path: 'subscriptions', element: <SubscriptionsPage role="CUSTOMER" /> },
-      { path: 'invoices', element: <FinancePage role="CUSTOMER" /> },
-      { path: 'invoices/:invoiceId', element: <InvoiceDetailPage role="CUSTOMER" /> },
+      { path: 'invoices', element: <PaidInvoicesPage /> },
+      { path: 'payments/dues/:invoiceId', element: <InvoiceDetailPage role="CUSTOMER" /> },
       { path: 'payments', element: <CustomerPaymentsPage /> },
     ],
   },
@@ -132,9 +136,8 @@ const routes = [
     path: '/admin',
     element: (
       <AuthGuard role="ADMIN">
-        <MobilePortalHeader />
         <Suspense fallback={<Skeleton className="mx-4 mt-6 h-32" />}>
-          <Outlet />
+          <PortalLayout role="ADMIN" />
         </Suspense>
       </AuthGuard>
     ),

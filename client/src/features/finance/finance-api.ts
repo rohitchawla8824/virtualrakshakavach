@@ -1,5 +1,6 @@
 import { authenticatedApiRequest } from '@/features/auth/auth-api';
 export type Invoice = {
+  documentKind?: string;
   id: string;
   invoiceNumber: string;
   customerId: string;

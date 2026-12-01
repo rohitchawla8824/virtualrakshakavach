@@ -1,3 +1,4 @@
+import { fetchPaymentInvoices } from '@/features/finance/paid-invoices-page';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -93,6 +94,11 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
     queryKey: ['portal-invoices'],
     queryFn: fetchInvoices,
     enabled: canFinanceRead,
+  });
+  const issued = useQuery({
+    queryKey: ['issued-invoices', 'customer'],
+    queryFn: fetchPaymentInvoices,
+    enabled: role === 'CUSTOMER',
   });
   const payments = useQuery({
     queryKey: ['portal-payments'],
@@ -379,11 +385,7 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
               icon={ShieldCheck}
               note={`${upcomingSubs.length} upcoming`}
             />
-            <Stat
-              label="Invoices"
-              value={String(invoices.data?.pagination.total ?? 0)}
-              icon={FileText}
-            />
+            <Stat label="Invoices" value={String(issued.data?.items.length ?? 0)} icon={FileText} />
             <Stat
               label="Successful payments"
               value={String(
@@ -442,16 +444,18 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
                   View all
                 </Link>
               </div>
-              {invoices.data?.items.length ? (
+              {issued.data?.items.length ? (
                 <div className="divide-y divide-slate-100">
-                  {invoices.data.items.slice(0, 5).map((invoice) => (
+                  {issued.data.items.slice(0, 5).map((invoice) => (
                     <div
-                      key={invoice.id}
+                      key={invoice.invoiceNumber}
                       className="flex items-center justify-between gap-3 px-5 py-4"
                     >
                       <div>
                         <p className="font-semibold">{invoice.invoiceNumber}</p>
-                        <p className="mt-1 text-xs text-slate-500">Due {date(invoice.dueAt)}</p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Issued {date(invoice.issuedAt)}
+                        </p>
                       </div>
                       <div className="text-right">
                         <p className="font-semibold">{money(invoice.totalPaise)}</p>
