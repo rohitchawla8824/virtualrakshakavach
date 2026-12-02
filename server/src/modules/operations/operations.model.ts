@@ -3,6 +3,12 @@ import { model, Schema } from 'mongoose';
 const notificationSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    title: { type: String, trim: true, maxlength: 120 },
+    senderId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
+    senderRole: { type: String, enum: ['ADMIN', 'EMPLOYEE'] },
+    senderName: String,
+    receiverRole: { type: String, enum: ['EMPLOYEE', 'CUSTOMER'] },
+    receiverName: String,
     channel: { type: String, enum: ['IN_APP', 'EMAIL'], required: true },
     type: { type: String, required: true, trim: true, maxlength: 80 },
     message: { type: String, trim: true, maxlength: 300 },

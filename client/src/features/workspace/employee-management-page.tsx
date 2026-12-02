@@ -31,6 +31,7 @@ const permissions = [
   ['invoices:create', 'Create invoices'],
   ['payments:record', 'Record payments'],
   ['payments:verify', 'Verify UPI payments'],
+  ['notifications:bulk', 'Send notifications to multiple assigned customers'],
   ['refunds:request', 'Request refunds'],
   ['products:read', 'View products'],
 ] as const;

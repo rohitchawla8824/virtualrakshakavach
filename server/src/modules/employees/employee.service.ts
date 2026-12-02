@@ -19,6 +19,7 @@ export const employeePermissionCatalog = [
   'invoices:create',
   'payments:record',
   'payments:verify',
+  'notifications:bulk',
   'refunds:request',
   'products:read',
 ] as const;

@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
+  Bell,
   Banknote,
   CreditCard,
   FileText,
@@ -29,6 +30,8 @@ import { getCurrentUser } from '@/features/auth/auth-api';
 import { useSessionLogout } from '@/features/auth/session-logout';
 import { fetchNotifications } from '@/features/finance/finance-api';
 
+import { notificationHistory } from './notifications-page';
+
 export type PortalRole = PortalSidebarRole;
 export type PortalQuickAction = { label: string; onClick: () => void };
 export type PortalLayoutOutletContext = {
@@ -38,6 +41,7 @@ export type PortalLayoutOutletContext = {
 
 const links: Record<PortalRole, PortalNavItem[]> = {
   ADMIN: [
+    { to: '/admin/notifications', label: 'Notifications', icon: Bell },
     { to: '/admin', label: 'Overview', icon: LayoutDashboard },
     { to: '/admin/customers', label: 'Customers', icon: Users },
     { to: '/admin/subscriptions', label: 'Subscriptions', icon: ShieldCheck },
@@ -48,6 +52,7 @@ const links: Record<PortalRole, PortalNavItem[]> = {
     { to: '/admin/security', label: 'Account security', icon: KeyRound },
   ],
   EMPLOYEE: [
+    { to: '/employee/notifications', label: 'Notifications', icon: Bell },
     { to: '/employee', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/employee/customers', label: 'Assigned customers', icon: Users },
     { to: '/employee/subscriptions', label: 'Subscriptions', icon: ShieldCheck },
@@ -59,6 +64,7 @@ const links: Record<PortalRole, PortalNavItem[]> = {
     { to: '/employee/profile', label: 'Profile & security', icon: KeyRound },
   ],
   CUSTOMER: [
+    { to: '/portal/notifications', label: 'Notifications', icon: Bell },
     { to: '/portal', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/portal/subscriptions', label: 'My subscriptions', icon: ShieldCheck },
     { to: '/portal/invoices', label: 'My invoices', icon: FileText },
@@ -69,6 +75,7 @@ const links: Record<PortalRole, PortalNavItem[]> = {
 
 function employeeLinks(permissions: string[] | undefined) {
   return links.EMPLOYEE.filter(({ to }) => {
+    if (to === '/employee/notifications') return true;
     if (to === '/employee/profile' || to === '/employee/salary' || to === '/employee/bank-details')
       return true;
     if (to === '/employee') return permissions?.includes('dashboard:read') === true;
@@ -115,6 +122,12 @@ export function PortalLayout({ role }: { role: PortalRole }) {
     }
   }
 
+  const inbox = useQuery({
+    queryKey: ['managed-notifications', 'badge'],
+    queryFn: () => notificationHistory(),
+    refetchInterval: 30000,
+  });
+  const unread = inbox.data?.unread ?? 0;
   const actions = (
     <>
       {role === 'ADMIN' && quickAction ? (
@@ -129,6 +142,18 @@ export function PortalLayout({ role }: { role: PortalRole }) {
           <span>{quickAction.label}</span>
         </Button>
       ) : null}
+      <Link
+        className="portal-icon-button relative"
+        to={links[role][0].to}
+        aria-label={`Notifications, ${unread} unread`}
+      >
+        <Bell size={18} />
+        {unread > 0 && (
+          <span className="absolute right-0 top-0 rounded-full bg-cyan-700 px-1 text-xs text-white">
+            {unread > 99 ? '99+' : unread}
+          </span>
+        )}
+      </Link>
       {headerActions}
     </>
   );

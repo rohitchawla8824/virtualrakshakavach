@@ -6,7 +6,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   BarChart3,
-  Bell,
   CalendarDays,
   Check,
   ChevronRight,
@@ -80,6 +79,7 @@ const employeePermissions = [
   ['invoices:create', 'Create and issue invoices for assigned customers'],
   ['payments:record', 'Record payments'],
   ['payments:verify', 'Verify customer UPI payments'],
+  ['notifications:bulk', 'Send notifications to multiple assigned customers'],
   ['refunds:request', 'Request refunds'],
   ['products:read', 'Select products for invoices'],
 ] as const;
@@ -372,27 +372,16 @@ function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
 
 export function AdminDashboardPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
-  const { setQuickAction, setHeaderActions } = useOutletContext<PortalLayoutOutletContext>();
+  const { setQuickAction } = useOutletContext<PortalLayoutOutletContext>();
   const today = useMemo(() => indiaDay(new Date()), []);
   const start = useMemo(() => addDays(today, -29), [today]);
   const end = useMemo(() => addDays(today, 30), [today]);
   useEffect(() => {
     setQuickAction({ label: 'Add employee', onClick: () => setInviteOpen(true) });
-    setHeaderActions(
-      <button
-        type="button"
-        aria-label="Notifications"
-        title="Notifications"
-        className="portal-icon-button"
-      >
-        <Bell size={18} aria-hidden="true" />
-      </button>,
-    );
     return () => {
       setQuickAction(null);
-      setHeaderActions(null);
     };
-  }, [setQuickAction, setHeaderActions]);
+  }, [setQuickAction]);
   const customers = useQuery({
     queryKey: ['admin-dashboard', 'customers'],
     queryFn: () => fetchCustomers({ q: '', status: 'ALL', page: 1, limit: 1 }),

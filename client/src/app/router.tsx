@@ -1,3 +1,4 @@
+import { NotificationsPage } from '@/features/portals/notifications-page';
 import { PaidInvoicesPage } from '@/features/finance/paid-invoices-page';
 import { Suspense } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
@@ -45,6 +46,7 @@ const routes = [
       </AuthGuard>
     ),
     children: [
+      { path: 'notifications', element: <NotificationsPage role="EMPLOYEE" /> },
       {
         index: true,
         element: (
@@ -124,6 +126,7 @@ const routes = [
       </AuthGuard>
     ),
     children: [
+      { path: 'notifications', element: <NotificationsPage role="CUSTOMER" /> },
       { index: true, element: <PortalDashboard role="CUSTOMER" /> },
       { path: 'profile', element: <CustomerManagementPage role="CUSTOMER" /> },
       { path: 'subscriptions', element: <SubscriptionsPage role="CUSTOMER" /> },
@@ -142,6 +145,7 @@ const routes = [
       </AuthGuard>
     ),
     children: [
+      { path: 'notifications', element: <NotificationsPage role="ADMIN" /> },
       { index: true, element: <AdminDashboardPage /> },
       { path: 'reports', element: <ReportsPage /> },
       { path: 'invoices', element: <FinancePage role="ADMIN" /> },
