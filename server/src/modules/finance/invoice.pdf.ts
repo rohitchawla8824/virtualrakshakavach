@@ -1,4 +1,5 @@
 type InvoicePdfData = {
+  businessHeader?: string;
   invoiceNumber: string;
   status: string;
   issuedAt: Date;
@@ -17,6 +18,9 @@ type InvoicePdfData = {
   outstandingPaise?: number;
   paymentStatus?: string;
   customerSnapshot?: {
+    gstin?: string | null;
+    state?: string | null;
+    stateCode?: string | null;
     customerNumber?: string | null;
     displayName?: string | null;
     shopName?: string | null;
@@ -144,7 +148,11 @@ function jpegDimensions(image: Buffer) {
   return { width: 1, height: 1 };
 }
 
-export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
+export function invoicePdf(
+  invoice: InvoicePdfData,
+  logo?: Buffer,
+  onFooter?: (top: number) => void,
+) {
   const image = logo?.length ? logo : undefined;
   const dimensions = image ? jpegDimensions(image) : undefined;
   const pageStreams: string[] = [];
@@ -186,7 +194,8 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
     );
     text('VIRTUAL RAKSHA KAVACH', image ? 86 : 38, 820, 13, true, '0.98 0.98 0.99');
     text(
-      'Registered business address and contact details are not configured',
+      invoice.businessHeader ??
+        'Registered business address and contact details are not configured',
       image ? 86 : 38,
       804,
       7,
@@ -200,7 +209,12 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
     if (first) {
       text('INVOICE', 38, 744, 20, true, '0.78 0.06 0.18');
       text(`Invoice date  ${date(invoice.issuedAt)}`, 38, 720, 9);
-      text(`Due date  ${date(invoice.dueAt)}`, 38, 704, 9);
+      text(
+        `${invoice.businessHeader ? 'Next due date' : 'Due date'}  ${date(invoice.dueAt)}`,
+        38,
+        704,
+        9,
+      );
       if (invoice.status === 'DRAFT')
         text('DRAFT - NOT ISSUED', 38, 686, 9, true, '0.78 0.06 0.18');
       text('BILL TO', 330, 744, 8, true, '0.78 0.06 0.18');
@@ -211,6 +225,10 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
       for (const value of [
         invoice.customerSnapshot?.shopName ? `Shop: ${invoice.customerSnapshot.shopName}` : null,
         invoice.customerSnapshot?.address,
+        invoice.customerSnapshot?.gstin && `GSTIN: ${invoice.customerSnapshot.gstin}`,
+        [invoice.customerSnapshot?.state, invoice.customerSnapshot?.stateCode]
+          .filter(Boolean)
+          .join(' - '),
         invoice.customerSnapshot?.email,
         invoice.customerSnapshot?.phone,
       ].filter((item): item is string => Boolean(item))) {
@@ -324,10 +342,11 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
   for (const [heading, value] of details) {
     if (!value) continue;
     const lines = wrap(value, 88);
-    if (y - 14 - lines.length * 10 < 92) startContinuedPage();
+    if (y < 92) startContinuedPage();
     text(heading, 38, y, 8, true, '0.78 0.06 0.18');
     y -= 13;
     for (const valueLine of lines) {
+      if (y < 55) startContinuedPage();
       text(valueLine, 38, y, 8);
       y -= 10;
     }
@@ -357,9 +376,12 @@ export function invoicePdf(invoice: InvoicePdfData, logo?: Buffer) {
     y -= 20;
   }
   if (y < 110) startContinuedPage();
+  line(38, y - 19, 198, y - 19);
+  text('Customer signature', 38, y - 33, 8, true);
   line(390, y - 19, 550, y - 19);
   text('Authorized signature', 405, y - 33, 8, true);
   text('Virtual Raksha Kavach', 405, y - 46, 7);
+  onFooter?.(842 - y + 60);
   pageStreams.push(commands.join('\n'));
 
   const objects = [

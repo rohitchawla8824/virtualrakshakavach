@@ -945,6 +945,9 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                     issuedAt: new Date(`${invoiceDate}T00:00:00+05:30`).toISOString(),
                     dueAt: new Date(`${dueDate}T23:59:59.999+05:30`).toISOString(),
                     billingAddress: invoiceBillingAddress.trim(),
+                    customerGstin: String(form.get('customerGstin') ?? '').trim() || undefined,
+                    customerState: String(form.get('customerState') ?? '').trim() || undefined,
+                    customerStateCode: String(form.get('customerStateCode') ?? '').trim() || undefined,
                     notes: String(form.get('notes') ?? '').trim() || undefined,
                     paymentTerms: String(form.get('paymentTerms') ?? '').trim() || undefined,
                     paymentInstructions:
@@ -1033,6 +1036,11 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                 </label>
               </div>
 
+              <div className="mt-4 grid gap-4 sm:grid-cols-3">
+                <Field name="customerGstin" label="Customer GSTIN (optional)" />
+                <Field name="customerState" label="State (optional)" />
+                <Field name="customerStateCode" label="State code (optional)" />
+              </div>
               {selectedInvoiceCustomer && (
                 <section className="mt-5 rounded-xl border border-slate-200 p-4">
                   <label className="flex items-start gap-3">

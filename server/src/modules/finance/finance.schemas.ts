@@ -33,6 +33,17 @@ const invoiceLineSchema = z
   })
   .strict();
 const invoiceFields = {
+  customerGstin: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/)
+    .optional(),
+  customerState: z.string().trim().min(1).max(64).optional(),
+  customerStateCode: z
+    .string()
+    .regex(/^\d{2}$/)
+    .optional(),
   customerId: id,
   issuedAt: z.iso.datetime({ offset: true }).optional(),
   dueAt: z.iso.datetime({ offset: true }),

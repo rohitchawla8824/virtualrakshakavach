@@ -474,7 +474,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                   {qrAvailable ? (
                     <img
                       className="h-auto max-h-80 w-full max-w-64 object-contain"
-                      src="/images/virtual-raksha-kavach-upi-qr.jpeg"
+                      src="/images/virtual-raksha-kavach-upi-qr.png"
                       alt="Virtual Raksha Kavach UPI payment QR code"
                       onError={() => setQrAvailable(false)}
                     />

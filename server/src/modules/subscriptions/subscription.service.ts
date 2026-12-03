@@ -223,12 +223,14 @@ async function createPeriod(
     : `subscription:${subscription.id}:initial`;
   try {
     const customer = await CustomerModel.findById(customerId)
-      .select('customerNumber displayName')
+      .select('customerNumber displayName shopName shopAddress')
       .lean();
     if (!customer) throw missing();
     const invoice = await InvoiceModel.create({
       customerSnapshot: {
         customerNumber: customer.customerNumber,
+        shopName: customer.shopName,
+        address: customer.shopAddress,
         displayName: customer.displayName,
       },
       serviceStartsAt: period.startsAt,
@@ -244,6 +246,13 @@ async function createPeriod(
       lines: [
         {
           nameSnapshot: plan.name,
+          descriptionSnapshot: {
+            MONTHLY: '1 month',
+            QUARTERLY: '3 months',
+            HALF_YEARLY: '6 months',
+            YEARLY: '12 months',
+            CUSTOM: `${plan.customDurationDays} days`,
+          }[plan.duration],
           quantity: 1,
           unitPricePaise: plan.pricePaise,
           lineTotalPaise: plan.pricePaise,

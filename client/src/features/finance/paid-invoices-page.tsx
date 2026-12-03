@@ -1,3 +1,4 @@
+import { printInvoice } from './print-invoice';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { authenticatedApiRequest } from '@/features/auth/auth-api';
@@ -107,12 +108,7 @@ export function PaidInvoicesPage({ admin = false }: { admin?: boolean } = {}) {
                 <a href={pdf + '?download=1'}>Download PDF</a>
                 <button
                   onClick={(e) => {
-                    const frame = document.createElement('iframe');
-                    frame.hidden = true;
-                    frame.title = 'Print invoice';
-                    frame.onload = () => frame.contentWindow?.print();
-                    e.currentTarget.parentElement?.appendChild(frame);
-                    frame.src = pdf;
+                    printInvoice(pdf, e.currentTarget.closest('article') ?? document.body);
                   }}
                 >
                   Print

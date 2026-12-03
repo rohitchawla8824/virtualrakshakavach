@@ -241,6 +241,9 @@ export async function createInvoice(
     installationChargePaise?: number;
     discountPaise: number;
     taxConfigurationId?: string;
+    customerGstin?: string;
+    customerState?: string;
+    customerStateCode?: string;
     billingAddress?: string;
     notes?: string;
     paymentTerms?: string;
@@ -417,6 +420,9 @@ export async function createInvoice(
               ? { installationChargeCustomerId: customer._id }
               : {}),
             customerSnapshot: {
+              gstin: input.customerGstin,
+              state: input.customerState,
+              stateCode: input.customerStateCode ?? input.customerGstin?.slice(0, 2),
               customerNumber: customer.customerNumber,
               displayName: customer.displayName.toUpperCase(),
               shopName: customer.shopName,

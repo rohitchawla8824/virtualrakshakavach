@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { textPdf } from '../finance/finance.pdf.js';
+import { renderReportPdf } from './report.pdf.js';
 import { getReport, type ReportId } from './report.service.js';
 
 const reportTitles: Record<ReportId, string> = {
@@ -14,7 +14,6 @@ const reportTitles: Record<ReportId, string> = {
   refunds: 'Refunds report',
   'notification-delivery': 'Notification delivery report',
 };
-const hiddenColumns = new Set(['_id', 'id', 'deduplicationKey', 'message']);
 
 function csvValue(value: unknown) {
   const text =
@@ -34,7 +33,7 @@ function readableValue(key: string, value: unknown) {
       const amount = BigInt(String(value));
       const sign = amount < 0n ? '-' : '';
       const absolute = amount < 0n ? -amount : amount;
-      return `INR ${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;
+      return `INR ${sign}${new Intl.NumberFormat('en-IN').format(absolute / 100n)}.${String(absolute % 100n).padStart(2, '0')}`;
     } catch {
       return String(value);
     }
@@ -105,34 +104,23 @@ export const reportController: RequestHandler = async (request, response) => {
       dateStyle: 'medium',
       timeZone: 'Asia/Kolkata',
     }).format(new Date());
-    const summaries = Array.isArray(body.summary)
-      ? body.summary.map((row) => Object.entries(row))
-      : body.summary
-        ? [Object.entries(body.summary)]
-        : [];
-    const lines = [
-      `BUSINESS REPORT  |  ${reportTitles[reportId]}`,
-      `Reporting period: ${from} to ${to}`,
-      `Generated: ${generated}`,
-      '',
-      'REPORT SUMMARY',
-      ...(summaries.length
-        ? summaries.flatMap((row) =>
-            row.map(([key, value]) => `${key}: ${readableValue(key, value)}`),
-          )
-        : ['No summary data for the selected period.']),
-      '',
-      'REPORT DETAILS',
-      `Records included: ${items.length} of ${total}${total > items.length ? ' (download CSV for all rows)' : ''}`,
-      '--------------------------------------------------------------------------',
-      ...items.flatMap((item, index) => [
-        `Record ${index + 1}`,
-        ...Object.entries(item)
-          .filter(([key]) => !hiddenColumns.has(key))
-          .map(([key, value]) => `${key}: ${readableValue(key, value)}`),
-        '',
-      ]),
-    ];
+    const pdf = await renderReportPdf({
+      title: reportTitles[reportId],
+      period:
+        from && to
+          ? `Reporting period: ${from} to ${to}`
+          : from
+            ? `From ${from}`
+            : to
+              ? `Through ${to}`
+              : 'Default reporting period',
+      generated,
+      total,
+      items,
+      summary: body.summary,
+      logo: await reportLogo(),
+      formatValue: readableValue,
+    });
     response
       .status(200)
       .type('application/pdf')
@@ -140,7 +128,7 @@ export const reportController: RequestHandler = async (request, response) => {
         'Content-Disposition',
         `attachment; filename="vrk-${reportId}-${new Date().toISOString().slice(0, 10)}.pdf"`,
       )
-      .send(textPdf(lines, await reportLogo()));
+      .send(pdf);
     return;
   }
   response.json(data);

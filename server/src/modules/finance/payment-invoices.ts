@@ -11,6 +11,7 @@ import {
   PaymentAllocationModel,
   RefundModel,
 } from './finance.model.js';
+import { finishCustomerInvoice } from './customer-invoice-footer.js';
 import { invoicePdf } from './invoice.pdf.js';
 
 function customerScope(req: Request) {
@@ -37,7 +38,10 @@ export function installmentTotals(total: number, before: number, after: number) 
   };
 }
 
-async function documents(customerId: string | undefined, paymentId?: string) {
+async function documents(
+  customerId: string | undefined,
+  pdfFor?: { paymentId: string; balanceId: string },
+) {
   const payments = await PaymentModel.find({
     ...(customerId ? { customerId } : {}),
     status: 'SUCCEEDED',
@@ -93,7 +97,7 @@ async function documents(customerId: string | undefined, paymentId?: string) {
         remainingOutstandingPaise: previous - a.amountPaise,
       };
       running.set(key, (s.totalPayablePaise ?? source.totalPaise) - s.remainingOutstandingPaise);
-      if (paymentId && paymentId !== String(p._id)) return [];
+      if (pdfFor && (pdfFor.paymentId !== String(p._id) || pdfFor.balanceId !== key)) return [];
       const charge = byCharge.get(String(s.invoiceId));
       if (!charge || String(charge.customerId) !== String(p.customerId)) return [];
       const customer = byCustomer.get(String(p.customerId));
@@ -107,6 +111,7 @@ async function documents(customerId: string | undefined, paymentId?: string) {
       return [
         {
           ...totals,
+          ...(pdfFor ? { charge, invoiceTerms: a.invoiceTerms, business: a.invoiceBusiness } : {}),
           invoiceNumber: 'VRK-' + String(a._id).toUpperCase(),
           paymentId: String(p._id),
           balanceId: String(charge._id),
@@ -135,29 +140,37 @@ export const customerPaymentInvoicePdf: RequestHandler = async (req, res) => {
   const { paymentId, balanceId } = req.params;
   const missing = () => new AuthError(404, 'INVOICE_NOT_FOUND', 'Invoice not found.');
   if (typeof paymentId !== 'string' || !Types.ObjectId.isValid(paymentId)) throw missing();
-  const d = (await documents(scope, paymentId)).find((i) => i.balanceId === balanceId);
-  if (!d) throw missing();
+  if (typeof balanceId !== 'string') throw missing();
+  const [d] = await documents(scope, { paymentId, balanceId });
+  if (!d?.charge) throw missing();
   const date = (v: Date) => v.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' });
+  let footerTop = 0;
   const pdf = invoicePdf(
     {
       ...d,
+      businessHeader: d.business
+        ? `GSTIN ${d.business.gstin}  |  Contact ${d.business.contact}  |  Helpline ${d.business.helpline}`
+        : undefined,
       dueAt: d.endsAt ?? d.issuedAt,
-      subtotalPaise: d.totalPaise,
-      discountPaise: 0,
-      taxPaise: 0,
-      taxConfigurationStatus: 'NOT_CONFIGURED',
-      customerSnapshot: { displayName: d.customerName, customerNumber: d.customerNumber },
-      lines: [
-        {
-          nameSnapshot: d.plan,
-          quantity: 1,
-          unitPricePaise: d.totalPaise,
-          lineTotalPaise: d.totalPaise,
-        },
-      ],
+      subtotalPaise: d.charge.subtotalPaise,
+      discountPaise: d.charge.discountPaise,
+      taxPaise: d.charge.taxPaise,
+      taxConfigurationStatus: d.charge.taxConfigurationStatus,
+      taxLabel: d.charge.taxLabel,
+      customerSnapshot: {
+        ...d.charge.customerSnapshot,
+        displayName: d.customerName,
+        customerNumber: d.customerNumber,
+      },
+      lines: d.charge.lines,
+      paymentTerms: d.charge.paymentTerms,
+      paymentInstructions: d.charge.paymentInstructions,
       notes: `Payment received INR ${(d.currentPaise / 100).toFixed(2)} on ${date(d.paymentDate)} by ${d.method}. Transaction ${d.transactionId}. ${d.startsAt && d.endsAt ? 'Service period ' + date(d.startsAt) + ' to ' + date(d.endsAt) : ''}`,
     },
     await readFile(resolve('client/public/virtuallogo.jpeg')).catch(() => undefined),
+    (top) => {
+      footerTop = top;
+    },
   );
   res
     .type('application/pdf')
@@ -166,5 +179,9 @@ export const customerPaymentInvoicePdf: RequestHandler = async (req, res) => {
       'Content-Disposition',
       `${req.query.download === '1' ? 'attachment' : 'inline'}; filename="${d.invoiceNumber}.pdf"`,
     )
-    .send(pdf);
+    .send(
+      d.invoiceTerms?.length
+        ? await finishCustomerInvoice(pdf, footerTop, d.invoiceTerms, d.invoiceNumber, d.business)
+        : pdf,
+    );
 };

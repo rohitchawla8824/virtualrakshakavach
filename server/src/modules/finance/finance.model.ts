@@ -1,3 +1,4 @@
+import { customerInvoiceTerms, invoiceBusiness } from './customer-invoice-terms.js';
 import { model, Schema } from 'mongoose';
 
 const invoiceLineSchema = new Schema(
@@ -26,6 +27,9 @@ const invoiceLineSchema = new Schema(
 );
 const invoiceCustomerSnapshotSchema = new Schema(
   {
+    gstin: String,
+    state: String,
+    stateCode: String,
     customerNumber: { type: String, trim: true, maxlength: 32 },
     displayName: { type: String, required: true, trim: true, maxlength: 160 },
     shopName: { type: String, trim: true, maxlength: 160 },
@@ -219,6 +223,23 @@ paymentSubmissionSchema.index(
 
 const allocationSchema = new Schema(
   {
+    invoiceBusiness: {
+      type: new Schema(
+        {
+          gstin: String,
+          contact: String,
+          helpline: String,
+          bank: String,
+          branch: String,
+          account: String,
+          ifsc: String,
+        },
+        { _id: false },
+      ),
+      immutable: true,
+      default: () => ({ ...invoiceBusiness }),
+    },
+    invoiceTerms: { type: [String], immutable: true, default: () => [...customerInvoiceTerms] },
     paymentId: { type: Schema.Types.ObjectId, ref: 'Payment', required: true },
     invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice', required: true },
     amountPaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
