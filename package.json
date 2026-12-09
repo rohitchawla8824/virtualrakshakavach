@@ -7,9 +7,9 @@
     "dev": "concurrently -k -n client,server -c blue,green \"npm:dev:client\" \"npm:dev:server\"",
     "dev:client": "vite --config client/vite.config.ts",
     "dev:server": "tsx watch server/src/server.ts",
-    "build": "npm run build:client && npm run build:server",
+    "build": "npm run build:client && npm run compile:server",
     "build:client": "tsc -b client && vite build --config client/vite.config.ts",
-    "build:server": "tsc -p server/tsconfig.json",
+    "build:server": "node server/scripts/build-server.cjs",
     "test:server": "vitest run server/tests",
     "migrate:customer-ids": "tsx server/scripts/backfill-customer-ids.ts",
     "migrate:employee-ids": "tsx server/scripts/backfill-employee-ids.ts",
@@ -18,7 +18,8 @@
     "auth:reset-admin": "tsx server/scripts/reset-admin.ts",
     "lint": "eslint client/src server/src server/scripts server/tests vitest.config.ts",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "compile:server": "tsc -p server/tsconfig.json"
   },
   "dependencies": {
     "@fontsource/noto-sans-devanagari": "^5.3.0",

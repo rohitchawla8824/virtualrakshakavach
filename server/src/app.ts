@@ -33,6 +33,10 @@ const allowedOrigins = new Set(
     .filter(Boolean),
 );
 
+if (env.SERVE_CLIENT === 'true' && process.env.RENDER_EXTERNAL_URL) {
+  allowedOrigins.add(new URL(process.env.RENDER_EXTERNAL_URL).origin);
+}
+
 app.disable('x-powered-by');
 app.set('trust proxy', env.NODE_ENV === 'production' ? 1 : false);
 app.use(requestLogger);
