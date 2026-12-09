@@ -13,6 +13,7 @@ const optionalEnvString = (schema: z.ZodType<string>) =>
 const environmentSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    SERVE_CLIENT: z.enum(['true', 'false']).default('false'),
     HOST: z.string().default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
     MONGODB_URI: optionalEnvString(z.string().trim().min(1)),

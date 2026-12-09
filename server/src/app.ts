@@ -1,6 +1,9 @@
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import express from 'express';
+import { existsSync } from 'node:fs';
+import { extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { env } from './config/env.js';
@@ -99,6 +102,30 @@ apiRouter.use('/notifications', notificationRouter);
 apiRouter.use('/reports', reportRouter);
 apiRouter.use('/salary', salaryRouter);
 app.use('/api/v1', apiRouter);
+
+if (env.SERVE_CLIENT === 'true') {
+  const clientDir = fileURLToPath(new URL('../../client/dist/', import.meta.url));
+  const index = fileURLToPath(new URL('../../client/dist/index.html', import.meta.url));
+  if (!existsSync(index)) throw new Error('Client build is missing. Run npm run build.');
+
+  app.use('/api', notFoundHandler);
+  app.use(
+    express.static(clientDir, {
+      index: false,
+      redirect: false,
+      setHeaders(response, path) {
+        if (path.replaceAll('\\', '/').startsWith(clientDir.replaceAll('\\', '/') + 'assets/')) {
+          response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    }),
+  );
+  app.get('/{*path}', (request, response, next) => {
+    if (extname(request.path) || !request.accepts('html')) return next();
+    response.setHeader('Cache-Control', 'no-cache');
+    response.sendFile(index);
+  });
+}
 
 app.use(notFoundHandler);
 app.use(errorHandler);

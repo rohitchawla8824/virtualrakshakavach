@@ -210,3 +210,42 @@ Provider docs: [Cloudflare Pages build configuration](https://developers.cloudfl
 [Render outbound IPs](https://render.com/docs/outbound-ip-addresses), and
 [Atlas Free cluster limits](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/),
 and [Free cluster backup preview details](https://www.mongodb.com/docs/atlas/backup/cloud-backup/free-cluster-backup/).
+
+## Combined Render deployment for a custom domain
+
+Use the existing Render web service to serve the frontend build and API at the
+same origin. This uses the existing relative Vite API path and keeps cookie
+authentication and same-origin PDF links. The Cloudflare Pages deployment can
+remain available during the switch.
+
+| Render setting | Value |
+| --- | --- |
+| Root directory | Repository root (leave blank) |
+| Build command | `npm ci --include=dev && npm run build` |
+| Start command | `node server/dist/server.js` |
+| Health check | `/api/v1/health/ready` |
+| Auto-deploy | Existing GitHub production branch after validation |
+| Server environment | `NODE_ENV=production`, `HOST=0.0.0.0`, `SERVE_CLIENT=true` |
+| Vite environment | `VITE_API_BASE_URL=/api/v1` |
+| Canonical frontend | `FRONTEND_URL=https://<domain>` |
+| Allowed browser origins | Set `CORS_ORIGINS` to the apex and www HTTPS origins, plus the existing Pages origin while it is still in use |
+
+Keep the existing secret environment, including the Atlas URI, JWT signing
+secret, encryption key if configured, and SMTP settings. Render supplies PORT.
+Keep the Atlas network access list scoped to the required Render outbound
+addresses.
+
+Add the apex domain first in Render. Render adds the corresponding www
+redirect and issues HTTPS certificates after DNS verification. Confirm the
+current targets on the dashboard. At the authoritative DNS provider, back up
+the zone, then change only the web records. For standard DNS, use the Render
+apex A record and a www CNAME to the service hostname. In Cloudflare DNS use
+the apex CNAME prescribed by Render and keep both records DNS-only during
+verification. Keep existing mail records. The frontend accesses the API at
+`https://<domain>/api/v1` on the same service.
+
+Verify both hostnames, the HTTPS redirect, a direct frontend route such as
+`/login`, the API readiness endpoint, and login/logout on the custom domain.
+For rollback, restore the saved web DNS records and Render settings, and
+use Render's previous successful deploy as needed. Recheck the original
+Pages site and API readiness after rollback.
