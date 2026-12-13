@@ -9,6 +9,12 @@ import { enqueueForCustomer, enqueueNotification } from '../operations/notificat
 import { SubscriptionEventModel, SubscriptionModel } from './subscription.model.js';
 
 type Duration = 'MONTHLY' | 'QUARTERLY' | 'HALF_YEARLY' | 'YEARLY' | 'CUSTOM';
+export type SubscriptionPricing = {
+  cameraCount?: number;
+  durationMonths?: number;
+  pricePerCameraPaise?: number;
+  customPlan?: { name: string; durationMonths: number; pricePerCameraPaise: number };
+};
 type Period = { startsAt: Date; endsAt: Date };
 const deny = () =>
   new AuthError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
@@ -37,6 +43,39 @@ export function calculatePeriod(start: Date, duration: Duration, customDays?: nu
     endsAt.setUTCDate(Math.min(day, lastDay));
   }
   return { startsAt, endsAt };
+}
+export function calculateMonthPeriod(start: Date, months: number): Period {
+  if (!Number.isSafeInteger(months) || months < 1 || months > 120)
+    throw new AuthError(400, 'INVALID_DURATION', 'Duration must be 1 to 120 whole months.');
+  const endsAt = new Date(start);
+  const day = endsAt.getUTCDate();
+  endsAt.setUTCDate(1);
+  endsAt.setUTCMonth(endsAt.getUTCMonth() + months);
+  endsAt.setUTCDate(
+    Math.min(
+      day,
+      new Date(Date.UTC(endsAt.getUTCFullYear(), endsAt.getUTCMonth() + 1, 0)).getUTCDate(),
+    ),
+  );
+  return { startsAt: new Date(start), endsAt };
+}
+export function calculateCameraTotal(pricePerCameraPaise: number, cameraCount: number) {
+  if (
+    !Number.isSafeInteger(pricePerCameraPaise) ||
+    pricePerCameraPaise < 0 ||
+    !Number.isSafeInteger(cameraCount) ||
+    cameraCount < 1 ||
+    cameraCount > 100000
+  )
+    throw new AuthError(
+      400,
+      'INVALID_PRICING',
+      'Enter a valid price and positive whole camera count.',
+    );
+  const total = BigInt(pricePerCameraPaise) * BigInt(cameraCount);
+  if (total > BigInt(Number.MAX_SAFE_INTEGER))
+    throw new AuthError(400, 'INVALID_PRICING', 'Subscription total is too large.');
+  return Number(total);
 }
 
 function page<T>(items: T[], total: number, p: number, limit: number) {
@@ -107,14 +146,15 @@ export async function listPlans(auth: AuthContext, q = '', status = 'ACTIVE', p 
   const filter: Record<string, unknown> = { status };
   if (q) filter.name = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
   const [items, total] = await Promise.all([
-    PlanModel.find(filter)
-      .sort({ name: 1 })
-      .skip((p - 1) * limit)
-      .limit(limit)
-      .lean(),
+    PlanModel.find(filter).sort({ name: 1 }).lean(),
     PlanModel.countDocuments(filter),
   ]);
-  return page(items, total, p, limit);
+  const months = (item: (typeof items)[number]) =>
+    ({ MONTHLY: 1, QUARTERLY: 3, HALF_YEARLY: 6, YEARLY: 12, CUSTOM: Number.POSITIVE_INFINITY })[
+      item.duration as Duration
+    ];
+  items.sort((a, b) => months(a) - months(b) || a.name.localeCompare(b.name));
+  return page(items.slice((p - 1) * limit, p * limit), total, p, limit);
 }
 
 export async function createPlan(
@@ -123,6 +163,7 @@ export async function createPlan(
     description?: string;
     duration: Duration;
     customDurationDays?: number;
+    customDurationMonths?: number;
     pricePaise: number;
   },
   auth: AuthContext,
@@ -146,6 +187,7 @@ export async function updatePlan(
     description: string;
     duration: Duration;
     customDurationDays: number;
+    customDurationMonths: number;
     pricePaise: number;
   }>,
   auth: AuthContext,
@@ -155,7 +197,12 @@ export async function updatePlan(
   if (!plan || plan.status !== 'ACTIVE') throw missing();
   const before = plan.toObject();
   Object.assign(plan, input);
-  if (input.duration && input.duration !== 'CUSTOM') plan.customDurationDays = undefined;
+  if (input.duration && input.duration !== 'CUSTOM') {
+    plan.customDurationDays = undefined;
+    plan.customDurationMonths = undefined;
+  }
+  if (input.customDurationMonths !== undefined) plan.customDurationDays = undefined;
+  if (input.customDurationDays !== undefined) plan.customDurationMonths = undefined;
   await plan.save();
   await AuditLogModel.create({
     actorUserId: auth.userId,
@@ -184,7 +231,7 @@ export async function archivePlan(planId: string, auth: AuthContext) {
 
 async function createPeriod(
   customerId: string,
-  planId: string,
+  planId: string | undefined,
   startsAt: Date,
   auth: AuthContext,
   opts: {
@@ -192,23 +239,64 @@ async function createPeriod(
     previousId?: string;
     invoiceDueAt?: Date;
     periodNumber?: number;
-  } = {},
+  } & SubscriptionPricing = {},
 ) {
-  const plan = await PlanModel.findOne({ _id: planId, status: 'ACTIVE' }).lean();
-  if (!plan) throw new AuthError(400, 'PLAN_UNAVAILABLE', 'Choose an active subscription plan.');
-  const period = calculatePeriod(
-    startsAt,
-    plan.duration as Duration,
-    plan.customDurationDays ?? undefined,
-  );
+  if (Boolean(planId) === Boolean(opts.customPlan))
+    throw new AuthError(400, 'PLAN_UNAVAILABLE', 'Choose one active or custom plan.');
+  const plan = planId ? await PlanModel.findOne({ _id: planId, status: 'ACTIVE' }).lean() : null;
+  if (planId && !plan)
+    throw new AuthError(400, 'PLAN_UNAVAILABLE', 'Choose an active subscription plan.');
+  const customer = await CustomerModel.findById(customerId)
+    .select('cameraCount customerNumber displayName shopName shopAddress')
+    .lean();
+  if (!customer) throw missing();
+  const cameraCount = opts.cameraCount ?? customer.cameraCount;
+  if (cameraCount === undefined || cameraCount === null)
+    throw new AuthError(
+      400,
+      'CAMERA_COUNT_REQUIRED',
+      'Enter the number of cameras before assigning a subscription.',
+    );
+  const pricePerCameraPaise =
+    opts.customPlan?.pricePerCameraPaise ?? opts.pricePerCameraPaise ?? plan?.pricePaise;
+  if (pricePerCameraPaise === undefined)
+    throw new AuthError(400, 'INVALID_PRICING', 'Price per camera is required.');
+  const amountPaise = calculateCameraTotal(pricePerCameraPaise, cameraCount);
+  const durationMonths =
+    opts.customPlan?.durationMonths ??
+    opts.durationMonths ??
+    (plan?.duration === 'CUSTOM'
+      ? (plan.customDurationMonths ?? undefined)
+      : ({ MONTHLY: 1, QUARTERLY: 3, HALF_YEARLY: 6, YEARLY: 12 } as Record<string, number>)[
+          plan?.duration ?? ''
+        ]);
+  const period = durationMonths
+    ? calculateMonthPeriod(startsAt, durationMonths)
+    : calculatePeriod(startsAt, plan!.duration as Duration, plan!.customDurationDays ?? undefined);
+  const planName = opts.customPlan?.name ?? plan!.name;
   const now = new Date();
   const status = period.endsAt < now ? 'EXPIRED' : period.startsAt > now ? 'UPCOMING' : 'ACTIVE';
   const subscription = await SubscriptionModel.create({
     customerId,
-    planId,
-    planNameSnapshot: plan.name,
+    ...(planId ? { planId } : {}),
+    planNameSnapshot: planName,
+    cameraCount,
+    pricePerCameraPaise,
+    ...(durationMonths ? { durationMonths } : {}),
+    customPrice: Boolean(opts.customPlan || (plan && pricePerCameraPaise !== plan.pricePaise)),
+    customDuration: Boolean(
+      opts.customPlan ||
+      (plan &&
+        opts.durationMonths !== undefined &&
+        opts.durationMonths !==
+          (plan.customDurationMonths ??
+            ({ MONTHLY: 1, QUARTERLY: 3, HALF_YEARLY: 6, YEARLY: 12 } as Record<string, number>)[
+              plan.duration
+            ])),
+    ),
+    nextDueAt: period.endsAt,
     paymentStatus: 'UNPAID',
-    amountPaise: plan.pricePaise,
+    amountPaise,
     startsAt: period.startsAt,
     endsAt: period.endsAt,
     status,
@@ -222,10 +310,6 @@ async function createPeriod(
     ? `subscription:${opts.renewalKey}`
     : `subscription:${subscription.id}:initial`;
   try {
-    const customer = await CustomerModel.findById(customerId)
-      .select('customerNumber displayName shopName shopAddress')
-      .lean();
-    if (!customer) throw missing();
     const invoice = await InvoiceModel.create({
       customerSnapshot: {
         customerNumber: customer.customerNumber,
@@ -245,23 +329,25 @@ async function createPeriod(
       dueAt: opts.invoiceDueAt ?? new Date(),
       lines: [
         {
-          nameSnapshot: plan.name,
-          descriptionSnapshot: {
-            MONTHLY: '1 month',
-            QUARTERLY: '3 months',
-            HALF_YEARLY: '6 months',
-            YEARLY: '12 months',
-            CUSTOM: `${plan.customDurationDays} days`,
-          }[plan.duration],
-          quantity: 1,
-          unitPricePaise: plan.pricePaise,
-          lineTotalPaise: plan.pricePaise,
+          nameSnapshot: planName,
+          descriptionSnapshot: durationMonths
+            ? `${durationMonths} months | ${cameraCount} cameras x INR ${(pricePerCameraPaise / 100).toFixed(2)} per camera`
+            : {
+                MONTHLY: '1 month',
+                QUARTERLY: '3 months',
+                HALF_YEARLY: '6 months',
+                YEARLY: '12 months',
+                CUSTOM: `${plan!.customDurationDays} days`,
+              }[plan!.duration],
+          quantity: cameraCount,
+          unitPricePaise: pricePerCameraPaise,
+          lineTotalPaise: amountPaise,
         },
       ],
-      subtotalPaise: plan.pricePaise,
+      subtotalPaise: amountPaise,
       discountPaise: 0,
       taxPaise: 0,
-      totalPaise: plan.pricePaise,
+      totalPaise: amountPaise,
       currency: 'INR',
       status: 'ISSUED',
       taxConfigurationStatus: 'PENDING_APPROVAL',
@@ -275,9 +361,12 @@ async function createPeriod(
   const actor = await changedBy(auth);
   await event(subscription._id, auth.userId, opts.previousId ? 'RENEWED' : 'ASSIGNED', {
     invoiceId: invoiceId.toString(),
-    newPlanId: String(plan._id),
-    newPlanName: plan.name,
-    newAmountPaise: plan.pricePaise,
+    newPlanId: plan?._id ? String(plan._id) : null,
+    newPlanName: planName,
+    newAmountPaise: amountPaise,
+    cameraCount,
+    pricePerCameraPaise,
+    durationMonths: durationMonths ?? null,
     startsAt: period.startsAt,
     endsAt: period.endsAt,
     ...actor,
@@ -288,7 +377,7 @@ async function createPeriod(
     await enqueueForCustomer({
       customerId,
       type: 'SUBSCRIPTION_RENEWED',
-      message: `Your ${plan.name} subscription has been renewed through ${new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }).format(period.endsAt)}.`,
+      message: `Your ${planName} subscription has been renewed through ${new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }).format(period.endsAt)}.`,
       entityType: 'Subscription',
       entityId: subscription._id,
       deduplicationKey: `subscription-renewed:${subscription._id}`,
@@ -299,7 +388,7 @@ async function createPeriod(
 
 /** Create the required first subscription while a staff member creates a customer. */
 export async function assignInitialSubscription(
-  input: { customerId: string; planId: string; startsAt: string },
+  input: { customerId: string; planId?: string; startsAt: string } & SubscriptionPricing,
   auth: AuthContext,
 ) {
   if (auth.role === 'CUSTOMER') throw deny();
@@ -318,11 +407,16 @@ export async function assignInitialSubscription(
       'ACTIVE_SUBSCRIPTION_EXISTS',
       'This customer already has an active or upcoming subscription.',
     );
-  return createPeriod(input.customerId, input.planId, startsAt, auth);
+  return createPeriod(input.customerId, input.planId, startsAt, auth, input);
 }
 
 export async function assignSubscription(
-  input: { customerId: string; planId: string; startsAt: string; invoiceDueAt?: string },
+  input: {
+    customerId: string;
+    planId?: string;
+    startsAt: string;
+    invoiceDueAt?: string;
+  } & SubscriptionPricing,
   auth: AuthContext,
 ) {
   if (auth.role === 'CUSTOMER') throw deny();
@@ -343,12 +437,21 @@ export async function assignSubscription(
     );
   return createPeriod(input.customerId, input.planId, startsAt, auth, {
     invoiceDueAt: input.invoiceDueAt ? new Date(input.invoiceDueAt) : undefined,
+    cameraCount: input.cameraCount,
+    durationMonths: input.durationMonths,
+    pricePerCameraPaise: input.pricePerCameraPaise,
+    customPlan: input.customPlan,
   });
 }
 
 export async function renewSubscription(
   subscriptionId: string,
-  input: { renewalKey: string; planId?: string; startsAt?: string; invoiceDueAt?: string },
+  input: {
+    renewalKey: string;
+    planId?: string;
+    startsAt?: string;
+    invoiceDueAt?: string;
+  } & SubscriptionPricing,
   auth: AuthContext,
 ) {
   if (auth.role === 'CUSTOMER') throw deny();
@@ -376,7 +479,9 @@ export async function renewSubscription(
   try {
     next = await createPeriod(
       ref(current.customerId),
-      input.planId ?? ref(current.planId),
+      input.customPlan
+        ? undefined
+        : (input.planId ?? (current.planId ? ref(current.planId) : undefined)),
       startsAt,
       auth,
       {
@@ -384,6 +489,22 @@ export async function renewSubscription(
         previousId: current.id,
         periodNumber: current.periodNumber + 1,
         invoiceDueAt: input.invoiceDueAt ? new Date(input.invoiceDueAt) : undefined,
+        cameraCount: input.cameraCount,
+        durationMonths: input.planId
+          ? input.durationMonths
+          : (input.durationMonths ?? current.durationMonths ?? undefined),
+        pricePerCameraPaise: input.planId
+          ? input.pricePerCameraPaise
+          : (input.pricePerCameraPaise ?? current.pricePerCameraPaise ?? undefined),
+        customPlan:
+          input.customPlan ??
+          (!input.planId && !current.planId
+            ? {
+                name: current.planNameSnapshot ?? 'Custom Plan',
+                durationMonths: current.durationMonths ?? 1,
+                pricePerCameraPaise: current.pricePerCameraPaise ?? 0,
+              }
+            : undefined),
       },
     );
   } catch (error) {
@@ -397,10 +518,14 @@ export async function renewSubscription(
   await event(current._id, auth.userId, 'RENEWED', {
     nextSubscriptionId: next.id,
     renewalKey: input.renewalKey,
-    previousPlanId: ref(current.planId),
+    previousPlanId: current.planId ? ref(current.planId) : null,
     previousPlanName: current.planNameSnapshot,
     previousAmountPaise: current.amountPaise,
-    newPlanId: ref(next.planId),
+    newPlanId: next.planId ? ref(next.planId) : null,
+    previousCameraCount: current.cameraCount,
+    newCameraCount: next.cameraCount,
+    previousPricePerCameraPaise: current.pricePerCameraPaise,
+    newPricePerCameraPaise: next.pricePerCameraPaise,
     newPlanName: next.planNameSnapshot,
     newAmountPaise: next.amountPaise,
     startsAt: next.startsAt,
@@ -471,7 +596,7 @@ export async function listSubscriptions(
   }
   const [items, total] = await Promise.all([
     SubscriptionModel.find(filter)
-      .populate('customerId', 'customerNumber displayName')
+      .populate('customerId', 'customerNumber displayName cameraCount')
       .populate('planId', 'name duration customDurationDays pricePaise')
       .populate('invoiceId', 'invoiceNumber totalPaise status')
       .sort({ startsAt: -1 })

@@ -12,6 +12,8 @@ import {
 import {
   assignSubscription,
   calculatePeriod,
+  calculateMonthPeriod,
+  calculateCameraTotal,
   listPlans,
   listSubscriptions,
   runSubscriptionExpiryJob,
@@ -57,6 +59,27 @@ function chain(value: unknown) {
 describe('subscription rules', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('sorts standard plans by numeric month duration with custom templates last', async () => {
+    vi.spyOn(PlanModel, 'find').mockReturnValue(
+      chain([
+        { name: 'Gold', duration: 'HALF_YEARLY' },
+        { name: 'Platinum', duration: 'YEARLY' },
+        { name: 'Silver', duration: 'QUARTERLY' },
+        { name: 'Custom', duration: 'CUSTOM', customDurationDays: 20 },
+        { name: 'Bronze', duration: 'MONTHLY' },
+      ]) as never,
+    );
+    vi.spyOn(PlanModel, 'countDocuments').mockResolvedValue(5);
+    const result = await listPlans(admin);
+    expect(result.items.map((item) => item.duration)).toEqual([
+      'MONTHLY',
+      'QUARTERLY',
+      'HALF_YEARLY',
+      'YEARLY',
+      'CUSTOM',
+    ]);
+  });
+
   it('calculates calendar month periods with end-of-month clamping', () => {
     expect(calculatePeriod(new Date('2024-01-31T10:00:00Z'), 'MONTHLY').endsAt.toISOString()).toBe(
       '2024-02-29T10:00:00.000Z',
@@ -100,6 +123,27 @@ describe('subscription rules', () => {
     expect(find).not.toHaveBeenCalled();
   });
 
+  it('enforces employee assignment permission for customer-specific custom plans', async () => {
+    const findCustomer = vi.spyOn(CustomerModel, 'findOne');
+    const input = {
+      customerId: customerProfileId,
+      startsAt: '2026-12-10T00:00:00.000Z',
+      cameraCount: 4,
+      customPlan: { name: 'Special', durationMonths: 5, pricePerCameraPaise: 150000 },
+    };
+    await expect(assignSubscription(input, employee)).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'FORBIDDEN',
+    });
+    expect(findCustomer).not.toHaveBeenCalled();
+
+    const assigned = vi.spyOn(CustomerModel, 'exists').mockResolvedValue(null);
+    await expect(
+      assignSubscription(input, { ...employee, permissions: ['subscriptions:assign'] }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(assigned).toHaveBeenCalled();
+  });
+
   it('rejects a second active or upcoming subscription for the same customer', async () => {
     vi.spyOn(CustomerModel, 'findOne').mockReturnValue(chain({ _id: customerProfileId }) as never);
     vi.spyOn(SubscriptionModel, 'exists').mockResolvedValue({ _id: 'existing' } as never);
@@ -126,6 +170,44 @@ describe('subscription rules', () => {
     );
   });
 
+  it('calculates per-camera totals in integer paise without multiplying by duration', () => {
+    expect(calculateCameraTotal(300000, 1)).toBe(300000);
+    expect(calculateCameraTotal(300000, 2)).toBe(600000);
+    expect(calculateCameraTotal(1500000, 4)).toBe(6000000);
+    expect(() => calculateCameraTotal(300000, 0)).toThrow();
+    expect(() => calculateCameraTotal(300000, 1.5)).toThrow();
+  });
+
+  it('supports five-month custom periods and validates custom plan pricing', () => {
+    expect(calculateMonthPeriod(new Date('2026-01-31T12:00:00Z'), 5).endsAt.toISOString()).toBe(
+      '2026-06-30T12:00:00.000Z',
+    );
+    expect(
+      assignSubscriptionSchema.safeParse({
+        customerId: '665f00000000000000000001',
+        startsAt: '2026-01-31T12:00:00.000Z',
+        cameraCount: 4,
+        customPlan: {
+          name: 'Special Business Plan',
+          durationMonths: 5,
+          pricePerCameraPaise: 150000,
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      assignSubscriptionSchema.safeParse({
+        customerId: '665f00000000000000000001',
+        startsAt: '2026-01-31T12:00:00.000Z',
+        cameraCount: 0,
+        customPlan: {
+          name: 'Special Business Plan',
+          durationMonths: 5,
+          pricePerCameraPaise: 150000,
+        },
+      }).success,
+    ).toBe(false);
+  });
+
   it('validates custom plan duration and date inputs', () => {
     expect(
       createPlanSchema.safeParse({ name: 'Monthly', duration: 'MONTHLY', pricePaise: 100 }).success,
@@ -133,6 +215,14 @@ describe('subscription rules', () => {
     expect(
       createPlanSchema.safeParse({ name: 'Custom', duration: 'CUSTOM', pricePaise: 100 }).success,
     ).toBe(false);
+    expect(
+      createPlanSchema.safeParse({
+        name: 'Custom',
+        duration: 'CUSTOM',
+        customDurationMonths: 5,
+        pricePaise: 150000,
+      }).success,
+    ).toBe(true);
     expect(
       createPlanSchema.safeParse({
         name: 'Monthly',

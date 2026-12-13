@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { subscriptionPricingSchema } from '../subscriptions/subscription.schemas.js';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const phone = z.string().trim().max(32).optional();
@@ -36,15 +37,22 @@ export const createCustomerSchema = z
       .min(6, 'Password must be between 6 and 12 characters.')
       .max(12, 'Password must be between 6 and 12 characters.')
       .optional(),
-    subscriptionPlanId: objectId,
+    subscriptionPlanId: objectId.optional(),
+    cameraCount: z.number().int().safe().min(1).max(100000),
     subscriptionStartsAt: z.iso.datetime({ offset: true }),
     installationChargePaise: z.number().int().safe().min(0).optional(),
     assignedEmployeeIds: z.array(objectId).max(50).optional(),
     primaryEmployeeId: objectId.optional(),
   })
-  .strict();
+  .merge(subscriptionPricingSchema.omit({ cameraCount: true }))
+  .strict()
+  .refine(
+    (v) => Boolean(v.subscriptionPlanId) !== Boolean(v.customPlan),
+    'Choose a saved plan or a custom plan.',
+  );
 export const updateCustomerSchema = z
   .object({
+    cameraCount: z.number().int().safe().min(1).max(100000).optional(),
     displayName: z.string().trim().min(1).max(160).optional(),
     shopName: z.union([z.string().trim().max(160), z.null()]).optional(),
     shopAddress: z.union([z.string().trim().max(1_000), z.null()]).optional(),

@@ -126,7 +126,7 @@ describe('financial calculations and safeguards', () => {
     await createInvoice(
       {
         customerId,
-        dueAt: '2026-12-10T00:00:00.000Z',
+        dueAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
         lines: [{ productId, quantity: 1 }],
         installationChargePaise: 0,
         discountPaise: 0,

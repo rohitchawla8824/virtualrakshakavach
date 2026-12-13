@@ -6,35 +6,59 @@ export type Plan = {
   description?: string;
   duration: 'MONTHLY' | 'QUARTERLY' | 'HALF_YEARLY' | 'YEARLY' | 'CUSTOM';
   customDurationDays?: number;
+  customDurationMonths?: number;
   pricePaise: number;
   status: 'ACTIVE' | 'ARCHIVED';
 };
 export type Subscription = {
   id: string;
-  customerId: { customerNumber?: string; displayName: string } | string;
-  planId: Plan | string;
+  customerId: { customerNumber?: string; displayName: string; cameraCount?: number } | string;
+  planId?: Plan | string;
   invoiceId?: { invoiceNumber: string; totalPaise: number; status: string } | string;
   startsAt: string;
   endsAt: string;
   status: 'UPCOMING' | 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
   periodNumber: number;
+  cameraCount?: number;
+  pricePerCameraPaise?: number;
+  durationMonths?: number;
+  amountPaise?: number;
+  planNameSnapshot?: string;
+  customPrice?: boolean;
+  customDuration?: boolean;
+};
+export type SubscriptionPricing = {
+  cameraCount?: number;
+  durationMonths?: number;
+  pricePerCameraPaise?: number;
+  customPlan?: { name: string; durationMonths: number; pricePerCameraPaise: number };
 };
 export type Page<T> = {
   items: T[];
   pagination: { page: number; limit: number; total: number; pages: number };
 };
-export const fetchPlans = () => authenticatedApiRequest<Page<Plan>>('/subscriptions/plans');
+export const fetchPlans = () =>
+  authenticatedApiRequest<Page<Plan>>('/subscriptions/plans?limit=100');
 export const createPlan = (input: Partial<Plan>) =>
   authenticatedApiRequest('/subscriptions/plans', { method: 'POST', body: JSON.stringify(input) });
+export const updatePlan = (id: string, input: Partial<Plan>) =>
+  authenticatedApiRequest(`/subscriptions/plans/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+export const archivePlan = (id: string) =>
+  authenticatedApiRequest(`/subscriptions/plans/${id}`, { method: 'DELETE' });
 export const fetchSubscriptions = (status = '') =>
   authenticatedApiRequest<Page<Subscription>>(
     `/subscriptions?limit=100${status ? `&status=${status}` : ''}`,
   );
-export const assignSubscription = (input: {
-  customerId: string;
-  planId: string;
-  startsAt: string;
-}) =>
+export const assignSubscription = (
+  input: {
+    customerId: string;
+    planId?: string;
+    startsAt: string;
+  } & SubscriptionPricing,
+) =>
   authenticatedApiRequest('/subscriptions', {
     method: 'POST',
     body: JSON.stringify({
@@ -42,7 +66,10 @@ export const assignSubscription = (input: {
       startsAt: new Date(`${input.startsAt}T12:00:00+05:30`).toISOString(),
     }),
   });
-export const renewSubscription = (id: string, input: { planId?: string } = {}) =>
+export const renewSubscription = (
+  id: string,
+  input: { planId?: string } & SubscriptionPricing = {},
+) =>
   authenticatedApiRequest(`/subscriptions/${id}/renew`, {
     method: 'POST',
     body: JSON.stringify({ renewalKey: crypto.randomUUID(), ...input }),

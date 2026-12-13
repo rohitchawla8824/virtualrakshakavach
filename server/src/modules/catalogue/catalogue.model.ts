@@ -67,6 +67,7 @@ const planSchema = new Schema(
       required: true,
     },
     customDurationDays: { type: Number, min: 1, max: 3_650, validate: Number.isSafeInteger },
+    customDurationMonths: { type: Number, min: 1, max: 120, validate: Number.isSafeInteger },
     pricePaise: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
     description: { type: String, trim: true, maxlength: 2_000 },
     currency: { type: String, enum: ['INR'], default: 'INR', required: true },

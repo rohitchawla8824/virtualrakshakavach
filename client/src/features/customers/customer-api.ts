@@ -10,6 +10,7 @@ export type CustomerRecord = {
   email?: string;
   hasLogin?: boolean;
   phone?: string;
+  cameraCount?: number;
   installationChargePaise?: number;
   installationChargeBilled?: boolean;
   status: 'ACTIVE' | 'INACTIVE';
@@ -106,7 +107,11 @@ export function createCustomer(input: {
   email?: string;
   phone?: string;
   password?: string;
-  subscriptionPlanId: string;
+  subscriptionPlanId?: string;
+  customPlan?: { name: string; durationMonths: number; pricePerCameraPaise: number };
+  durationMonths?: number;
+  pricePerCameraPaise?: number;
+  cameraCount: number;
   subscriptionStartsAt: string;
   installationChargePaise?: number;
   assignedEmployeeIds?: string[];
@@ -128,6 +133,7 @@ export function createCustomerAccount(customerId: string, password: string) {
 export function updateCustomer(
   customerId: string,
   input: {
+    cameraCount?: number;
     displayName?: string;
     shopName?: string | null;
     shopAddress?: string | null;

@@ -66,6 +66,7 @@ const employee: AuthContext = {
 };
 const requiredSubscription = {
   subscriptionPlanId: '665f00000000000000000031',
+  cameraCount: 1,
   subscriptionStartsAt: '2026-11-30T06:30:00.000Z',
 };
 
@@ -527,6 +528,33 @@ describe('customer API access boundaries', () => {
   });
 
   it('rejects invalid search, pagination and customer input', async () => {
+    expect(
+      createCustomerSchema.safeParse({
+        ...requiredSubscription,
+        displayName: 'Asha',
+        cameraCount: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      createCustomerSchema.safeParse({
+        ...requiredSubscription,
+        displayName: 'Asha',
+        cameraCount: 1.5,
+      }).success,
+    ).toBe(false);
+    expect(updateCustomerSchema.safeParse({ cameraCount: 4 }).success).toBe(true);
+    expect(
+      createCustomerSchema.safeParse({
+        displayName: 'Asha',
+        cameraCount: 4,
+        subscriptionStartsAt: '2026-12-13T12:00:00.000Z',
+        customPlan: {
+          name: 'Special Business Plan',
+          durationMonths: 5,
+          pricePerCameraPaise: 150000,
+        },
+      }).success,
+    ).toBe(true);
     expect(
       customerListQuerySchema.safeParse({ page: '0', limit: '500', unexpected: 'x' }).success,
     ).toBe(false);

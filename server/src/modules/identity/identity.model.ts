@@ -59,6 +59,7 @@ const customerSchema = new Schema(
     shopAddress: { type: String, trim: true, maxlength: 1000 },
     email: { type: String, trim: true, lowercase: true, maxlength: 254 },
     phone: { type: String, trim: true, maxlength: 32 },
+    cameraCount: { type: Number, min: 1, max: 100000, validate: Number.isSafeInteger },
     installationChargePaise: {
       type: Number,
       min: 0,

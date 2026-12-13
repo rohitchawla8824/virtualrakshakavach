@@ -3,8 +3,14 @@ import { model, Schema } from 'mongoose';
 const subscriptionSchema = new Schema(
   {
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
-    planId: { type: Schema.Types.ObjectId, ref: 'Plan', required: true },
+    planId: { type: Schema.Types.ObjectId, ref: 'Plan' },
     planNameSnapshot: { type: String, trim: true, maxlength: 160 },
+    cameraCount: { type: Number, min: 1, max: 100000, validate: Number.isSafeInteger },
+    pricePerCameraPaise: { type: Number, min: 0, validate: Number.isSafeInteger },
+    durationMonths: { type: Number, min: 1, max: 120, validate: Number.isSafeInteger },
+    customPrice: { type: Boolean, default: false },
+    customDuration: { type: Boolean, default: false },
+    nextDueAt: { type: Date },
     amountPaise: { type: Number, min: 0, validate: Number.isSafeInteger },
     paymentStatus: { type: String, enum: ['UNPAID', 'PARTIALLY_PAID', 'PAID'] },
     invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice' },
@@ -34,7 +40,14 @@ const subscriptionEventSchema = new Schema(
     actorUserId: { type: Schema.Types.ObjectId, ref: 'User' },
     type: {
       type: String,
-      enum: ['ASSIGNED', 'RENEWED', 'CANCELLED', 'STATUS_CHANGED', 'EXPIRY_REMINDER_SENT'],
+      enum: [
+        'ASSIGNED',
+        'RENEWED',
+        'CANCELLED',
+        'STATUS_CHANGED',
+        'CAMERA_COUNT_CHANGED',
+        'EXPIRY_REMINDER_SENT',
+      ],
       required: true,
     },
     occurredAt: { type: Date, required: true, default: Date.now },

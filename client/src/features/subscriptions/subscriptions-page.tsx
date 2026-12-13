@@ -14,13 +14,17 @@ import { getCurrentUser } from '@/features/auth/auth-api';
 import { fetchCustomers } from '@/features/customers/customer-api';
 import {
   assignSubscription,
+  archivePlan,
   cancelSubscription,
   createPlan,
   fetchPlans,
   fetchSubscriptions,
   fetchSubscriptionHistory,
   renewSubscription,
+  updatePlan,
+  type Plan,
   type Subscription,
+  type SubscriptionPricing,
 } from './subscription-api';
 
 const indiaDate = (value: string) =>
@@ -41,6 +45,10 @@ const statusTone = (status: string) =>
 export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' }) {
   const [status, setStatus] = useState('');
   const [showPlan, setShowPlan] = useState(false);
+  const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
+  const [editingPrice, setEditingPrice] = useState('');
+  const [editingName, setEditingName] = useState('');
+  const [editingMonths, setEditingMonths] = useState('');
   const [showAssign, setShowAssign] = useState(false);
   const [duration, setDuration] = useState('MONTHLY');
   const [history, setHistory] = useState<Subscription | null>(null);
@@ -49,6 +57,10 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
   const [customerId, setCustomerId] = useState('');
   const [planId, setPlanId] = useState('');
   const [startsAt, setStartsAt] = useState(new Date().toISOString().slice(0, 10));
+  const [cameraCount, setCameraCount] = useState('1');
+  const [durationMonths, setDurationMonths] = useState('1');
+  const [pricePerCamera, setPricePerCamera] = useState('0');
+  const [customName, setCustomName] = useState('');
   const queryClient = useQueryClient();
   const { show, view } = useToasts();
   const userQuery = useQuery({ queryKey: ['current-user'], queryFn: getCurrentUser });
@@ -70,6 +82,60 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     role === 'ADMIN' || (userQuery.data?.permissions ?? []).includes('subscriptions:manage');
   const canAssign =
     role === 'ADMIN' || (userQuery.data?.permissions ?? []).includes('subscriptions:assign');
+  const selectPricingPlan = (id: string, renewal = false) => {
+    if (renewal) setRenewPlanId(id);
+    else setPlanId(id);
+    const plan = plansQuery.data?.items.find((item) => item.id === id);
+    if (plan) {
+      setDurationMonths(
+        String(
+          {
+            MONTHLY: 1,
+            QUARTERLY: 3,
+            HALF_YEARLY: 6,
+            YEARLY: 12,
+            CUSTOM: plan.customDurationMonths ?? '',
+          }[plan.duration],
+        ),
+      );
+      setPricePerCamera(String(plan.pricePaise / 100));
+    } else {
+      setDurationMonths('');
+      setPricePerCamera('');
+    }
+  };
+  const pricingInput = (id: string): SubscriptionPricing & { planId?: string } => {
+    const count = Number(cameraCount);
+    const months = Number(durationMonths);
+    const plan = plansQuery.data?.items.find((item) => item.id === id);
+    const legacyDaysPlan = plan?.duration === 'CUSTOM' && !plan.customDurationMonths;
+    if (
+      !Number.isInteger(count) ||
+      count < 1 ||
+      ((!legacyDaysPlan || durationMonths !== '') &&
+        (!Number.isInteger(months) || months < 1 || months > 120)) ||
+      !/^\d{1,12}(\.\d{1,2})?$/.test(pricePerCamera)
+    )
+      throw new Error('Enter a positive whole camera count, 1 to 120 months and a valid price.');
+    const [rupees, fraction = ''] = pricePerCamera.split('.');
+    const price = Number(BigInt(rupees) * 100n + BigInt(fraction.padEnd(2, '0')));
+    if (!Number.isSafeInteger(price)) throw new Error('Price is too large.');
+    return id === 'CUSTOM'
+      ? {
+          cameraCount: count,
+          customPlan: {
+            name: customName.trim() || 'Custom Plan',
+            durationMonths: months,
+            pricePerCameraPaise: price,
+          },
+        }
+      : {
+          planId: id,
+          cameraCount: count,
+          ...(durationMonths ? { durationMonths: months } : {}),
+          pricePerCameraPaise: price,
+        };
+  };
   const planMutation = useMutation({
     mutationFn: (input: Record<string, unknown>) => createPlan(input),
     onSuccess: () => {
@@ -79,8 +145,35 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     },
     onError: (e) => show(e instanceof Error ? e.message : 'Could not create plan.', 'error'),
   });
+  const editPlanMutation = useMutation({
+    mutationFn: ({
+      id,
+      pricePaise,
+      name,
+      customDurationMonths,
+    }: {
+      id: string;
+      pricePaise: number;
+      name: string;
+      customDurationMonths: number;
+    }) => updatePlan(id, { pricePaise, name, customDurationMonths }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['subscription-plans'] });
+      setEditingPlan(null);
+      show('Plan price updated.', 'success');
+    },
+    onError: (e) => show(e instanceof Error ? e.message : 'Could not update plan.', 'error'),
+  });
+  const archivePlanMutation = useMutation({
+    mutationFn: archivePlan,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['subscription-plans'] });
+      show('Plan deactivated.', 'success');
+    },
+    onError: (e) => show(e instanceof Error ? e.message : 'Could not deactivate plan.', 'error'),
+  });
   const assignMutation = useMutation({
-    mutationFn: () => assignSubscription({ customerId, planId, startsAt }),
+    mutationFn: () => assignSubscription({ customerId, startsAt, ...pricingInput(planId) }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['subscriptions'] });
       setShowAssign(false);
@@ -99,7 +192,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
   });
   const renewMutation = useMutation({
     mutationFn: ({ id, planId }: { id: string; planId?: string }) =>
-      renewSubscription(id, { planId }),
+      renewSubscription(id, pricingInput(planId ?? '')),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['subscriptions'] });
       setRenewing(null);
@@ -113,6 +206,62 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     enabled: Boolean(history),
   });
   const statusOptions = ['', 'UPCOMING', 'ACTIVE', 'EXPIRED', 'CANCELLED'];
+  const pricingFields = (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {(renewing ? renewPlanId : planId) === 'CUSTOM' && (
+        <Field
+          label="Custom plan name"
+          value={customName}
+          onChange={(e) => setCustomName(e.target.value)}
+          placeholder="Custom Plan"
+        />
+      )}
+      <Field
+        label="Duration (months)"
+        type="number"
+        min="1"
+        max="120"
+        step="1"
+        required={
+          !(
+            plansQuery.data?.items.find((item) => item.id === (renewing ? renewPlanId : planId))
+              ?.duration === 'CUSTOM' &&
+            !plansQuery.data?.items.find((item) => item.id === (renewing ? renewPlanId : planId))
+              ?.customDurationMonths
+          )
+        }
+        value={durationMonths}
+        onChange={(e) => setDurationMonths(e.target.value)}
+      />
+      <Field
+        label="Number of cameras"
+        type="number"
+        min="1"
+        step="1"
+        required
+        value={cameraCount}
+        onChange={(e) => setCameraCount(e.target.value)}
+      />
+      <Field
+        label="Price per camera (₹)"
+        type="number"
+        min="0"
+        step="0.01"
+        required
+        value={pricePerCamera}
+        onChange={(e) => setPricePerCamera(e.target.value)}
+      />
+      <Field
+        label="Total subscription (₹)"
+        readOnly
+        value={
+          Number.isFinite(Number(pricePerCamera) * Number(cameraCount))
+            ? String(Number(pricePerCamera) * Number(cameraCount))
+            : ''
+        }
+      />
+    </div>
+  );
   return (
     <main className="space-y-6 p-4 sm:p-7">
       {view}
@@ -152,10 +301,45 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                   <p className="font-semibold">{plan.name}</p>
                   <p className="mt-1 text-sm text-slate-500">
                     {plan.duration === 'CUSTOM'
-                      ? `${plan.customDurationDays} days`
+                      ? plan.customDurationMonths
+                        ? `${plan.customDurationMonths} months`
+                        : `${plan.customDurationDays} days`
                       : plan.duration.replace('_', ' ').toLowerCase()}
                   </p>
-                  <p className="mt-2 font-bold">{inr(plan.pricePaise)}</p>
+                  <p className="mt-2 font-bold">{inr(plan.pricePaise)} per camera</p>
+                  {role === 'ADMIN' && plan.duration === 'CUSTOM' && (
+                    <div className="mt-3 flex gap-2">
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setEditingPlan(plan);
+                          setEditingPrice(String(plan.pricePaise / 100));
+                          setEditingName(plan.name);
+                          setEditingMonths(
+                            String(
+                              plan.customDurationMonths ??
+                                Math.ceil((plan.customDurationDays ?? 30) / 30),
+                            ),
+                          );
+                        }}
+                      >
+                        Edit plan
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              'Deactivate this plan template? Existing subscriptions remain unchanged.',
+                            )
+                          )
+                            archivePlanMutation.mutate(plan.id);
+                        }}
+                      >
+                        Deactivate
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -219,7 +403,23 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                   const customer = typeof sub.customerId === 'object' ? sub.customerId : undefined;
                   return (
                     <tr key={sub.id} className="border-t border-slate-100">
-                      <td className="px-4 py-3 font-medium">{plan?.name ?? 'Plan'}</td>
+                      <td className="px-4 py-3 font-medium">
+                        {sub.planNameSnapshot ?? plan?.name ?? 'Plan'}
+                        <p className="text-xs text-slate-500">
+                          {sub.cameraCount ?? '—'} cameras ·{' '}
+                          {sub.pricePerCameraPaise !== undefined
+                            ? inr(sub.pricePerCameraPaise)
+                            : '—'}{' '}
+                          each · {sub.amountPaise !== undefined ? inr(sub.amountPaise) : '—'} total
+                        </p>
+                        {(sub.customPrice || sub.customDuration) && (
+                          <p className="text-xs text-cyan-700">
+                            {sub.customPrice ? 'Custom price' : ''}
+                            {sub.customPrice && sub.customDuration ? ' · ' : ''}
+                            {sub.customDuration ? 'Custom duration' : ''}
+                          </p>
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         <p className="font-medium">{customer?.displayName ?? 'Customer'}</p>
                         {customer?.customerNumber && (
@@ -248,7 +448,30 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                               variant="ghost"
                               className="min-h-8 px-2"
                               onClick={() => {
-                                setRenewPlanId(typeof sub.planId === 'object' ? sub.planId.id : '');
+                                setRenewPlanId(
+                                  typeof sub.planId === 'object' ? sub.planId.id : 'CUSTOM',
+                                );
+                                setCameraCount(
+                                  String(
+                                    (typeof sub.customerId === 'object'
+                                      ? sub.customerId.cameraCount
+                                      : undefined) ??
+                                      sub.cameraCount ??
+                                      1,
+                                  ),
+                                );
+                                setDurationMonths(
+                                  sub.durationMonths ? String(sub.durationMonths) : '',
+                                );
+                                setPricePerCamera(
+                                  String(
+                                    (sub.pricePerCameraPaise ??
+                                      (typeof sub.planId === 'object'
+                                        ? sub.planId.pricePaise
+                                        : 0)) / 100,
+                                  ),
+                                );
+                                setCustomName(sub.planNameSnapshot ?? 'Custom Plan');
                                 setRenewing(sub);
                               }}
                             >
@@ -291,7 +514,9 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                   description: f.get('description'),
                   duration,
                   pricePaise: Math.round(Number(f.get('price')) * 100),
-                  ...(duration === 'CUSTOM' ? { customDurationDays: Number(f.get('days')) } : {}),
+                  ...(duration === 'CUSTOM'
+                    ? { customDurationMonths: Number(f.get('months')) }
+                    : {}),
                 });
               }}
             >
@@ -310,14 +535,90 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                 </select>
               </label>
               {duration === 'CUSTOM' && (
-                <Field label="Days" name="days" type="number" min="1" max="3650" required />
+                <Field
+                  label="Months"
+                  name="months"
+                  type="number"
+                  min="1"
+                  max="120"
+                  step="1"
+                  required
+                />
               )}
-              <Field label="Price (₹)" name="price" type="number" min="0" step="0.01" required />
+              <Field
+                label="Price per camera (₹)"
+                name="price"
+                type="number"
+                min="0"
+                step="0.01"
+                required
+              />
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="secondary" onClick={() => setShowPlan(false)}>
                   Close
                 </Button>
                 <Button disabled={planMutation.isPending}>Save plan</Button>
+              </div>
+            </form>
+          </Panel>
+        </div>
+      )}
+      {editingPlan && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
+          <Panel className="w-full max-w-md p-6">
+            <h2 className="mb-4 text-xl font-bold">Edit {editingPlan.name}</h2>
+            <form
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (
+                  !/^\d{1,12}(\.\d{1,2})?$/.test(editingPrice) ||
+                  !Number.isInteger(Number(editingMonths)) ||
+                  Number(editingMonths) < 1 ||
+                  Number(editingMonths) > 120
+                ) {
+                  show('Enter a valid price and duration.', 'error');
+                  return;
+                }
+                const [rupees, fraction = ''] = editingPrice.split('.');
+                editPlanMutation.mutate({
+                  id: editingPlan.id,
+                  name: editingName.trim(),
+                  customDurationMonths: Number(editingMonths),
+                  pricePaise: Number(BigInt(rupees) * 100n + BigInt(fraction.padEnd(2, '0'))),
+                });
+              }}
+            >
+              <Field
+                label="Plan name"
+                required
+                value={editingName}
+                onChange={(e) => setEditingName(e.target.value)}
+              />
+              <Field
+                label="Duration (months)"
+                type="number"
+                min="1"
+                max="120"
+                step="1"
+                required
+                value={editingMonths}
+                onChange={(e) => setEditingMonths(e.target.value)}
+              />
+              <Field
+                label="Price per camera (₹)"
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                value={editingPrice}
+                onChange={(e) => setEditingPrice(e.target.value)}
+              />
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="secondary" onClick={() => setEditingPlan(null)}>
+                  Cancel
+                </Button>
+                <Button disabled={editPlanMutation.isPending}>Save</Button>
               </div>
             </form>
           </Panel>
@@ -336,15 +637,18 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
               <select
                 className="field mt-1 w-full rounded-xl border p-2.5"
                 value={renewPlanId}
-                onChange={(event) => setRenewPlanId(event.target.value)}
+                onChange={(event) => selectPricingPlan(event.target.value, true)}
               >
+                <option value="">Select a plan</option>
                 {(plansQuery.data?.items ?? []).map((plan) => (
                   <option key={plan.id} value={plan.id}>
-                    {plan.name} · {inr(plan.pricePaise)}
+                    {plan.name} · {inr(plan.pricePaise)} per camera
                   </option>
                 ))}
+                <option value="CUSTOM">Custom Plan</option>
               </select>
             </label>
+            {pricingFields}
             <div className="mt-5 flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setRenewing(null)}>
                 Cancel
@@ -376,7 +680,15 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                   required
                   className="field mt-1 w-full rounded-xl border p-2.5"
                   value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
+                  onChange={(e) => {
+                    setCustomerId(e.target.value);
+                    setCameraCount(
+                      String(
+                        customersQuery.data?.items.find((item) => item.id === e.target.value)
+                          ?.cameraCount ?? 1,
+                      ),
+                    );
+                  }}
                 >
                   <option value="">Select a customer</option>
                   {customersQuery.data?.items.map((c) => (
@@ -392,7 +704,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                   required
                   className="field mt-1 w-full rounded-xl border p-2.5"
                   value={planId}
-                  onChange={(e) => setPlanId(e.target.value)}
+                  onChange={(e) => selectPricingPlan(e.target.value)}
                 >
                   <option value="">Select a plan</option>
                   {plansQuery.data?.items.map((p) => (
@@ -400,8 +712,10 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                       {p.name}
                     </option>
                   ))}
+                  <option value="CUSTOM">Custom Plan</option>
                 </select>
               </label>
+              {pricingFields}
               <Field
                 label="Start date"
                 type="date"
@@ -449,6 +763,48 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                       const rows = [
                         ['Previous plan', metadata.previousPlanName],
                         ['New plan', metadata.newPlanName],
+                        [
+                          'Previous cameras',
+                          metadata.previousCameraCount === undefined
+                            ? undefined
+                            : String(metadata.previousCameraCount),
+                        ],
+                        [
+                          'New cameras',
+                          metadata.newCameraCount === undefined
+                            ? metadata.cameraCount === undefined
+                              ? undefined
+                              : String(metadata.cameraCount)
+                            : String(metadata.newCameraCount),
+                        ],
+                        [
+                          'Price per camera',
+                          typeof metadata.pricePerCameraPaise === 'number'
+                            ? inr(metadata.pricePerCameraPaise)
+                            : undefined,
+                        ],
+                        [
+                          'Previous price per camera',
+                          typeof metadata.previousPricePerCameraPaise === 'number'
+                            ? inr(metadata.previousPricePerCameraPaise)
+                            : undefined,
+                        ],
+                        [
+                          'New price per camera',
+                          typeof metadata.newPricePerCameraPaise === 'number'
+                            ? inr(metadata.newPricePerCameraPaise)
+                            : undefined,
+                        ],
+                        [
+                          'Duration',
+                          typeof metadata.durationMonths === 'number'
+                            ? `${metadata.durationMonths} months`
+                            : undefined,
+                        ],
+                        [
+                          'Applies from',
+                          metadata.appliesFrom === 'NEXT_RENEWAL' ? 'Next renewal' : undefined,
+                        ],
                         [
                           'Previous amount',
                           typeof metadata.previousAmountPaise === 'number'

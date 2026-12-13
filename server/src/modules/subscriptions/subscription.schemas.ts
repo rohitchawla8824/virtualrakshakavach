@@ -6,6 +6,19 @@ const pageQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
+const customPlan = z
+  .object({
+    name: z.string().trim().min(1).max(160),
+    durationMonths: z.number().int().min(1).max(120),
+    pricePerCameraPaise: z.number().int().safe().min(0),
+  })
+  .strict();
+export const subscriptionPricingSchema = z.object({
+  cameraCount: z.number().int().min(1).max(100000).optional(),
+  durationMonths: z.number().int().min(1).max(120).optional(),
+  pricePerCameraPaise: z.number().int().safe().min(0).optional(),
+  customPlan: customPlan.optional(),
+});
 
 export const planIdParamsSchema = z.object({ planId: id });
 export const subscriptionIdParamsSchema = z.object({ subscriptionId: id });
@@ -26,16 +39,19 @@ export const createPlanSchema = z
     description: z.string().trim().max(2_000).optional(),
     duration: z.enum(['MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'YEARLY', 'CUSTOM']),
     customDurationDays: z.number().int().min(1).max(3_650).optional(),
+    customDurationMonths: z.number().int().min(1).max(120).optional(),
     pricePaise: z.number().int().safe().min(0),
   })
   .strict()
   .refine(
     (v) =>
       v.duration === 'CUSTOM'
-        ? v.customDurationDays !== undefined
-        : v.customDurationDays === undefined,
+        ? Number(v.customDurationDays !== undefined) +
+            Number(v.customDurationMonths !== undefined) ===
+          1
+        : v.customDurationDays === undefined && v.customDurationMonths === undefined,
     {
-      message: 'Custom duration days are required only for CUSTOM plans.',
+      message: 'Provide either custom duration days or months for CUSTOM plans.',
       path: ['customDurationDays'],
     },
   );
@@ -45,21 +61,33 @@ export const updatePlanSchema = z
     description: z.string().trim().max(2_000).optional(),
     duration: z.enum(['MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'YEARLY', 'CUSTOM']).optional(),
     customDurationDays: z.number().int().min(1).max(3_650).optional(),
+    customDurationMonths: z.number().int().min(1).max(120).optional(),
     pricePaise: z.number().int().safe().min(0).optional(),
   })
   .strict()
-  .refine((v) => v.duration !== 'CUSTOM' || v.customDurationDays !== undefined, {
-    message: 'Custom duration days are required for CUSTOM plans.',
-    path: ['customDurationDays'],
-  });
+  .refine(
+    (v) =>
+      v.duration !== 'CUSTOM' ||
+      v.customDurationDays !== undefined ||
+      v.customDurationMonths !== undefined,
+    {
+      message: 'Custom duration days or months are required for CUSTOM plans.',
+      path: ['customDurationDays'],
+    },
+  );
 export const assignSubscriptionSchema = z
   .object({
     customerId: id,
-    planId: id,
+    planId: id.optional(),
     startsAt: date,
     invoiceDueAt: date.optional(),
   })
-  .strict();
+  .merge(subscriptionPricingSchema)
+  .strict()
+  .refine(
+    (v) => Boolean(v.planId) !== Boolean(v.customPlan),
+    'Choose a saved plan or a custom plan.',
+  );
 export const renewSubscriptionSchema = z
   .object({
     renewalKey: z.string().trim().min(8).max(128),
@@ -67,5 +95,7 @@ export const renewSubscriptionSchema = z
     startsAt: date.optional(),
     invoiceDueAt: date.optional(),
   })
-  .strict();
+  .merge(subscriptionPricingSchema)
+  .strict()
+  .refine((v) => !(v.planId && v.customPlan), 'Choose one plan.');
 export const relatedSubscriptionQuerySchema = pageQuery;

@@ -56,6 +56,10 @@ type CustomerFormValues = {
   password?: string;
   confirmPassword?: string;
   subscriptionPlanId: string;
+  customPlan?: { name: string; durationMonths: number; pricePerCameraPaise: number };
+  durationMonths?: number;
+  pricePerCameraPaise?: number;
+  cameraCount: number;
   subscriptionStartsAt: string;
   installationChargePaise?: number;
   assignedEmployeeIds: string[];
@@ -65,6 +69,7 @@ type CustomerEditorProps = {
   role: WorkspaceRole;
   customer?: CustomerRecord;
   installationChargeEditable: boolean;
+  cameraEditable: boolean;
   onClose: () => void;
   onSave: (values: CustomerFormValues, customer?: CustomerRecord) => Promise<void>;
 };
@@ -104,6 +109,22 @@ function calculatePlanEnd(startDate: string, plan: Plan) {
   }
   return date;
 }
+function calculateMonthsEnd(startDate: string, months: number) {
+  const date = new Date(`${startDate}T12:00:00Z`);
+  if (!Number.isFinite(date.getTime()) || !Number.isInteger(months) || months < 1) return '';
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + months);
+  date.setUTCDate(
+    Math.min(
+      day,
+      new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate(),
+    ),
+  );
+  return new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }).format(
+    date,
+  );
+}
 
 const formatDate = (value: unknown) => {
   if (typeof value !== 'string') return '—';
@@ -139,6 +160,7 @@ function CustomerEditor({
   role,
   customer,
   installationChargeEditable,
+  cameraEditable,
   onClose,
   onSave,
 }: CustomerEditorProps) {
@@ -152,6 +174,10 @@ function CustomerEditor({
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [subscriptionPlanId, setSubscriptionPlanId] = useState('');
+  const [customPlanName, setCustomPlanName] = useState('');
+  const [durationMonths, setDurationMonths] = useState('');
+  const [pricePerCamera, setPricePerCamera] = useState('');
+  const [cameraCount, setCameraCount] = useState(customer?.cameraCount?.toString() ?? '');
   const [subscriptionStartsAt, setSubscriptionStartsAt] = useState(
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
   );
@@ -178,6 +204,8 @@ function CustomerEditor({
     enabled: isCreate,
   });
   const selectedPlan = plans.data?.items.find((plan) => plan.id === subscriptionPlanId);
+  const isCustomPlan = subscriptionPlanId === 'CUSTOM';
+  const legacyDaysPlan = selectedPlan?.duration === 'CUSTOM' && !selectedPlan.customDurationMonths;
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -194,6 +222,23 @@ function CustomerEditor({
     setSaving(true);
     setError('');
     try {
+      if (
+        isCreate &&
+        (!Number.isInteger(Number(cameraCount)) ||
+          Number(cameraCount) < 1 ||
+          Number(cameraCount) > 100000 ||
+          !subscriptionPlanId)
+      )
+        throw new Error('Choose a plan and enter a positive whole camera count.');
+      if (
+        isCreate &&
+        (!legacyDaysPlan || durationMonths !== '') &&
+        (!Number.isInteger(Number(durationMonths)) ||
+          Number(durationMonths) < 1 ||
+          Number(durationMonths) > 120)
+      )
+        throw new Error('Duration must be 1 to 120 whole months.');
+      const selectedPrice = isCreate ? rupeesToPaise(pricePerCamera) : undefined;
       await onSave(
         {
           displayName,
@@ -203,6 +248,22 @@ function CustomerEditor({
           phone,
           ...(isCreate && isAdmin ? { password, confirmPassword } : {}),
           subscriptionPlanId,
+          ...(isCreate
+            ? {
+                ...(durationMonths ? { durationMonths: Number(durationMonths) } : {}),
+                pricePerCameraPaise: selectedPrice,
+              }
+            : {}),
+          ...(isCustomPlan
+            ? {
+                customPlan: {
+                  name: customPlanName.trim() || 'Custom Plan',
+                  durationMonths: Number(durationMonths),
+                  pricePerCameraPaise: selectedPrice!,
+                },
+              }
+            : {}),
+          cameraCount: cameraCount ? Number(cameraCount) : 0,
           subscriptionStartsAt: new Date(`${subscriptionStartsAt}T12:00:00+05:30`).toISOString(),
           ...(installationChargeEditable
             ? { installationChargePaise: rupeesToPaise(installationCharge) }
@@ -357,6 +418,23 @@ function CustomerEditor({
             />
           )}
         </div>
+        {!isCreate && cameraEditable && (
+          <div className="mt-4">
+            <Field
+              label="Number of cameras"
+              type="number"
+              min="1"
+              max="100000"
+              step="1"
+              value={cameraCount}
+              onChange={(event) => setCameraCount(event.target.value)}
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Camera changes apply to the next renewal. Existing subscription and issued invoices
+              keep their original pricing.
+            </p>
+          </div>
+        )}
         {isCreate && (
           <section
             className="mt-5 rounded-xl border border-slate-200 p-4"
@@ -377,10 +455,6 @@ function CustomerEditor({
                   Retry
                 </Button>
               </div>
-            ) : !plans.data?.items.length ? (
-              <p role="alert" className="mt-3 text-sm text-danger">
-                No active subscription plans are available. Create a plan before adding a customer.
-              </p>
             ) : (
               <div className="mt-3 grid gap-4 sm:grid-cols-2">
                 <label className="block space-y-1.5 text-sm font-medium text-slate-700">
@@ -388,25 +462,95 @@ function CustomerEditor({
                   <select
                     required
                     value={subscriptionPlanId}
-                    onChange={(event) => setSubscriptionPlanId(event.target.value)}
+                    onChange={(event) => {
+                      const id = event.target.value;
+                      setSubscriptionPlanId(id);
+                      const plan = plans.data?.items.find((item) => item.id === id);
+                      setDurationMonths(
+                        plan
+                          ? String(
+                              {
+                                MONTHLY: 1,
+                                QUARTERLY: 3,
+                                HALF_YEARLY: 6,
+                                YEARLY: 12,
+                                CUSTOM: plan.customDurationMonths ?? '',
+                              }[plan.duration],
+                            )
+                          : '',
+                      );
+                      setPricePerCamera(plan ? moneyInput(plan.pricePaise) : '');
+                    }}
                     className="field w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm"
                   >
                     <option value="">Choose a plan</option>
-                    {plans.data.items.map((plan: Plan) => (
+                    {(plans.data?.items ?? []).map((plan: Plan) => (
                       <option key={plan.id} value={plan.id}>
                         {plan.name} ·{' '}
                         {plan.duration === 'CUSTOM'
-                          ? `${plan.customDurationDays} days`
+                          ? plan.customDurationMonths
+                            ? `${plan.customDurationMonths} months`
+                            : `${plan.customDurationDays} days`
                           : plan.duration.replaceAll('_', ' ').toLowerCase()}
                       </option>
                     ))}
+                    <option value="CUSTOM">Custom Plan</option>
                   </select>
                 </label>
+                {isCustomPlan && (
+                  <Field
+                    label="Custom plan name"
+                    value={customPlanName}
+                    onChange={(event) => setCustomPlanName(event.target.value)}
+                    placeholder="Custom Plan"
+                  />
+                )}
                 <Field
-                  label="Subscription amount (₹)"
-                  value={selectedPlan ? formatRupees(selectedPlan.pricePaise) : ''}
+                  label="Duration (months)"
+                  type="number"
+                  min="1"
+                  max="120"
+                  step="1"
+                  required={!legacyDaysPlan}
+                  value={durationMonths}
+                  onChange={(event) => setDurationMonths(event.target.value)}
+                />
+                {legacyDaysPlan && (
+                  <p className="text-xs text-slate-500">
+                    Saved plan duration: {selectedPlan.customDurationDays} days. Leave months blank
+                    to keep it.
+                  </p>
+                )}
+                <Field
+                  label="Price per camera (₹)"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={pricePerCamera}
+                  onChange={(event) => setPricePerCamera(event.target.value)}
+                />
+                <Field
+                  label="Number of cameras"
+                  type="number"
+                  min="1"
+                  max="100000"
+                  step="1"
+                  required
+                  value={cameraCount}
+                  onChange={(event) => setCameraCount(event.target.value)}
+                />
+                <Field
+                  label="Total subscription amount (₹)"
+                  value={
+                    pricePerCamera &&
+                    cameraCount &&
+                    /^\d+(\.\d{1,2})?$/.test(pricePerCamera) &&
+                    /^\d+$/.test(cameraCount)
+                      ? formatRupees(rupeesToPaise(pricePerCamera) * Number(cameraCount))
+                      : ''
+                  }
                   readOnly
-                  placeholder="Set by selected plan"
                 />
                 <Field
                   label="Subscription start date"
@@ -418,15 +562,31 @@ function CustomerEditor({
                 <Field
                   label="Subscription end date"
                   value={
-                    selectedPlan
-                      ? new Intl.DateTimeFormat('en-IN', {
-                          dateStyle: 'medium',
-                          timeZone: 'Asia/Kolkata',
-                        }).format(calculatePlanEnd(subscriptionStartsAt, selectedPlan))
-                      : ''
+                    durationMonths
+                      ? calculateMonthsEnd(subscriptionStartsAt, Number(durationMonths))
+                      : selectedPlan
+                        ? new Intl.DateTimeFormat('en-IN', {
+                            dateStyle: 'medium',
+                            timeZone: 'Asia/Kolkata',
+                          }).format(calculatePlanEnd(subscriptionStartsAt, selectedPlan))
+                        : ''
                   }
                   readOnly
                   placeholder="Calculated from plan duration"
+                />
+                <Field
+                  label="Next due date"
+                  value={
+                    durationMonths
+                      ? calculateMonthsEnd(subscriptionStartsAt, Number(durationMonths))
+                      : selectedPlan && legacyDaysPlan
+                        ? new Intl.DateTimeFormat('en-IN', {
+                            dateStyle: 'medium',
+                            timeZone: 'Asia/Kolkata',
+                          }).format(calculatePlanEnd(subscriptionStartsAt, selectedPlan))
+                        : ''
+                  }
+                  readOnly
                 />
                 <div className="sm:col-span-2">
                   <p className="text-xs text-slate-500">
@@ -749,7 +909,12 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     if (!customer) {
       const created = await createCustomer({
         displayName: values.displayName,
-        subscriptionPlanId: values.subscriptionPlanId,
+        ...(values.customPlan
+          ? { customPlan: values.customPlan }
+          : { subscriptionPlanId: values.subscriptionPlanId }),
+        durationMonths: values.durationMonths,
+        pricePerCameraPaise: values.pricePerCameraPaise,
+        cameraCount: values.cameraCount,
         subscriptionStartsAt: values.subscriptionStartsAt,
         ...(values.password ? { password: values.password } : {}),
         ...(values.email.trim() ? { email: values.email.trim() } : {}),
@@ -780,6 +945,10 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     const changedEmail = values.email.trim().toLowerCase() !== (customer.email ?? '').toLowerCase();
     {
       await updateCustomer(customer.id, {
+        ...(values.cameraCount > 0 &&
+        (role === 'ADMIN' || session.data?.permissions?.includes('subscriptions:assign'))
+          ? { cameraCount: values.cameraCount }
+          : {}),
         displayName: values.displayName,
         shopName: values.shopName.trim() || null,
         shopAddress: values.shopAddress.trim() || null,
@@ -947,7 +1116,8 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                                   </p>
                                   <p>
                                     {formatRupees(customer.currentSubscription.amountPaise)} ·{' '}
-                                    {customer.currentSubscription.status}
+                                    {customer.currentSubscription.status} ·{' '}
+                                    {customer.cameraCount ?? '—'} cameras
                                   </p>
                                   <p className="text-xs">
                                     Expires {formatDate(customer.currentSubscription.endsAt)}
@@ -1086,6 +1256,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                         {currentCustomer.shopAddress}
                       </p>
                     )}
+                    <p className="mt-2 text-sm text-slate-700">
+                      Cameras: {currentCustomer?.cameraCount ?? '—'}
+                    </p>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       <p className="text-sm font-medium text-slate-700">
                         Installation charge:{' '}
@@ -1463,6 +1636,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                 ? session.data?.permissions?.includes('customers:update') === true &&
                   session.data?.permissions?.includes('installation-charges:update') === true
                 : session.data?.permissions?.includes('customers:create') === true))
+          }
+          cameraEditable={
+            role === 'ADMIN' || session.data?.permissions?.includes('subscriptions:assign') === true
           }
           onClose={() => setEditorOpen(false)}
           onSave={saveCustomer}

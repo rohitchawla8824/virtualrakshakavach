@@ -14,16 +14,20 @@ import {
 import { AuditLogModel } from '../operations/operations.model.js';
 import { InvoiceModel, PaymentAllocationModel, PaymentModel } from '../finance/finance.model.js';
 import { SubscriptionEventModel, SubscriptionModel } from '../subscriptions/subscription.model.js';
-import { assignInitialSubscription } from '../subscriptions/subscription.service.js';
+import {
+  assignInitialSubscription,
+  type SubscriptionPricing,
+} from '../subscriptions/subscription.service.js';
 
-type CustomerCreateInput = {
+type CustomerCreateInput = SubscriptionPricing & {
   displayName: string;
   shopName?: string;
   shopAddress?: string;
   email?: string;
   phone?: string;
   password?: string;
-  subscriptionPlanId: string;
+  subscriptionPlanId?: string;
+  cameraCount: number;
   subscriptionStartsAt: string;
   installationChargePaise?: number;
   assignedEmployeeIds?: string[];
@@ -31,6 +35,7 @@ type CustomerCreateInput = {
 };
 
 type CustomerUpdateInput = {
+  cameraCount?: number;
   displayName?: string;
   shopName?: string | null;
   shopAddress?: string | null;
@@ -230,7 +235,7 @@ export async function listCustomers(
   const [items, total] = await Promise.all([
     CustomerModel.find(filter)
       .select(
-        'customerNumber userId displayName shopName shopAddress email phone installationChargePaise assignedEmployeeIds primaryEmployeeId status createdAt updatedAt',
+        'customerNumber userId displayName shopName shopAddress email phone cameraCount installationChargePaise assignedEmployeeIds primaryEmployeeId status createdAt updatedAt',
       )
       .populate('assignedEmployeeIds', 'displayName status')
       .populate('primaryEmployeeId', 'displayName status')
@@ -399,6 +404,7 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
           email,
           phone: input.phone,
           installationChargePaise: input.installationChargePaise ?? 0,
+          cameraCount: input.cameraCount,
           ...(user ? { userId: user._id } : {}),
           assignedEmployeeIds,
           primaryEmployeeId,
@@ -429,6 +435,10 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
           customerId: String(customerId),
           planId: input.subscriptionPlanId,
           startsAt: input.subscriptionStartsAt,
+          cameraCount: input.cameraCount,
+          durationMonths: input.durationMonths,
+          pricePerCameraPaise: input.pricePerCameraPaise,
+          customPlan: input.customPlan,
         },
         auth,
       );
@@ -580,6 +590,7 @@ export async function updateCustomer(
   if (auth.role === 'CUSTOMER') throw forbidden();
   if (auth.role === 'EMPLOYEE') {
     requireEmployeePermission(auth, 'customers:update');
+    if ('cameraCount' in input) requireEmployeePermission(auth, 'subscriptions:assign');
     if ('installationChargePaise' in input)
       requireEmployeePermission(auth, 'installation-charges:update');
     if ('assignedEmployeeIds' in input || 'primaryEmployeeId' in input) throw forbidden();
@@ -588,6 +599,7 @@ export async function updateCustomer(
   const update: Record<string, unknown> = {};
   const unset: Record<string, ''> = {};
   if (input.displayName !== undefined) update.displayName = input.displayName.trim().toUpperCase();
+  if (input.cameraCount !== undefined) update.cameraCount = input.cameraCount;
   if (input.installationChargePaise !== undefined)
     update.installationChargePaise = input.installationChargePaise;
   if (input.email !== undefined) {
@@ -640,6 +652,27 @@ export async function updateCustomer(
     .populate('primaryEmployeeId', 'displayName status')
     .lean();
   if (!customer) throw notFound();
+  if (input.cameraCount !== undefined && input.cameraCount !== current.cameraCount) {
+    const activeSubscription = await SubscriptionModel.findOne({
+      customerId,
+      status: { $in: ['ACTIVE', 'UPCOMING'] },
+    })
+      .select('_id cameraCount')
+      .lean();
+    if (activeSubscription)
+      await SubscriptionEventModel.create({
+        subscriptionId: activeSubscription._id,
+        actorUserId: auth.userId,
+        type: 'CAMERA_COUNT_CHANGED',
+        metadata: {
+          previousCameraCount: current.cameraCount ?? null,
+          newCameraCount: input.cameraCount,
+          appliesFrom: 'NEXT_RENEWAL',
+          changedByRole: auth.role,
+        },
+        occurredAt: new Date(),
+      });
+  }
   await AuditLogModel.create({
     actorUserId: auth.userId,
     action: 'CUSTOMER_UPDATED',
