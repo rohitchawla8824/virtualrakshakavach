@@ -108,7 +108,7 @@ export function createCustomer(input: {
   phone?: string;
   password?: string;
   subscriptionPlanId?: string;
-  customPlan?: { name: string; durationMonths: number; pricePerCameraPaise: number };
+  customPlan?: { name: string; durationMonths: number; amountPaise: number };
   durationMonths?: number;
   pricePerCameraPaise?: number;
   cameraCount: number;

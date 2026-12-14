@@ -325,22 +325,25 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
     }
   };
   return (
-    <main className="space-y-6 p-4 sm:p-7">
+    <section aria-labelledby="finance-title" className="min-w-0 space-y-4 sm:space-y-6">
       {view}
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[.2em] text-red-700">
+      <header className="flex flex-col gap-4 rounded-2xl border-l-4 border-[#B91C1C] bg-[#171717] p-4 text-white sm:p-6 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs font-bold uppercase tracking-[.2em] text-red-200">
             Financial management
           </p>
-          <h1 className="mt-1 text-2xl font-bold">Invoices, payments & ledger</h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <h1 id="finance-title" className="mt-1 text-xl font-bold sm:text-2xl">
+            Invoices, payments & ledger
+          </h1>
+          <p className="mt-1 text-sm text-white/75">
             Amounts use integer paise on the server. Dates display in Asia/Kolkata.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {canInvoice && (
             <Button
               variant="secondary"
+              className="min-h-11 grow sm:grow-0"
               onClick={() => {
                 setInvoiceLines([
                   {
@@ -363,25 +366,31 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
               Create invoice
             </Button>
           )}
-          {canPay && <Button onClick={() => setPaymentOpen(true)}>Record manual payment</Button>}
+          {canPay && (
+            <Button className="min-h-11 grow sm:grow-0" onClick={() => setPaymentOpen(true)}>
+              Record manual payment
+            </Button>
+          )}
         </div>
       </header>
       {role !== 'CUSTOMER' && canReadFinance && (
-        <label className="block max-w-md text-sm">
-          Customer ledger
-          <select
-            className="field mt-1 w-full rounded-xl border p-2.5"
-            value={customerId}
-            onChange={(e) => setCustomerId(e.target.value)}
-          >
-            <option value="">Choose customer to view ledger</option>
-            {customers.data?.items.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.displayName}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Panel className="border-t-2 border-t-[#B91C1C] p-4 sm:p-5">
+          <label className="block w-full max-w-lg text-sm font-semibold text-navy">
+            Customer ledger
+            <select
+              className="field mt-2 min-h-11 w-full rounded-xl border border-slate-200 bg-white p-2.5 font-normal"
+              value={customerId}
+              onChange={(e) => setCustomerId(e.target.value)}
+            >
+              <option value="">Choose customer to view ledger</option>
+              {customers.data?.items.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.displayName}
+                </option>
+              ))}
+            </select>
+          </label>
+        </Panel>
       )}
       {ledger.data && (
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -391,18 +400,20 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
             ['Outstanding', ledger.data.summary.outstandingPaise],
             ['Advance', ledger.data.summary.advancePaise],
           ].map(([label, value]) => (
-            <Panel key={String(label)} className="p-4">
+            <Panel key={String(label)} className="min-w-0 border-t-2 border-t-[#B91C1C] p-4">
               <p className="text-sm text-slate-500">{label}</p>
-              <p className="mt-1 text-xl font-bold">{money(Number(value))}</p>
+              <p className="mt-1 break-words text-xl font-bold tabular-nums text-navy">
+                {money(Number(value))}
+              </p>
             </Panel>
           ))}
         </section>
       )}
       {notifications.data?.items.length ? (
-        <Panel className="space-y-2 p-4">
+        <Panel className="space-y-2 border-l-4 border-l-[#B91C1C] p-4">
           <h2 className="font-semibold">Payment notifications</h2>
           {notifications.data.items.slice(0, 5).map((notification) => (
-            <p key={notification.id} className="text-sm text-slate-600">
+            <p key={notification.id} className="text-sm text-slate-600 [overflow-wrap:anywhere]">
               {notification.message ?? notification.type}
             </p>
           ))}
@@ -416,7 +427,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
             before issuing invoices.
           </p>
           <form
-            className="grid gap-3 sm:grid-cols-4"
+            className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
             onSubmit={(e) => {
               e.preventDefault();
               const form = new FormData(e.currentTarget);
@@ -494,8 +505,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
             <EmptyState title="No invoices" description="Created invoices will appear here." />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <table className="block w-full text-left text-sm xl:table">
+                <thead className="hidden bg-[#171717] text-xs uppercase text-white xl:table-header-group">
                   <tr>
                     {['Invoice', 'Customer', 'Date', 'Total', 'Status', 'Actions'].map((x) => (
                       <th key={x} className="px-4 py-3">
@@ -504,18 +515,31 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                     ))}
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="block xl:table-row-group">
                   {invoices.data.items
                     .filter(
                       (i) => role !== 'CUSTOMER' || i.customerId === ownCustomer.data?.customer.id,
                     )
                     .map((i) => (
-                      <tr key={i.id} className="border-t">
-                        <td className="px-4 py-3 font-medium">{i.invoiceNumber}</td>
-                        <td className="px-4 py-3">{i.customerSnapshot?.displayName ?? '—'}</td>
-                        <td className="px-4 py-3">{day(i.issuedAt)}</td>
-                        <td className="px-4 py-3">{money(i.totalPaise)}</td>
-                        <td className="px-4 py-3">
+                      <tr
+                        key={i.id}
+                        className="grid grid-cols-2 gap-1 border-t border-slate-200 p-3 xl:table-row xl:p-0"
+                      >
+                        <td className="col-span-2 min-w-0 px-2 py-1 font-semibold text-navy [overflow-wrap:anywhere] xl:px-4 xl:py-3">
+                          {i.invoiceNumber}
+                        </td>
+                        <td className="col-span-2 min-w-0 px-2 py-1 [overflow-wrap:anywhere] xl:px-4 xl:py-3">
+                          {i.customerSnapshot?.displayName ?? '—'}
+                        </td>
+                        <td className="px-2 py-1 xl:px-4 xl:py-3">
+                          <span className="block text-xs text-slate-500 xl:hidden">Date</span>
+                          {day(i.issuedAt)}
+                        </td>
+                        <td className="min-w-0 px-2 py-1 tabular-nums [overflow-wrap:anywhere] xl:px-4 xl:py-3">
+                          <span className="block text-xs text-slate-500 xl:hidden">Total</span>
+                          {money(i.totalPaise)}
+                        </td>
+                        <td className="min-w-0 px-2 py-1 xl:px-4 xl:py-3">
                           <Badge
                             tone={
                               i.status === 'PAID'
@@ -534,31 +558,33 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                                   : i.status}
                           </Badge>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3">
-                          <Link
-                            className="font-semibold text-red-700 underline"
-                            to={`${role === 'ADMIN' ? '/admin/invoices' : role === 'EMPLOYEE' ? '/employee/invoices' : '/portal/invoices'}/${i.id}`}
-                          >
-                            View
-                          </Link>
-                          {role === 'CUSTOMER' &&
-                            ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'].includes(i.status) && (
-                              <Link
-                                className="ml-3 font-semibold text-red-700 underline"
-                                to={`/portal/invoices/${i.id}#pay-now`}
-                              >
-                                Pay Now
-                              </Link>
-                            )}
-                          {i.documentKind !== 'BALANCE' && (
-                            <a
-                              className="ml-3 font-semibold text-red-700 underline"
-                              href={`/api/v1/invoices/${i.id}/pdf`}
-                              download={`${i.invoiceNumber}.pdf`}
+                        <td className="min-w-0 px-2 py-1 xl:px-4 xl:py-3">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <Link
+                              className="inline-flex min-h-10 items-center font-semibold text-red-700 underline xl:min-h-0"
+                              to={`${role === 'ADMIN' ? '/admin/invoices' : role === 'EMPLOYEE' ? '/employee/invoices' : '/portal/invoices'}/${i.id}`}
                             >
-                              PDF
-                            </a>
-                          )}
+                              View
+                            </Link>
+                            {role === 'CUSTOMER' &&
+                              ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'].includes(i.status) && (
+                                <Link
+                                  className="inline-flex min-h-10 items-center font-semibold text-red-700 underline xl:min-h-0"
+                                  to={`/portal/invoices/${i.id}#pay-now`}
+                                >
+                                  Pay Now
+                                </Link>
+                              )}
+                            {i.documentKind !== 'BALANCE' && (
+                              <a
+                                className="inline-flex min-h-10 items-center font-semibold text-red-700 underline xl:min-h-0"
+                                href={`/api/v1/invoices/${i.id}/pdf`}
+                                download={`${i.invoiceNumber}.pdf`}
+                              >
+                                PDF
+                              </a>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -586,7 +612,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[1050px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <thead className="bg-[#171717] text-xs uppercase text-white">
                   <tr>
                     {[
                       'Customer / invoice',
@@ -764,7 +790,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[650px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <thead className="bg-[#171717] text-xs uppercase text-white">
                   <tr>
                     {['Payment', 'Amount', 'Reason', 'Status', 'Action'].map((h) => (
                       <th className="px-4 py-3" key={h}>
@@ -823,8 +849,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[600px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <table className="block w-full text-left text-sm xl:table">
+                <thead className="hidden bg-[#171717] text-xs uppercase text-white xl:table-header-group">
                   <tr>
                     {['Date', 'Amount', 'Method', 'Status', 'Receipt'].map((x) => (
                       <th key={x} className="px-4 py-3">
@@ -833,60 +859,76 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                     ))}
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="block xl:table-row-group">
                   {payments.data.items
                     .filter(
                       (p) => role !== 'CUSTOMER' || p.customerId === ownCustomer.data?.customer.id,
                     )
                     .map((p) => (
-                      <tr key={p.id} className="border-t">
-                        <td className="px-4 py-3">{day(p.createdAt)}</td>
-                        <td className="px-4 py-3">{money(p.amountPaise)}</td>
-                        <td className="px-4 py-3">{p.method}</td>
-                        <td className="px-4 py-3">{p.status}</td>
-                        <td className="px-4 py-3">
-                          {p.status === 'SUCCEEDED' && (
-                            <a
-                              className="font-semibold text-red-700 underline"
-                              href={`/api/v1/payments/${p.id}/receipt.pdf`}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              Receipt
-                            </a>
-                          )}
-                          {canRefund &&
-                            p.status === 'SUCCEEDED' &&
-                            p.method !== 'RAZORPAY_SANDBOX' && (
-                              <Button
-                                className="ml-2"
-                                variant="secondary"
-                                onClick={async () => {
-                                  try {
-                                    const details = await fetchPaymentDetails(p.id);
-                                    setRefundTarget({
-                                      id: p.id,
-                                      amountPaise: p.amountPaise,
-                                      allocations: details.allocations,
-                                    });
-                                    const firstAllocation = details.allocations[0];
-                                    setRefundInvoiceId(firstAllocation?.invoiceId.id ?? '');
-                                    setRefundAmount(
-                                      moneyInput(firstAllocation?.amountPaise ?? p.amountPaise),
-                                    );
-                                  } catch (e) {
-                                    show(
-                                      e instanceof Error
-                                        ? e.message
-                                        : 'Could not load payment details.',
-                                      'error',
-                                    );
-                                  }
-                                }}
+                      <tr
+                        key={p.id}
+                        className="grid grid-cols-2 gap-1 border-t border-slate-200 p-3 xl:table-row xl:p-0"
+                      >
+                        <td className="px-2 py-1 xl:px-4 xl:py-3">
+                          <span className="block text-xs text-slate-500 xl:hidden">Date</span>
+                          {day(p.createdAt)}
+                        </td>
+                        <td className="min-w-0 px-2 py-1 font-semibold tabular-nums [overflow-wrap:anywhere] xl:px-4 xl:py-3">
+                          <span className="block text-xs text-slate-500 xl:hidden">Amount</span>
+                          {money(p.amountPaise)}
+                        </td>
+                        <td className="min-w-0 px-2 py-1 [overflow-wrap:anywhere] xl:px-4 xl:py-3">
+                          <span className="block text-xs text-slate-500 xl:hidden">Method</span>
+                          {p.method}
+                        </td>
+                        <td className="min-w-0 px-2 py-1 [overflow-wrap:anywhere] xl:px-4 xl:py-3">
+                          <span className="block text-xs text-slate-500 xl:hidden">Status</span>
+                          {p.status}
+                        </td>
+                        <td className="col-span-2 min-w-0 px-2 py-1 xl:px-4 xl:py-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {p.status === 'SUCCEEDED' && (
+                              <a
+                                className="inline-flex min-h-10 items-center font-semibold text-red-700 underline xl:min-h-0"
+                                href={`/api/v1/payments/${p.id}/receipt.pdf`}
+                                target="_blank"
+                                rel="noreferrer"
                               >
-                                Request refund
-                              </Button>
+                                Receipt
+                              </a>
                             )}
+                            {canRefund &&
+                              p.status === 'SUCCEEDED' &&
+                              p.method !== 'RAZORPAY_SANDBOX' && (
+                                <Button
+                                  variant="secondary"
+                                  onClick={async () => {
+                                    try {
+                                      const details = await fetchPaymentDetails(p.id);
+                                      setRefundTarget({
+                                        id: p.id,
+                                        amountPaise: p.amountPaise,
+                                        allocations: details.allocations,
+                                      });
+                                      const firstAllocation = details.allocations[0];
+                                      setRefundInvoiceId(firstAllocation?.invoiceId.id ?? '');
+                                      setRefundAmount(
+                                        moneyInput(firstAllocation?.amountPaise ?? p.amountPaise),
+                                      );
+                                    } catch (e) {
+                                      show(
+                                        e instanceof Error
+                                          ? e.message
+                                          : 'Could not load payment details.',
+                                        'error',
+                                      );
+                                    }
+                                  }}
+                                >
+                                  Request refund
+                                </Button>
+                              )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -897,8 +939,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
         </Panel>
       )}
       {invoiceOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-3 sm:p-5">
-          <Panel className="max-h-[94vh] w-full max-w-6xl space-y-5 overflow-y-auto p-5 sm:p-7">
+        <div className="fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center bg-black/50 p-3 sm:p-5">
+          <Panel className="max-h-full min-h-0 w-full max-w-6xl space-y-5 overflow-y-auto overscroll-contain p-4 sm:p-7">
             <header>
               <h2 className="text-xl font-bold">Create invoice</h2>
               <p className="mt-1 text-sm text-slate-500">
@@ -947,7 +989,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                     billingAddress: invoiceBillingAddress.trim(),
                     customerGstin: String(form.get('customerGstin') ?? '').trim() || undefined,
                     customerState: String(form.get('customerState') ?? '').trim() || undefined,
-                    customerStateCode: String(form.get('customerStateCode') ?? '').trim() || undefined,
+                    customerStateCode:
+                      String(form.get('customerStateCode') ?? '').trim() || undefined,
                     notes: String(form.get('notes') ?? '').trim() || undefined,
                     paymentTerms: String(form.get('paymentTerms') ?? '').trim() || undefined,
                     paymentInstructions:
@@ -1104,7 +1147,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                 </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
                   <table className="w-full min-w-[1040px] text-left text-sm">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <thead className="bg-[#171717] text-xs uppercase text-white">
                       <tr>
                         {[
                           'Item',
@@ -1300,8 +1343,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
         </div>
       )}
       {paymentOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-          <Panel className="w-full max-w-lg space-y-3 p-6">
+        <div className="fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center bg-black/50 p-3 sm:p-5">
+          <Panel className="max-h-full min-h-0 w-full max-w-lg space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-6">
             <h2 className="text-xl font-bold">Record manual payment</h2>
             <label className="block text-sm">
               Customer
@@ -1384,8 +1427,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
         </div>
       )}
       {refundTarget && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-          <Panel className="w-full max-w-lg space-y-3 p-6">
+        <div className="fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center bg-black/50 p-3 sm:p-5">
+          <Panel className="max-h-full min-h-0 w-full max-w-lg space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-6">
             <h2 className="text-xl font-bold">Request refund</h2>
             <p className="text-sm text-slate-500">
               Maximum payment amount: {money(refundTarget.amountPaise)}. Invoice allocation limits
@@ -1453,6 +1496,6 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
           </Panel>
         </div>
       )}
-    </main>
+    </section>
   );
 }

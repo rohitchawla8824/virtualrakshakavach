@@ -7,6 +7,7 @@ const subscriptionSchema = new Schema(
     planNameSnapshot: { type: String, trim: true, maxlength: 160 },
     cameraCount: { type: Number, min: 1, max: 100000, validate: Number.isSafeInteger },
     pricePerCameraPaise: { type: Number, min: 0, validate: Number.isSafeInteger },
+    fixedAmount: { type: Boolean },
     durationMonths: { type: Number, min: 1, max: 120, validate: Number.isSafeInteger },
     customPrice: { type: Boolean, default: false },
     customDuration: { type: Boolean, default: false },

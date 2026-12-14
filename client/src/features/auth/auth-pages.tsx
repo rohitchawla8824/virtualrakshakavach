@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound } from 'lucide-react';
+import { ArrowRight, CodeXml, Eye, EyeOff, LockKeyhole, Mail, UserRound } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/brand-logo';
 import { LoginContactLinks } from '@/components/business-contact/business-contact';
 import { BackButton } from '@/components/ui/back-button';
@@ -210,6 +210,13 @@ export function LoginPage() {
             Protected workspace · Your account access is managed by your administrator.
           </p>
           <LoginContactLinks />
+          <footer className="mt-2 border-t border-white/10 px-2 pt-3 text-center text-sm leading-5 text-white/75">
+            <CodeXml aria-hidden="true" size={16} className="mr-1.5 inline text-rose-400" />
+            Designed &amp; Developed by{' '}
+            <strong className="whitespace-nowrap font-bold text-white">
+              Rohit <span className="text-rose-400">Chawla</span>
+            </strong>
+          </footer>
         </motion.div>
       </main>
       {view}

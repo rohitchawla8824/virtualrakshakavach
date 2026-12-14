@@ -74,7 +74,6 @@ const employeePermissions = [
   ['installation-charges:update', 'Update installation charges'],
   ['subscriptions:read', 'View subscriptions'],
   ['subscriptions:assign', 'Assign subscriptions'],
-  ['subscriptions:manage', 'Manage subscription plans'],
   ['finance:read', 'View invoices and collections'],
   ['invoices:create', 'Create and issue invoices for assigned customers'],
   ['payments:record', 'Record payments'],

@@ -185,15 +185,19 @@ cancellation; assigned-customer scope is enforced. Customers can read only their
 
 | Method and path                              | Access                                                              | Behavior                                                                                                                       |
 | -------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /subscriptions/plans`                   | Admin; Employee with `subscriptions:read` or `subscriptions:assign` | Search and paginate active plans for viewing or assignment.                                                                    |
-| `POST /subscriptions/plans`                  | Admin; Employee with `subscriptions:manage`                         | Create a plan with integer-paise price and a standard or custom duration.                                                      |
-| `PATCH /subscriptions/plans/:planId`         | Admin; Employee with `subscriptions:manage`                         | Update an active plan; prior invoice snapshots are unchanged.                                                                  |
-| `DELETE /subscriptions/plans/:planId`        | Admin; Employee with `subscriptions:manage`                         | Archive the plan.                                                                                                              |
+| `GET /subscriptions/plans`                   | Admin; Employee with `subscriptions:read` or `subscriptions:assign` | Lists active plans by default. Only Admin can list inactive or archived templates. |
+| `POST /subscriptions/plans`                  | Admin | Create a plan with an integer-paise base price and standard or custom duration. |
+| `PATCH /subscriptions/plans/:planId`         | Admin | Edit a template or set its status to `ACTIVE` or `INACTIVE`. Existing periods retain their snapshots. |
+| `DELETE /subscriptions/plans/:planId`        | Admin | Archive the template and exclude it from future assignments while retaining its references. |
 | `GET /subscriptions`                         | Admin; Employee with `subscriptions:read`; Customer own records     | Filter/paginate by status, customer, and upcoming expiry window.                                                               |
 | `POST /subscriptions`                        | Admin; Employee with `subscriptions:assign`                         | Assign a plan if no active/upcoming period exists, calculate the period, and create/link an unpaid invoice snapshot.           |
 | `POST /subscriptions/:subscriptionId/renew`  | Admin; Employee with `subscriptions:assign`                         | Idempotently create a linked next period using `renewalKey`; an optional `planId` schedules a plan change for the next period. |
 | `POST /subscriptions/:subscriptionId/cancel` | Admin; Employee with `subscriptions:assign`                         | Cancel the period without deleting history or automatically refunding.                                                         |
 | `GET /subscriptions/:subscriptionId/history` | Admin; assigned Employee; owning Customer                           | Read paginated immutable event history.                                                                                        |
+
+Standard assignments calculate the price from the selected plan's base price and camera count.
+For a customer-specific Custom Plan, `customPlan.amountPaise` is the final period total.
+Existing clients can still supply `customPlan.pricePerCameraPaise` for camera-based custom pricing.
 
 Statuses are UPCOMING, ACTIVE, EXPIRED, and CANCELLED. Date inputs use ISO-8601 instants; UI dates
 are displayed in Asia/Kolkata. A server job reconciles expired/upcoming statuses on startup and every

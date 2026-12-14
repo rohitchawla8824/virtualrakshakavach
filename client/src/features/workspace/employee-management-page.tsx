@@ -26,7 +26,6 @@ const permissions = [
   ['installation-charges:update', 'Edit installation charges'],
   ['subscriptions:read', 'View subscriptions'],
   ['subscriptions:assign', 'Assign subscriptions'],
-  ['subscriptions:manage', 'Manage subscription plans'],
   ['finance:read', 'View invoices and payments'],
   ['invoices:create', 'Create invoices'],
   ['payments:record', 'Record payments'],
@@ -195,20 +194,27 @@ export function EmployeeManagementPage() {
   });
 
   return (
-    <main className="mx-auto w-full max-w-[1600px] space-y-6 px-4 py-6 sm:px-7 lg:px-10">
+    <section aria-labelledby="employees-title" className="min-w-0 space-y-4 sm:space-y-6">
       {view}
-      <BackButton fallbackTo="/admin" />
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[.18em] text-[#C8102E]">
-            Admin workspace
-          </p>
-          <h1 className="mt-2 text-3xl font-bold">Employee Management</h1>
-          <p className="mt-2 text-sm text-slate-500">
-            Manage employee profiles, permissions and account access.
-          </p>
+      <header className="flex flex-col gap-4 rounded-2xl border-l-4 border-[#B91C1C] bg-[#171717] p-4 text-white sm:p-6 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex min-w-0 items-start gap-3 sm:items-center">
+          <BackButton fallbackTo="/admin" />
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-[.2em] text-red-200">
+              Admin workspace
+            </p>
+            <h1 id="employees-title" className="mt-1 text-xl font-bold sm:text-2xl">
+              Employee Management
+            </h1>
+            <p className="mt-1 text-sm text-white/75">
+              Manage employee profiles, permissions and account access.
+            </p>
+          </div>
         </div>
-        <Button className="w-full shrink-0 sm:w-auto" onClick={() => setCreating(true)}>
+        <Button
+          className="min-h-11 w-full shrink-0 sm:w-auto sm:self-start xl:self-center"
+          onClick={() => setCreating(true)}
+        >
           <Plus size={16} /> Add employee
         </Button>
       </header>
@@ -222,7 +228,7 @@ export function EmployeeManagementPage() {
           </Button>
         </Panel>
       )}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <Panel className="flex flex-col gap-3 border-t-2 border-t-[#B91C1C] p-4 sm:flex-row sm:items-end sm:justify-between sm:p-5">
         <p className="text-sm text-slate-600">
           {employees.data?.pagination?.total ?? visible.length} employee records · Deactivated
           records remain for audit history.
@@ -235,7 +241,7 @@ export function EmployeeManagementPage() {
             placeholder="Employee ID, name, email or phone"
           />
         </div>
-      </div>
+      </Panel>
       {employees.isLoading ? (
         <Skeleton className="h-56" />
       ) : employees.isError ? (
@@ -250,15 +256,17 @@ export function EmployeeManagementPage() {
       ) : (
         <div className="grid gap-4">
           {visible.map((employee) => (
-            <Panel key={employee.id} className="p-4 sm:p-5">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
+            <Panel key={employee.id} className="min-w-0 border-l-4 border-l-[#B91C1C] p-4 sm:p-5">
+              <div className="flex flex-col gap-4 xl:flex-row xl:items-center">
                 <div className="flex min-w-0 flex-1 items-start gap-3">
                   <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-rose-50 text-[#C8102E]">
                     <ShieldCheck size={20} />
                   </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-semibold">{employee.displayName}</h2>
+                      <h2 className="min-w-0 font-semibold text-navy [overflow-wrap:anywhere]">
+                        {employee.displayName}
+                      </h2>
                       <Badge
                         tone={
                           employee.status === 'ACTIVE' && employee.accountStatus === 'ACTIVE'
@@ -288,23 +296,23 @@ export function EmployeeManagementPage() {
                     </p>
                   </div>
                 </div>
-                <div className="flex w-full flex-wrap gap-2 lg:w-auto lg:justify-end">
+                <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap xl:w-auto xl:justify-end">
                   <Button
-                    className="w-full sm:w-auto"
+                    className="min-h-11 min-w-0 px-2 sm:px-4"
                     variant="secondary"
                     onClick={() => setSalaryEmployee(employee)}
                   >
                     <Banknote size={15} /> Set salary
                   </Button>
                   <Button
-                    className="w-full sm:w-auto"
+                    className="min-h-11 min-w-0 px-2 sm:px-4"
                     variant="secondary"
                     onClick={() => setEditing(employee)}
                   >
                     <Pencil size={15} /> Edit access
                   </Button>
                   <Button
-                    className="w-full sm:w-auto"
+                    className="min-h-11 min-w-0 px-2 sm:px-4"
                     variant="secondary"
                     disabled={reset.isPending}
                     onClick={() => setPasswordEmployee(employee)}
@@ -313,7 +321,7 @@ export function EmployeeManagementPage() {
                   </Button>
                   {employee.status === 'ACTIVE' ? (
                     <Button
-                      className="w-full sm:w-auto"
+                      className="min-h-11 min-w-0 px-2 sm:px-4"
                       variant="danger"
                       disabled={status.isPending}
                       onClick={() => {
@@ -329,7 +337,7 @@ export function EmployeeManagementPage() {
                     </Button>
                   ) : (
                     <Button
-                      className="w-full sm:w-auto"
+                      className="min-h-11 min-w-0 px-2 sm:px-4"
                       variant="secondary"
                       disabled={status.isPending || employee.accountStatus === 'INVITED'}
                       onClick={() => status.mutate({ id: employee.id, next: 'ACTIVE' })}
@@ -373,7 +381,7 @@ export function EmployeeManagementPage() {
           onSave={(password) => reset.mutate({ id: passwordEmployee.id, password })}
         />
       )}
-    </main>
+    </section>
   );
 }
 
@@ -393,12 +401,12 @@ function EmployeePasswordDialog({
   const [error, setError] = useState('');
 
   return (
-    <div className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/55 p-4">
+    <div className="fixed inset-0 z-[70] grid grid-rows-[minmax(0,1fr)] place-items-center bg-slate-950/55 p-3 sm:p-5">
       <form
         role="dialog"
         aria-modal="true"
         aria-labelledby="employee-password-title"
-        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-7"
+        className="max-h-full min-h-0 w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-7"
         onSubmit={(event) => {
           event.preventDefault();
           if (!hasValidPasswordLength(password)) return setError(PASSWORD_LENGTH_ERROR);
@@ -635,14 +643,14 @@ function EmployeeSalaryManager({ employee, onClose }: { employee: Employee; onCl
   const bankDetails = detail.data?.bankDetails;
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 p-3 sm:p-5"
+      className="fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center bg-slate-950/60 p-3 sm:p-5"
       onMouseDown={onClose}
     >
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="salary-manager-title"
-        className="max-h-[94vh] w-full max-w-3xl space-y-5 overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-7"
+        className="max-h-full min-h-0 w-full max-w-3xl space-y-5 overflow-y-auto overscroll-contain rounded-3xl bg-white p-4 shadow-2xl sm:p-7"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between">
@@ -1159,14 +1167,14 @@ function EmployeeEditor({
   }
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 p-4"
+      className="fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center bg-slate-950/55 p-3 sm:p-5"
       onMouseDown={onClose}
     >
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="employee-edit-title"
-        className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-7"
+        className="max-h-full min-h-0 w-full max-w-2xl overflow-y-auto overscroll-contain rounded-3xl bg-white p-4 shadow-2xl sm:p-7"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <h2 id="employee-edit-title" className="text-xl font-bold">

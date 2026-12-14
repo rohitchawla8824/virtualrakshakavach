@@ -10,9 +10,14 @@ const customPlan = z
   .object({
     name: z.string().trim().min(1).max(160),
     durationMonths: z.number().int().min(1).max(120),
-    pricePerCameraPaise: z.number().int().safe().min(0),
+    pricePerCameraPaise: z.number().int().safe().min(0).optional(),
+    amountPaise: z.number().int().safe().min(0).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) => (value.amountPaise === undefined) !== (value.pricePerCameraPaise === undefined),
+    'Provide one custom subscription amount.',
+  );
 export const subscriptionPricingSchema = z.object({
   cameraCount: z.number().int().min(1).max(100000).optional(),
   durationMonths: z.number().int().min(1).max(120).optional(),
@@ -25,7 +30,7 @@ export const subscriptionIdParamsSchema = z.object({ subscriptionId: id });
 export const customerIdParamsSchema = z.object({ customerId: id });
 export const planListSchema = pageQuery.extend({
   q: z.string().trim().max(100).optional(),
-  status: z.enum(['ACTIVE', 'ARCHIVED']).optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE', 'ARCHIVED']).optional(),
 });
 export const subscriptionListSchema = pageQuery.extend({
   q: z.string().trim().max(100).optional(),
@@ -63,18 +68,9 @@ export const updatePlanSchema = z
     customDurationDays: z.number().int().min(1).max(3_650).optional(),
     customDurationMonths: z.number().int().min(1).max(120).optional(),
     pricePaise: z.number().int().safe().min(0).optional(),
+    status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
   })
-  .strict()
-  .refine(
-    (v) =>
-      v.duration !== 'CUSTOM' ||
-      v.customDurationDays !== undefined ||
-      v.customDurationMonths !== undefined,
-    {
-      message: 'Custom duration days or months are required for CUSTOM plans.',
-      path: ['customDurationDays'],
-    },
-  );
+  .strict();
 export const assignSubscriptionSchema = z
   .object({
     customerId: id,

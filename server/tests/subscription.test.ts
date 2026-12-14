@@ -2,9 +2,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { app } from '../src/app.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
-import { CustomerModel, UserModel } from '../src/modules/identity/identity.model.js';
+import {
+  AuthSessionModel,
+  CustomerModel,
+  EmployeeModel,
+  UserModel,
+} from '../src/modules/identity/identity.model.js';
+import { createCsrfToken, signAccessToken } from '../src/modules/auth/auth.crypto.js';
+import { ACCESS_COOKIE } from '../src/modules/auth/auth.cookies.js';
 import { PlanModel } from '../src/modules/catalogue/catalogue.model.js';
-import { NotificationModel } from '../src/modules/operations/operations.model.js';
+import { InvoiceModel } from '../src/modules/finance/finance.model.js';
+import { AuditLogModel, NotificationModel } from '../src/modules/operations/operations.model.js';
 import {
   SubscriptionEventModel,
   SubscriptionModel,
@@ -58,6 +66,169 @@ function chain(value: unknown) {
 
 describe('subscription rules', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  async function sessionHeaders(auth: AuthContext) {
+    vi.spyOn(AuthSessionModel, 'findOne').mockResolvedValue({
+      id: auth.sessionId,
+      lastUsedAt: new Date(),
+    } as never);
+    vi.spyOn(UserModel, 'findById').mockResolvedValue({
+      id: auth.userId,
+      _id: auth.userId,
+      status: 'ACTIVE',
+      role: auth.role,
+    } as never);
+    return {
+      Cookie: `${ACCESS_COOKIE}=${await signAccessToken(auth.userId, auth.sessionId)}`,
+      'x-csrf-token': createCsrfToken(auth.sessionId),
+    };
+  }
+
+  const plansPath = '/api/v1/subscriptions/plans';
+  const template = { name: 'Bronze', duration: 'MONTHLY', pricePaise: 300000 };
+
+  it.each([employee, customerSession])(
+    'blocks global plan writes for $role via the API',
+    async (auth) => {
+      vi.spyOn(EmployeeModel, 'findOne').mockResolvedValue({
+        id: employee.employeeId,
+        permissions: ['subscriptions:manage', 'subscriptions:assign', 'subscriptions:read'],
+      } as never);
+      vi.spyOn(CustomerModel, 'findOne').mockResolvedValue({ id: customerProfileId } as never);
+      const headers = await sessionHeaders(auth);
+      const create = vi.spyOn(PlanModel, 'create');
+      const lookup = vi.spyOn(PlanModel, 'findById');
+      const planPath = `${plansPath}/665f00000000000000000012`;
+      const responses = await Promise.all([
+        request(app).post(plansPath).set(headers).send(template),
+        request(app).patch(planPath).set(headers).send({ pricePaise: 1, status: 'INACTIVE' }),
+        request(app).delete(planPath).set(headers),
+      ]);
+      for (const response of responses) {
+        expect(response.status).toBe(403);
+        expect(response.body.error.code).toBe('FORBIDDEN');
+      }
+      expect(create).not.toHaveBeenCalled();
+      expect(lookup).not.toHaveBeenCalled();
+    },
+  );
+
+  it('allows Admin to edit, deactivate, reactivate and remove a plan with an audit trail', async () => {
+    const headers = await sessionHeaders(admin);
+    const plan = new PlanModel(template);
+    vi.spyOn(plan, 'save').mockResolvedValue(plan as never);
+    vi.spyOn(PlanModel, 'create').mockResolvedValue(plan as never);
+    vi.spyOn(PlanModel, 'findById').mockResolvedValue(plan as never);
+    const audit = vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
+    const removePlan = vi.spyOn(PlanModel, 'deleteOne');
+    const updateSubscription = vi.spyOn(SubscriptionModel, 'updateMany');
+    const updateInvoice = vi.spyOn(InvoiceModel, 'updateMany');
+    const planPath = `${plansPath}/${plan.id}`;
+    expect((await request(app).post(plansPath).set(headers).send(template)).status).toBe(201);
+    const edit = await request(app).patch(planPath).set(headers).send({
+      name: 'Bronze Plus',
+      duration: 'CUSTOM',
+      customDurationMonths: 5,
+      pricePaise: 350000,
+    });
+    expect(edit.status).toBe(200);
+    expect(edit.body.plan).toMatchObject({
+      name: 'Bronze Plus',
+      duration: 'CUSTOM',
+      customDurationMonths: 5,
+      pricePaise: 350000,
+    });
+    for (const status of ['INACTIVE', 'ACTIVE']) {
+      const response = await request(app).patch(planPath).set(headers).send({ status });
+      expect(response.status).toBe(200);
+      expect(response.body.plan.status).toBe(status);
+    }
+    const removed = await request(app).delete(planPath).set(headers);
+    expect(removed.status).toBe(200);
+    expect(removed.body.plan.status).toBe('ARCHIVED');
+    expect(audit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        actorUserId: admin.userId,
+        action: 'SUBSCRIPTION_PLAN_ARCHIVED',
+        metadata: expect.objectContaining({
+          before: expect.objectContaining({ status: 'ACTIVE' }),
+        }),
+      }),
+    );
+    expect(removePlan).not.toHaveBeenCalled();
+    expect(updateSubscription).not.toHaveBeenCalled();
+    expect(updateInvoice).not.toHaveBeenCalled();
+  });
+
+  it('uses camera quantity for a standard plan and bills a fixed custom amount once', async () => {
+    const plan = new PlanModel(template);
+    vi.spyOn(PlanModel, 'findOne').mockReturnValue(chain(plan) as never);
+    vi.spyOn(CustomerModel, 'findOne').mockReturnValue(chain({ _id: customerProfileId }) as never);
+    vi.spyOn(CustomerModel, 'findById').mockReturnValue(chain({ cameraCount: 2 }) as never);
+    vi.spyOn(SubscriptionModel, 'exists').mockResolvedValue(null);
+    vi.spyOn(SubscriptionModel, 'create').mockImplementation((async (data: object) => {
+      const subscription = new SubscriptionModel(data);
+      vi.spyOn(subscription, 'save').mockResolvedValue(subscription as never);
+      return subscription;
+    }) as never);
+    const createInvoice = vi
+      .spyOn(InvoiceModel, 'create')
+      .mockImplementation((async (data: object) => new InvoiceModel(data)) as never);
+    vi.spyOn(SubscriptionEventModel, 'create').mockResolvedValue({} as never);
+    const base = { customerId: customerProfileId, startsAt: '2026-12-10T00:00:00Z' };
+    const standard = await assignSubscription({ ...base, planId: plan.id }, admin);
+    expect(standard).toMatchObject({
+      amountPaise: 600000,
+      cameraCount: 2,
+      paymentStatus: 'UNPAID',
+    });
+    const custom = await assignSubscription(
+      {
+        ...base,
+        cameraCount: 4,
+        customPlan: { name: 'Special', durationMonths: 5, amountPaise: 600001 },
+      },
+      admin,
+    );
+    expect(custom).toMatchObject({
+      amountPaise: 600001,
+      cameraCount: 4,
+      durationMonths: 5,
+      fixedAmount: true,
+    });
+    expect(createInvoice).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        totalPaise: 600001,
+        lines: [
+          expect.objectContaining({ quantity: 1, unitPricePaise: 600001, lineTotalPaise: 600001 }),
+        ],
+      }),
+    );
+    expect(standard.amountPaise).toBe(600000);
+  });
+
+  it('rejects an unavailable plan before creating an assigned subscription or invoice', async () => {
+    const planId = '665f00000000000000000012';
+    const lookup = vi.spyOn(PlanModel, 'findOne').mockReturnValue(chain(null) as never);
+    vi.spyOn(CustomerModel, 'findOne').mockReturnValue(chain({ _id: customerProfileId }) as never);
+    vi.spyOn(SubscriptionModel, 'exists').mockResolvedValue(null);
+    const create = vi.spyOn(SubscriptionModel, 'create');
+    const invoice = vi.spyOn(InvoiceModel, 'create');
+    await expect(
+      assignSubscription(
+        {
+          customerId: customerProfileId,
+          planId,
+          startsAt: '2026-12-10T00:00:00Z',
+          cameraCount: 2,
+        },
+        admin,
+      ),
+    ).rejects.toMatchObject({ code: 'PLAN_UNAVAILABLE' });
+    expect(lookup).toHaveBeenCalledWith({ _id: planId, status: 'ACTIVE' });
+    expect(create).not.toHaveBeenCalled();
+    expect(invoice).not.toHaveBeenCalled();
+  });
 
   it('sorts standard plans by numeric month duration with custom templates last', async () => {
     vi.spyOn(PlanModel, 'find').mockReturnValue(

@@ -8,19 +8,27 @@ export type Plan = {
   customDurationDays?: number;
   customDurationMonths?: number;
   pricePaise: number;
-  status: 'ACTIVE' | 'ARCHIVED';
+  status: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED';
 };
 export type Subscription = {
   id: string;
   customerId: { customerNumber?: string; displayName: string; cameraCount?: number } | string;
   planId?: Plan | string;
-  invoiceId?: { invoiceNumber: string; totalPaise: number; status: string } | string;
+  invoiceId?:
+    | {
+        invoiceNumber: string;
+        totalPaise: number;
+        status: string;
+        lines?: { nameSnapshot?: string }[];
+      }
+    | string;
   startsAt: string;
   endsAt: string;
   status: 'UPCOMING' | 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
   periodNumber: number;
   cameraCount?: number;
   pricePerCameraPaise?: number;
+  fixedAmount?: boolean;
   durationMonths?: number;
   amountPaise?: number;
   planNameSnapshot?: string;
@@ -31,7 +39,7 @@ export type SubscriptionPricing = {
   cameraCount?: number;
   durationMonths?: number;
   pricePerCameraPaise?: number;
-  customPlan?: { name: string; durationMonths: number; pricePerCameraPaise: number };
+  customPlan?: { name: string; durationMonths: number; amountPaise: number };
 };
 export type Page<T> = {
   items: T[];
@@ -39,6 +47,8 @@ export type Page<T> = {
 };
 export const fetchPlans = () =>
   authenticatedApiRequest<Page<Plan>>('/subscriptions/plans?limit=100');
+export const fetchInactivePlans = () =>
+  authenticatedApiRequest<Page<Plan>>('/subscriptions/plans?limit=100&status=INACTIVE');
 export const createPlan = (input: Partial<Plan>) =>
   authenticatedApiRequest('/subscriptions/plans', { method: 'POST', body: JSON.stringify(input) });
 export const updatePlan = (id: string, input: Partial<Plan>) =>
@@ -68,7 +78,7 @@ export const assignSubscription = (
   });
 export const renewSubscription = (
   id: string,
-  input: { planId?: string } & SubscriptionPricing = {},
+  input: { planId?: string; startsAt?: string } & SubscriptionPricing = {},
 ) =>
   authenticatedApiRequest(`/subscriptions/${id}/renew`, {
     method: 'POST',

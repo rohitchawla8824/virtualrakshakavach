@@ -17,6 +17,7 @@ import {
   archivePlan,
   cancelSubscription,
   createPlan,
+  fetchInactivePlans,
   fetchPlans,
   fetchSubscriptions,
   fetchSubscriptionHistory,
@@ -33,6 +34,16 @@ const indiaDate = (value: string) =>
   );
 const inr = (paise: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100);
+const modalOverlay =
+  'fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center bg-black/60 p-3 sm:p-6';
+const modalPanel =
+  'max-h-full min-h-0 w-full max-w-lg overflow-y-auto overscroll-contain p-4 sm:p-6';
+const modalActions = 'grid grid-cols-2 gap-2 sm:flex sm:justify-end';
+const amountPattern = /^\d{1,12}(\.\d{1,2})?$/;
+function parseAmount(value: string) {
+  const [rupees, fraction = ''] = value.split('.');
+  return BigInt(rupees) * 100n + BigInt(fraction.padEnd(2, '0'));
+}
 const statusTone = (status: string) =>
   status === 'ACTIVE'
     ? 'green'
@@ -46,13 +57,12 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
   const [status, setStatus] = useState('');
   const [showPlan, setShowPlan] = useState(false);
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
-  const [editingPrice, setEditingPrice] = useState('');
-  const [editingName, setEditingName] = useState('');
-  const [editingMonths, setEditingMonths] = useState('');
+  const [durationUnit, setDurationUnit] = useState<'days' | 'months'>('months');
   const [showAssign, setShowAssign] = useState(false);
-  const [duration, setDuration] = useState('MONTHLY');
+  const [duration, setDuration] = useState<Plan['duration']>('MONTHLY');
   const [history, setHistory] = useState<Subscription | null>(null);
   const [renewing, setRenewing] = useState<Subscription | null>(null);
+  const [renewalStartsAt, setRenewalStartsAt] = useState('');
   const [renewPlanId, setRenewPlanId] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [planId, setPlanId] = useState('');
@@ -69,6 +79,11 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     queryFn: fetchPlans,
     enabled: role !== 'CUSTOMER',
   });
+  const inactivePlansQuery = useQuery({
+    queryKey: ['subscription-plans', 'inactive'],
+    queryFn: fetchInactivePlans,
+    enabled: role === 'ADMIN',
+  });
   const listQuery = useQuery({
     queryKey: ['subscriptions', status],
     queryFn: () => fetchSubscriptions(status),
@@ -78,8 +93,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     queryFn: () => fetchCustomers({ q: '', status: 'ACTIVE', page: 1, limit: 100 }),
     enabled: role !== 'CUSTOMER' && showAssign,
   });
-  const canManage =
-    role === 'ADMIN' || (userQuery.data?.permissions ?? []).includes('subscriptions:manage');
+  const canManage = role === 'ADMIN';
   const canAssign =
     role === 'ADMIN' || (userQuery.data?.permissions ?? []).includes('subscriptions:assign');
   const selectPricingPlan = (id: string, renewal = false) => {
@@ -114,11 +128,10 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       count < 1 ||
       ((!legacyDaysPlan || durationMonths !== '') &&
         (!Number.isInteger(months) || months < 1 || months > 120)) ||
-      !/^\d{1,12}(\.\d{1,2})?$/.test(pricePerCamera)
+      !amountPattern.test(pricePerCamera)
     )
       throw new Error('Enter a positive whole camera count, 1 to 120 months and a valid price.');
-    const [rupees, fraction = ''] = pricePerCamera.split('.');
-    const price = Number(BigInt(rupees) * 100n + BigInt(fraction.padEnd(2, '0')));
+    const price = Number(parseAmount(pricePerCamera));
     if (!Number.isSafeInteger(price)) throw new Error('Price is too large.');
     return id === 'CUSTOM'
       ? {
@@ -126,7 +139,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           customPlan: {
             name: customName.trim() || 'Custom Plan',
             durationMonths: months,
-            pricePerCameraPaise: price,
+            amountPaise: price,
           },
         }
       : {
@@ -146,21 +159,12 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     onError: (e) => show(e instanceof Error ? e.message : 'Could not create plan.', 'error'),
   });
   const editPlanMutation = useMutation({
-    mutationFn: ({
-      id,
-      pricePaise,
-      name,
-      customDurationMonths,
-    }: {
-      id: string;
-      pricePaise: number;
-      name: string;
-      customDurationMonths: number;
-    }) => updatePlan(id, { pricePaise, name, customDurationMonths }),
+    mutationFn: ({ id, input }: { id: string; input: Partial<Plan> }) => updatePlan(id, input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['subscription-plans'] });
       setEditingPlan(null);
-      show('Plan price updated.', 'success');
+      setShowPlan(false);
+      show('Plan updated.', 'success');
     },
     onError: (e) => show(e instanceof Error ? e.message : 'Could not update plan.', 'error'),
   });
@@ -168,9 +172,9 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     mutationFn: archivePlan,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['subscription-plans'] });
-      show('Plan deactivated.', 'success');
+      show('Plan removed.', 'success');
     },
-    onError: (e) => show(e instanceof Error ? e.message : 'Could not deactivate plan.', 'error'),
+    onError: (e) => show(e instanceof Error ? e.message : 'Could not remove plan.', 'error'),
   });
   const assignMutation = useMutation({
     mutationFn: () => assignSubscription({ customerId, startsAt, ...pricingInput(planId) }),
@@ -192,7 +196,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
   });
   const renewMutation = useMutation({
     mutationFn: ({ id, planId }: { id: string; planId?: string }) =>
-      renewSubscription(id, pricingInput(planId ?? '')),
+      renewSubscription(id, { ...pricingInput(planId ?? ''), startsAt: renewalStartsAt }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['subscriptions'] });
       setRenewing(null);
@@ -206,9 +210,38 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     enabled: Boolean(history),
   });
   const statusOptions = ['', 'UPCOMING', 'ACTIVE', 'EXPIRED', 'CANCELLED'];
+  const activePlanId = renewing ? renewPlanId : planId;
+  const selectedPlan = plansQuery.data?.items.find((item) => item.id === activePlanId);
+  const isCustomPlan = activePlanId === 'CUSTOM';
+  const previewTotal =
+    amountPattern.test(pricePerCamera) && /^\d{1,6}$/.test(cameraCount)
+      ? parseAmount(pricePerCamera) * BigInt(cameraCount)
+      : undefined;
+  const renewalStart = renewing ? new Date(renewalStartsAt) : undefined;
+  const previewStart = renewalStart ?? new Date(`${startsAt}T12:00:00+05:30`);
+  const previewEnd = new Date(previewStart);
+  const months = Number(durationMonths);
+  if (Number.isInteger(months) && months >= 1 && months <= 120) {
+    const day = previewEnd.getUTCDate();
+    previewEnd.setUTCDate(1);
+    previewEnd.setUTCMonth(previewEnd.getUTCMonth() + months);
+    const lastDay = new Date(
+      Date.UTC(previewEnd.getUTCFullYear(), previewEnd.getUTCMonth() + 1, 0),
+    ).getUTCDate();
+    previewEnd.setUTCDate(Math.min(day, lastDay));
+  } else if (!durationMonths && selectedPlan?.customDurationDays) {
+    previewEnd.setUTCDate(previewEnd.getUTCDate() + selectedPlan.customDurationDays);
+  }
+  const planCards = [...(plansQuery.data?.items ?? []), ...(inactivePlansQuery.data?.items ?? [])];
+  const openPlanEditor = (plan: Plan | null) => {
+    setEditingPlan(plan);
+    setDuration(plan?.duration ?? 'MONTHLY');
+    setDurationUnit(plan?.customDurationDays ? 'days' : 'months');
+    setShowPlan(true);
+  };
   const pricingFields = (
     <div className="grid gap-3 sm:grid-cols-2">
-      {(renewing ? renewPlanId : planId) === 'CUSTOM' && (
+      {isCustomPlan && (
         <Field
           label="Custom plan name"
           value={customName}
@@ -217,19 +250,12 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
         />
       )}
       <Field
-        label="Duration (months)"
+        label="Subscription Duration (months)"
         type="number"
         min="1"
         max="120"
         step="1"
-        required={
-          !(
-            plansQuery.data?.items.find((item) => item.id === (renewing ? renewPlanId : planId))
-              ?.duration === 'CUSTOM' &&
-            !plansQuery.data?.items.find((item) => item.id === (renewing ? renewPlanId : planId))
-              ?.customDurationMonths
-          )
-        }
+        required={!(selectedPlan?.duration === 'CUSTOM' && !selectedPlan.customDurationMonths)}
         value={durationMonths}
         onChange={(e) => setDurationMonths(e.target.value)}
       />
@@ -243,7 +269,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
         onChange={(e) => setCameraCount(e.target.value)}
       />
       <Field
-        label="Price per camera (₹)"
+        label={isCustomPlan ? 'Subscription Amount (₹)' : 'Base Plan Amount (₹)'}
         type="number"
         min="0"
         step="0.01"
@@ -251,54 +277,84 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
         value={pricePerCamera}
         onChange={(e) => setPricePerCamera(e.target.value)}
       />
+      {!isCustomPlan && (
+        <Field
+          label="Subscription Amount (₹)"
+          readOnly
+          value={
+            previewTotal !== undefined && previewTotal <= BigInt(Number.MAX_SAFE_INTEGER)
+              ? inr(Number(previewTotal))
+              : ''
+          }
+        />
+      )}
+      {renewalStart && (
+        <Field
+          label="Subscription Start Date"
+          readOnly
+          value={indiaDate(renewalStart.toISOString())}
+        />
+      )}
       <Field
-        label="Total subscription (₹)"
+        label="Subscription End Date / Next Due Date"
         readOnly
         value={
-          Number.isFinite(Number(pricePerCamera) * Number(cameraCount))
-            ? String(Number(pricePerCamera) * Number(cameraCount))
-            : ''
+          previewEnd.getTime() > previewStart.getTime() ? indiaDate(previewEnd.toISOString()) : ''
         }
       />
     </div>
   );
   return (
-    <main className="space-y-6 p-4 sm:p-7">
+    <section aria-labelledby="subscriptions-title" className="min-w-0 space-y-4 sm:space-y-6">
       {view}
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[.2em] text-red-700">Subscriptions</p>
-          <h1 className="mt-1 text-2xl font-bold text-slate-950">Plans & coverage periods</h1>
-          <p className="mt-1 text-sm text-slate-500">Dates display in India Standard Time.</p>
+      <header className="flex flex-col gap-4 rounded-2xl border-l-4 border-[#B91C1C] bg-[#171717] p-4 text-white sm:p-6 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs font-bold uppercase tracking-[.2em] text-red-200">Subscriptions</p>
+          <h1 id="subscriptions-title" className="mt-1 text-xl font-bold sm:text-2xl">
+            Plans & coverage periods
+          </h1>
+          <p className="mt-1 text-sm text-white/75">Dates display in India Standard Time.</p>
         </div>
-        <div className="flex gap-2">
-          {canManage && (
-            <Button variant="secondary" onClick={() => setShowPlan(true)}>
-              Create plan
+        {canAssign && role !== 'CUSTOMER' && (
+          <div className="flex flex-wrap gap-2">
+            {canManage && (
+              <Button
+                variant="secondary"
+                className="min-h-11 grow sm:grow-0"
+                onClick={() => openPlanEditor(null)}
+              >
+                Create plan
+              </Button>
+            )}
+            <Button className="min-h-11 grow sm:grow-0" onClick={() => setShowAssign(true)}>
+              Assign subscription
             </Button>
-          )}
-          {canAssign && role !== 'CUSTOMER' && (
-            <Button onClick={() => setShowAssign(true)}>Assign subscription</Button>
-          )}
-        </div>
+          </div>
+        )}
       </header>
       {role !== 'CUSTOMER' && (
-        <Panel className="p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-semibold">Subscription plans</h2>
-            <span className="text-xs text-slate-500">
-              {plansQuery.data?.pagination.total ?? 0} plans
-            </span>
+        <Panel className="p-3.5 sm:p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-navy font-semibold">Subscription plans</h2>
+            <span className="text-xs text-slate-500">{planCards.length} plans</span>
           </div>
           {plansQuery.isLoading ? (
             <Skeleton className="h-16" />
-          ) : plansQuery.error ? (
-            <ErrorState retry={() => void plansQuery.refetch()} />
+          ) : plansQuery.error || inactivePlansQuery.error ? (
+            <ErrorState
+              retry={() => {
+                void plansQuery.refetch();
+                if (canManage) void inactivePlansQuery.refetch();
+              }}
+            />
           ) : (
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-              {(plansQuery.data?.items ?? []).map((plan) => (
-                <div key={plan.id} className="rounded-xl border border-slate-200 p-4">
-                  <p className="font-semibold">{plan.name}</p>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+              {planCards.map((plan) => (
+                <article
+                  key={plan.id}
+                  className="flex min-w-0 flex-col rounded-xl border border-slate-200 border-t-2 border-t-[#B91C1C] p-3 sm:p-4"
+                >
+                  <p className="break-words font-semibold text-navy">{plan.name}</p>
                   <p className="mt-1 text-sm text-slate-500">
                     {plan.duration === 'CUSTOM'
                       ? plan.customDurationMonths
@@ -306,52 +362,59 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                         : `${plan.customDurationDays} days`
                       : plan.duration.replace('_', ' ').toLowerCase()}
                   </p>
-                  <p className="mt-2 font-bold">{inr(plan.pricePaise)} per camera</p>
-                  {role === 'ADMIN' && plan.duration === 'CUSTOM' && (
-                    <div className="mt-3 flex gap-2">
+                  <p className="mt-2 font-bold tabular-nums text-navy">{inr(plan.pricePaise)}</p>
+                  {plan.status === 'INACTIVE' && <Badge tone="amber">Inactive</Badge>}
+                  {canManage && (
+                    <div className="mt-auto grid grid-cols-2 gap-2 pt-3 sm:flex sm:flex-wrap">
                       <Button
                         variant="secondary"
-                        onClick={() => {
-                          setEditingPlan(plan);
-                          setEditingPrice(String(plan.pricePaise / 100));
-                          setEditingName(plan.name);
-                          setEditingMonths(
-                            String(
-                              plan.customDurationMonths ??
-                                Math.ceil((plan.customDurationDays ?? 30) / 30),
-                            ),
-                          );
-                        }}
+                        className="min-h-11 px-2"
+                        onClick={() => openPlanEditor(plan)}
                       >
                         Edit plan
                       </Button>
                       <Button
                         variant="ghost"
+                        className="min-h-11 px-2"
+                        disabled={editPlanMutation.isPending}
+                        onClick={() =>
+                          editPlanMutation.mutate({
+                            id: plan.id,
+                            input: { status: plan.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' },
+                          })
+                        }
+                      >
+                        {plan.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        className="col-span-2 min-h-11 px-2 text-[#B91C1C]!"
+                        disabled={archivePlanMutation.isPending}
                         onClick={() => {
                           if (
                             window.confirm(
-                              'Deactivate this plan template? Existing subscriptions remain unchanged.',
+                              'Remove this plan from the catalogue? Existing subscriptions and invoices will be kept.',
                             )
                           )
                             archivePlanMutation.mutate(plan.id);
                         }}
                       >
-                        Deactivate
+                        Remove plan
                       </Button>
                     </div>
                   )}
-                </div>
+                </article>
               ))}
             </div>
           )}
         </Panel>
       )}
       <Panel className="overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5">
+        <div className="flex flex-col gap-3 border-b border-slate-100 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-5">
           <h2 className="font-semibold">Customer subscriptions</h2>
           <select
             aria-label="Filter subscriptions"
-            className="field rounded-lg border border-slate-200 px-3 py-2"
+            className="field min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 sm:w-auto"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
           >
@@ -378,14 +441,14 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[850px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+            <table className="block w-full text-left text-sm xl:table">
+              <thead className="hidden bg-[#171717] text-xs uppercase text-white xl:table-header-group">
                 <tr>
                   {[
                     'Plan',
                     'Customer',
                     'Start date',
-                    'End date',
+                    'End date / next due',
                     'Invoice',
                     'Status',
                     'Actions',
@@ -396,31 +459,38 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                   ))}
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="block xl:table-row-group">
                 {listQuery.data.items.map((sub) => {
                   const plan = typeof sub.planId === 'object' ? sub.planId : undefined;
                   const invoice = typeof sub.invoiceId === 'object' ? sub.invoiceId : undefined;
                   const customer = typeof sub.customerId === 'object' ? sub.customerId : undefined;
                   return (
-                    <tr key={sub.id} className="border-t border-slate-100">
-                      <td className="px-4 py-3 font-medium">
-                        {sub.planNameSnapshot ?? plan?.name ?? 'Plan'}
+                    <tr
+                      key={sub.id}
+                      className="grid grid-cols-2 gap-1 border-t border-slate-100 p-2.5 xl:table-row xl:p-0"
+                    >
+                      <td className="col-span-2 min-w-0 break-words px-2 py-1 font-medium xl:px-4 xl:py-3">
+                        {sub.planNameSnapshot ??
+                          invoice?.lines?.[0]?.nameSnapshot ??
+                          plan?.name ??
+                          'Plan'}
                         <p className="text-xs text-slate-500">
                           {sub.cameraCount ?? '—'} cameras ·{' '}
-                          {sub.pricePerCameraPaise !== undefined
-                            ? inr(sub.pricePerCameraPaise)
+                          {sub.durationMonths ? `${sub.durationMonths} months · ` : ''}
+                          {sub.amountPaise !== undefined || invoice?.totalPaise !== undefined
+                            ? inr(sub.amountPaise ?? invoice!.totalPaise)
                             : '—'}{' '}
-                          each · {sub.amountPaise !== undefined ? inr(sub.amountPaise) : '—'} total
+                          total
                         </p>
                         {(sub.customPrice || sub.customDuration) && (
-                          <p className="text-xs text-cyan-700">
+                          <p className="text-xs text-action">
                             {sub.customPrice ? 'Custom price' : ''}
                             {sub.customPrice && sub.customDuration ? ' · ' : ''}
                             {sub.customDuration ? 'Custom duration' : ''}
                           </p>
                         )}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="col-span-2 min-w-0 break-words px-2 py-1 xl:px-4 xl:py-3">
                         <p className="font-medium">{customer?.displayName ?? 'Customer'}</p>
                         {customer?.customerNumber && (
                           <p className="mt-0.5 font-mono text-xs text-slate-500">
@@ -428,17 +498,29 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                           </p>
                         )}
                       </td>
-                      <td className="px-4 py-3">{indiaDate(sub.startsAt)}</td>
-                      <td className="px-4 py-3">{indiaDate(sub.endsAt)}</td>
-                      <td className="px-4 py-3">{invoice?.invoiceNumber ?? '—'}</td>
-                      <td className="px-4 py-3">
+                      <td className="px-2 py-1 xl:px-4 xl:py-3">
+                        <span className="block text-xs text-slate-500 xl:hidden">Start date</span>
+                        {indiaDate(sub.startsAt)}
+                      </td>
+                      <td className="px-2 py-1 xl:px-4 xl:py-3">
+                        <span className="block text-xs text-slate-500 xl:hidden">
+                          End date / next due
+                        </span>
+                        {indiaDate(sub.endsAt)}
+                      </td>
+                      <td className="min-w-0 px-2 py-1 [overflow-wrap:anywhere] xl:px-4 xl:py-3">
+                        <span className="block text-xs text-slate-500 xl:hidden">Invoice</span>
+                        {invoice?.invoiceNumber ?? '—'}
+                      </td>
+                      <td className="min-w-0 px-2 py-1 xl:px-4 xl:py-3">
+                        <span className="mb-1 block text-xs text-slate-500 xl:hidden">Status</span>
                         <Badge tone={statusTone(sub.status)}>{sub.status}</Badge>
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="flex gap-2">
+                      <td className="col-span-2 min-w-0 px-2 py-1 xl:px-4 xl:py-3">
+                        <div className="flex flex-wrap gap-2">
                           <Button
                             variant="ghost"
-                            className="min-h-8 px-2"
+                            className="min-h-11 px-2 xl:min-h-8"
                             onClick={() => setHistory(sub)}
                           >
                             History
@@ -446,32 +528,38 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                           {canAssign && sub.status !== 'CANCELLED' && (
                             <Button
                               variant="ghost"
-                              className="min-h-8 px-2"
+                              className="min-h-11 px-2 xl:min-h-8"
                               onClick={() => {
-                                setRenewPlanId(
-                                  typeof sub.planId === 'object' ? sub.planId.id : 'CUSTOM',
-                                );
-                                setCameraCount(
-                                  String(
-                                    (typeof sub.customerId === 'object'
-                                      ? sub.customerId.cameraCount
-                                      : undefined) ??
-                                      sub.cameraCount ??
-                                      1,
-                                  ),
-                                );
-                                setDurationMonths(
-                                  sub.durationMonths ? String(sub.durationMonths) : '',
-                                );
-                                setPricePerCamera(
-                                  String(
-                                    (sub.pricePerCameraPaise ??
-                                      (typeof sub.planId === 'object'
-                                        ? sub.planId.pricePaise
-                                        : 0)) / 100,
-                                  ),
-                                );
+                                const count = customer?.cameraCount ?? sub.cameraCount ?? 1;
+                                setCameraCount(String(count));
+                                if (!sub.planId) {
+                                  selectPricingPlan('CUSTOM', true);
+                                  setDurationMonths(String(sub.durationMonths ?? 1));
+                                  const total = sub.fixedAmount
+                                    ? (sub.amountPaise ?? 0)
+                                    : (sub.pricePerCameraPaise ?? 0) * count;
+                                  setPricePerCamera((total / 100).toFixed(2));
+                                } else {
+                                  const currentPlanId = plan?.id ?? String(sub.planId);
+                                  const active = plansQuery.data?.items.some(
+                                    (item) => item.id === currentPlanId,
+                                  );
+                                  selectPricingPlan(active ? currentPlanId : '', true);
+                                  if (active && sub.customDuration && sub.durationMonths)
+                                    setDurationMonths(String(sub.durationMonths));
+                                  if (
+                                    active &&
+                                    sub.customPrice &&
+                                    sub.pricePerCameraPaise !== undefined
+                                  )
+                                    setPricePerCamera((sub.pricePerCameraPaise / 100).toFixed(2));
+                                }
                                 setCustomName(sub.planNameSnapshot ?? 'Custom Plan');
+                                setRenewalStartsAt(
+                                  new Date(
+                                    Math.max(new Date(sub.endsAt).getTime(), Date.now()),
+                                  ).toISOString(),
+                                );
                                 setRenewing(sub);
                               }}
                             >
@@ -481,7 +569,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                           {canAssign && ['ACTIVE', 'UPCOMING'].includes(sub.status) && (
                             <Button
                               variant="ghost"
-                              className="min-h-8 px-2 text-red-700"
+                              className="min-h-11 px-2 text-red-700 xl:min-h-8"
                               onClick={() => {
                                 if (window.confirm('Cancel this subscription?'))
                                   cancelMutation.mutate(sub.id);
@@ -500,133 +588,112 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           </div>
         )}
       </Panel>
-      {showPlan && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-          <Panel className="w-full max-w-lg p-6">
-            <h2 className="mb-4 text-xl font-bold">Create subscription plan</h2>
+      {canManage && showPlan && (
+        <div className={modalOverlay}>
+          <Panel className={modalPanel}>
+            <h2 className="mb-4 text-xl font-bold text-navy">
+              {editingPlan ? 'Edit subscription plan' : 'Create subscription plan'}
+            </h2>
             <form
               className="space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
-                planMutation.mutate({
-                  name: f.get('name'),
-                  description: f.get('description'),
+                const amount = String(f.get('price') ?? '');
+                if (!amountPattern.test(amount)) {
+                  show('Enter a valid subscription amount.', 'error');
+                  return;
+                }
+                const input = {
+                  name: String(f.get('name')).trim(),
+                  description: String(f.get('description')),
                   duration,
-                  pricePaise: Math.round(Number(f.get('price')) * 100),
-                  ...(duration === 'CUSTOM'
-                    ? { customDurationMonths: Number(f.get('months')) }
-                    : {}),
-                });
+                  pricePaise: Number(parseAmount(amount)),
+                  ...(duration === 'CUSTOM' &&
+                    (durationUnit === 'days'
+                      ? { customDurationDays: Number(f.get('customDuration')) }
+                      : { customDurationMonths: Number(f.get('customDuration')) })),
+                };
+                if (editingPlan) editPlanMutation.mutate({ id: editingPlan.id, input });
+                else planMutation.mutate(input);
               }}
             >
-              <Field label="Plan name" name="name" required />
-              <Field label="Description" name="description" />
+              <Field label="Plan name" name="name" defaultValue={editingPlan?.name} required />
+              <Field
+                label="Description"
+                name="description"
+                defaultValue={editingPlan?.description}
+              />
               <label className="block text-sm">
-                Duration
+                Subscription Duration
                 <select
                   className="field mt-1 w-full rounded-xl border p-2.5"
                   value={duration}
-                  onChange={(e) => setDuration(e.target.value)}
+                  onChange={(e) => setDuration(e.target.value as Plan['duration'])}
                 >
-                  {['MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'YEARLY', 'CUSTOM'].map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
+                  <option value="MONTHLY">1 month</option>
+                  <option value="QUARTERLY">3 months</option>
+                  <option value="HALF_YEARLY">6 months</option>
+                  <option value="YEARLY">12 months</option>
+                  <option value="CUSTOM">Custom</option>
                 </select>
               </label>
               {duration === 'CUSTOM' && (
-                <Field
-                  label="Months"
-                  name="months"
-                  type="number"
-                  min="1"
-                  max="120"
-                  step="1"
-                  required
-                />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-sm">
+                    Duration unit
+                    <select
+                      className="field mt-1 w-full rounded-xl border p-2.5"
+                      value={durationUnit}
+                      onChange={(e) =>
+                        setDurationUnit(e.target.value === 'days' ? 'days' : 'months')
+                      }
+                    >
+                      <option value="months">Months</option>
+                      <option value="days">Days</option>
+                    </select>
+                  </label>
+                  <Field
+                    key={durationUnit}
+                    label={durationUnit === 'days' ? 'Days' : 'Months'}
+                    name="customDuration"
+                    defaultValue={
+                      durationUnit === 'days'
+                        ? editingPlan?.customDurationDays
+                        : editingPlan?.customDurationMonths
+                    }
+                    type="number"
+                    min="1"
+                    max={durationUnit === 'days' ? '3650' : '120'}
+                    step="1"
+                    required
+                  />
+                </div>
               )}
               <Field
-                label="Price per camera (₹)"
+                label="Subscription Amount (₹)"
                 name="price"
+                defaultValue={editingPlan ? (editingPlan.pricePaise / 100).toFixed(2) : undefined}
                 type="number"
                 min="0"
                 step="0.01"
                 required
               />
-              <div className="flex justify-end gap-2">
+              <div className={modalActions}>
                 <Button type="button" variant="secondary" onClick={() => setShowPlan(false)}>
                   Close
                 </Button>
-                <Button disabled={planMutation.isPending}>Save plan</Button>
-              </div>
-            </form>
-          </Panel>
-        </div>
-      )}
-      {editingPlan && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-          <Panel className="w-full max-w-md p-6">
-            <h2 className="mb-4 text-xl font-bold">Edit {editingPlan.name}</h2>
-            <form
-              className="space-y-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (
-                  !/^\d{1,12}(\.\d{1,2})?$/.test(editingPrice) ||
-                  !Number.isInteger(Number(editingMonths)) ||
-                  Number(editingMonths) < 1 ||
-                  Number(editingMonths) > 120
-                ) {
-                  show('Enter a valid price and duration.', 'error');
-                  return;
-                }
-                const [rupees, fraction = ''] = editingPrice.split('.');
-                editPlanMutation.mutate({
-                  id: editingPlan.id,
-                  name: editingName.trim(),
-                  customDurationMonths: Number(editingMonths),
-                  pricePaise: Number(BigInt(rupees) * 100n + BigInt(fraction.padEnd(2, '0'))),
-                });
-              }}
-            >
-              <Field
-                label="Plan name"
-                required
-                value={editingName}
-                onChange={(e) => setEditingName(e.target.value)}
-              />
-              <Field
-                label="Duration (months)"
-                type="number"
-                min="1"
-                max="120"
-                step="1"
-                required
-                value={editingMonths}
-                onChange={(e) => setEditingMonths(e.target.value)}
-              />
-              <Field
-                label="Price per camera (₹)"
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                value={editingPrice}
-                onChange={(e) => setEditingPrice(e.target.value)}
-              />
-              <div className="flex justify-end gap-2">
-                <Button type="button" variant="secondary" onClick={() => setEditingPlan(null)}>
-                  Cancel
+                <Button disabled={planMutation.isPending || editPlanMutation.isPending}>
+                  Save plan
                 </Button>
-                <Button disabled={editPlanMutation.isPending}>Save</Button>
               </div>
             </form>
           </Panel>
         </div>
       )}
       {renewing && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-          <Panel className="w-full max-w-lg p-6">
+        <div className={modalOverlay}>
+          <Panel className={modalPanel}>
             <h2 className="text-xl font-bold">Renew or change plan</h2>
             <p className="mt-2 text-sm text-slate-500">
               The new period starts when the current period ends (or today if it has expired). A new
@@ -642,14 +709,14 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                 <option value="">Select a plan</option>
                 {(plansQuery.data?.items ?? []).map((plan) => (
                   <option key={plan.id} value={plan.id}>
-                    {plan.name} · {inr(plan.pricePaise)} per camera
+                    {plan.name} · {inr(plan.pricePaise)}
                   </option>
                 ))}
                 <option value="CUSTOM">Custom Plan</option>
               </select>
             </label>
             {pricingFields}
-            <div className="mt-5 flex justify-end gap-2">
+            <div className={`mt-5 ${modalActions}`}>
               <Button variant="secondary" onClick={() => setRenewing(null)}>
                 Cancel
               </Button>
@@ -664,8 +731,8 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
         </div>
       )}
       {showAssign && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-          <Panel className="w-full max-w-lg p-6">
+        <div className={modalOverlay}>
+          <Panel className={modalPanel}>
             <h2 className="mb-4 text-xl font-bold">Assign subscription</h2>
             <form
               className="space-y-3"
@@ -699,7 +766,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                 </select>
               </label>
               <label className="block text-sm">
-                Plan
+                Subscription Plan
                 <select
                   required
                   className="field mt-1 w-full rounded-xl border p-2.5"
@@ -717,7 +784,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
               </label>
               {pricingFields}
               <Field
-                label="Start date"
+                label="Subscription Start Date"
                 type="date"
                 value={startsAt}
                 onChange={(e) => setStartsAt(e.target.value)}
@@ -726,7 +793,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
               <p className="text-xs text-slate-500">
                 An invoice will be created and linked to this period.
               </p>
-              <div className="flex justify-end gap-2">
+              <div className={modalActions}>
                 <Button type="button" variant="secondary" onClick={() => setShowAssign(false)}>
                   Close
                 </Button>
@@ -737,9 +804,9 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
         </div>
       )}
       {history && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-          <Panel className="max-h-[80vh] w-full max-w-lg overflow-auto p-6">
-            <div className="mb-4 flex justify-between">
+        <div className={modalOverlay}>
+          <Panel className={modalPanel}>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xl font-bold">Subscription history</h2>
               <button aria-label="Close history" onClick={() => setHistory(null)}>
                 ×
@@ -776,24 +843,6 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                               ? undefined
                               : String(metadata.cameraCount)
                             : String(metadata.newCameraCount),
-                        ],
-                        [
-                          'Price per camera',
-                          typeof metadata.pricePerCameraPaise === 'number'
-                            ? inr(metadata.pricePerCameraPaise)
-                            : undefined,
-                        ],
-                        [
-                          'Previous price per camera',
-                          typeof metadata.previousPricePerCameraPaise === 'number'
-                            ? inr(metadata.previousPricePerCameraPaise)
-                            : undefined,
-                        ],
-                        [
-                          'New price per camera',
-                          typeof metadata.newPricePerCameraPaise === 'number'
-                            ? inr(metadata.newPricePerCameraPaise)
-                            : undefined,
                         ],
                         [
                           'Duration',
@@ -839,7 +888,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                           {rows.map(([label, value]) => (
                             <div key={label}>
                               <dt className="text-slate-500">{label}</dt>
-                              <dd className="font-medium text-slate-700">{value}</dd>
+                              <dd className="break-words font-medium text-slate-700">{value}</dd>
                             </div>
                           ))}
                         </dl>
@@ -851,6 +900,6 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           </Panel>
         </div>
       )}
-    </main>
+    </section>
   );
 }

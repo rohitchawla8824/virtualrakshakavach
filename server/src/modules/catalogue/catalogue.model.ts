@@ -71,7 +71,12 @@ const planSchema = new Schema(
     pricePaise: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
     description: { type: String, trim: true, maxlength: 2_000 },
     currency: { type: String, enum: ['INR'], default: 'INR', required: true },
-    status: { type: String, enum: ['ACTIVE', 'ARCHIVED'], default: 'ACTIVE', required: true },
+    status: {
+      type: String,
+      enum: ['ACTIVE', 'INACTIVE', 'ARCHIVED'],
+      default: 'ACTIVE',
+      required: true,
+    },
   },
   { timestamps: true, versionKey: false },
 );

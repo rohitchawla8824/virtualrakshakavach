@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { validateRequest } from '../../middleware/validate-request.js';
-import { authenticateUser, requireCsrf } from '../auth/auth.middleware.js';
+import { authenticateUser, requireCsrf, requireRole } from '../auth/auth.middleware.js';
 import {
   archivePlanController,
   assignSubscriptionController,
@@ -29,18 +29,21 @@ subscriptionRouter.use(authenticateUser);
 subscriptionRouter.get('/plans', validateRequest({ query: planListSchema }), listPlansController);
 subscriptionRouter.post(
   '/plans',
+  requireRole('ADMIN'),
   requireCsrf,
   validateRequest({ body: createPlanSchema }),
   createPlanController,
 );
 subscriptionRouter.patch(
   '/plans/:planId',
+  requireRole('ADMIN'),
   requireCsrf,
   validateRequest({ params: planIdParamsSchema, body: updatePlanSchema }),
   updatePlanController,
 );
 subscriptionRouter.delete(
   '/plans/:planId',
+  requireRole('ADMIN'),
   requireCsrf,
   validateRequest({ params: planIdParamsSchema }),
   archivePlanController,

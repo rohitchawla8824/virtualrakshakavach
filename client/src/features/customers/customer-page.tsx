@@ -11,7 +11,6 @@ import {
   Plus,
   Search,
   ShieldCheck,
-  Users,
   UserPlus,
   UserX,
 } from 'lucide-react';
@@ -56,7 +55,7 @@ type CustomerFormValues = {
   password?: string;
   confirmPassword?: string;
   subscriptionPlanId: string;
-  customPlan?: { name: string; durationMonths: number; pricePerCameraPaise: number };
+  customPlan?: { name: string; durationMonths: number; amountPaise: number };
   durationMonths?: number;
   pricePerCameraPaise?: number;
   cameraCount: number;
@@ -84,12 +83,12 @@ function moneyInput(paise: number) {
   return `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`;
 }
 
-function rupeesToPaise(value: string) {
+function rupeesToPaise(value: string, field = 'installation charge') {
   if (!/^\d{1,12}(\.\d{1,2})?$/.test(value))
-    throw new Error('Enter a valid installation charge with up to two decimal places.');
+    throw new Error(`Enter a valid ${field} with up to two decimal places.`);
   const [rupees, decimal = ''] = value.split('.');
   const paise = BigInt(rupees) * 100n + BigInt(decimal.padEnd(2, '0'));
-  if (paise > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Installation charge is too large.');
+  if (paise > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Amount is too large.');
   return Number(paise);
 }
 
@@ -238,7 +237,9 @@ function CustomerEditor({
           Number(durationMonths) > 120)
       )
         throw new Error('Duration must be 1 to 120 whole months.');
-      const selectedPrice = isCreate ? rupeesToPaise(pricePerCamera) : undefined;
+      const selectedPrice = isCreate
+        ? rupeesToPaise(pricePerCamera, 'subscription amount')
+        : undefined;
       await onSave(
         {
           displayName,
@@ -251,7 +252,7 @@ function CustomerEditor({
           ...(isCreate
             ? {
                 ...(durationMonths ? { durationMonths: Number(durationMonths) } : {}),
-                pricePerCameraPaise: selectedPrice,
+                ...(!isCustomPlan ? { pricePerCameraPaise: selectedPrice } : {}),
               }
             : {}),
           ...(isCustomPlan
@@ -259,7 +260,7 @@ function CustomerEditor({
                 customPlan: {
                   name: customPlanName.trim() || 'Custom Plan',
                   durationMonths: Number(durationMonths),
-                  pricePerCameraPaise: selectedPrice!,
+                  amountPaise: selectedPrice!,
                 },
               }
             : {}),
@@ -296,7 +297,7 @@ function CustomerEditor({
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4"
+      className="fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center bg-slate-950/50 p-3 sm:p-5"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
     >
       <form
@@ -304,7 +305,7 @@ function CustomerEditor({
         aria-modal="true"
         aria-labelledby="customer-editor-title"
         onSubmit={submit}
-        className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-7"
+        className="max-h-full min-h-0 w-full max-w-xl overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-7"
       >
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -522,7 +523,7 @@ function CustomerEditor({
                   </p>
                 )}
                 <Field
-                  label="Price per camera (₹)"
+                  label={isCustomPlan ? 'Subscription Amount (₹)' : 'Base Plan Amount (₹)'}
                   type="number"
                   min="0"
                   step="0.01"
@@ -540,18 +541,20 @@ function CustomerEditor({
                   value={cameraCount}
                   onChange={(event) => setCameraCount(event.target.value)}
                 />
-                <Field
-                  label="Total subscription amount (₹)"
-                  value={
-                    pricePerCamera &&
-                    cameraCount &&
-                    /^\d+(\.\d{1,2})?$/.test(pricePerCamera) &&
-                    /^\d+$/.test(cameraCount)
-                      ? formatRupees(rupeesToPaise(pricePerCamera) * Number(cameraCount))
-                      : ''
-                  }
-                  readOnly
-                />
+                {!isCustomPlan && (
+                  <Field
+                    label="Subscription Amount (₹)"
+                    value={
+                      pricePerCamera &&
+                      cameraCount &&
+                      /^\d+(\.\d{1,2})?$/.test(pricePerCamera) &&
+                      /^\d+$/.test(cameraCount)
+                        ? formatRupees(rupeesToPaise(pricePerCamera) * Number(cameraCount))
+                        : ''
+                    }
+                    readOnly
+                  />
+                )}
                 <Field
                   label="Subscription start date"
                   type="date"
@@ -730,8 +733,8 @@ function RecordList({
     );
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[560px] text-left text-sm">
-        <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+      <table className="block w-full text-left text-sm md:table">
+        <thead className="hidden bg-[#171717] text-xs uppercase tracking-wide text-white md:table-header-group">
           <tr>
             <th className="px-4 py-3">
               {kind === 'invoices' ? 'Invoice' : kind === 'payments' ? 'Payment' : 'Subscription'}
@@ -741,7 +744,7 @@ function RecordList({
             <th className="px-4 py-3 text-right">Amount</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100">
+        <tbody className="block divide-y divide-slate-100 md:table-row-group">
           {records.map((record, index) => {
             const id = String(record._id ?? record.id ?? index);
             const plan =
@@ -766,10 +769,12 @@ function RecordList({
                   ? record.amountPaise
                   : (record.amountPaise ?? plan?.pricePaise);
             return (
-              <tr key={id}>
-                <td className="px-4 py-3 font-semibold text-slate-800">{title}</td>
-                <td className="px-4 py-3 text-slate-600">{date}</td>
-                <td className="px-4 py-3">
+              <tr key={id} className="grid grid-cols-2 gap-1 p-3 md:table-row md:p-0">
+                <td className="col-span-2 min-w-0 px-2 py-1 font-semibold text-slate-800 [overflow-wrap:anywhere] md:px-4 md:py-3">
+                  {title}
+                </td>
+                <td className="col-span-2 px-2 py-1 text-slate-600 md:px-4 md:py-3">{date}</td>
+                <td className="px-2 py-1 md:px-4 md:py-3">
                   <Badge
                     tone={
                       status === 'ACTIVE' || status === 'PAID' || status === 'SUCCEEDED'
@@ -782,7 +787,7 @@ function RecordList({
                     {status}
                   </Badge>
                 </td>
-                <td className="px-4 py-3 text-right font-medium text-slate-800">
+                <td className="min-w-0 px-2 py-1 text-right font-medium text-slate-800 [overflow-wrap:anywhere] md:px-4 md:py-3">
                   {formatRupees(amount)}
                 </td>
               </tr>
@@ -989,26 +994,30 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   const backPath = ownPortal ? '/portal' : `/${role.toLowerCase()}`;
 
   return (
-    <div className="min-h-screen bg-[#F5F5F6] text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-4 sm:px-7">
+    <section aria-labelledby="customers-title" className="min-w-0 space-y-4 sm:space-y-6">
+      <header className="flex flex-col gap-4 rounded-2xl border-l-4 border-[#B91C1C] bg-[#171717] p-4 text-white sm:p-6 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
           <BackButton fallbackTo={backPath} />
-          <div className="grid size-10 place-items-center rounded-xl bg-[#111111] text-white">
-            <Users size={18} />
-          </div>
           <div className="min-w-0">
-            <p className="truncate font-bold text-slate-900">{title}</p>
-            <p className="text-xs text-slate-500">Virtual Raksha Kavach · Customer management</p>
+            <p className="text-xs font-bold uppercase tracking-[.2em] text-red-200">
+              Customer management
+            </p>
+            <h1 id="customers-title" className="mt-1 break-words text-xl font-bold sm:text-2xl">
+              {title}
+            </h1>
           </div>
-          {!customerId && !ownPortal && canCreateCustomers && (
-            <Button className="ml-auto" onClick={() => setEditorOpen(true)}>
-              <Plus size={16} /> Add customer
-            </Button>
-          )}
         </div>
+        {!customerId && !ownPortal && canCreateCustomers && (
+          <Button
+            className="min-h-11 w-full sm:w-auto sm:self-start xl:self-center"
+            onClick={() => setEditorOpen(true)}
+          >
+            <Plus size={16} /> Add customer
+          </Button>
+        )}
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-7 sm:py-8">
+      <div className="min-w-0">
         {!customerId && !ownPortal && (
           <>
             {canReadCustomers ? (
@@ -1018,9 +1027,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                     Manage customer accounts and assigned relationships.
                   </p>
                 </div>
-                <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-                  <label className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 sm:flex-none">
-                    <Search size={16} className="text-slate-400" />
+                <div className="grid w-full gap-2 sm:w-auto sm:grid-cols-[minmax(0,1fr)_auto]">
+                  <label className="flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 focus-within:border-red-700 focus-within:ring-1 focus-within:ring-red-700">
+                    <Search size={16} className="shrink-0 text-slate-400" />
                     <input
                       aria-label="Search customers"
                       value={search}
@@ -1029,7 +1038,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                         setPage(1);
                       }}
                       placeholder="Customer ID, name, shop, address, email or phone"
-                      className="w-full bg-transparent text-sm outline-none sm:w-64"
+                      className="w-full min-w-0 bg-transparent text-sm outline-none sm:w-64"
                     />
                   </label>
                   <select
@@ -1039,7 +1048,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                       setStatus(event.target.value);
                       setPage(1);
                     }}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    className="field min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm sm:w-auto"
                   >
                     <option value="ALL">All statuses</option>
                     <option value="ACTIVE">Active</option>
@@ -1074,8 +1083,8 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
               ) : list.data?.items.length ? (
                 <>
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[950px] text-left text-sm">
-                      <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                    <table className="block w-full text-left text-sm xl:table">
+                      <thead className="hidden bg-[#171717] text-xs uppercase tracking-wide text-white xl:table-header-group">
                         <tr>
                           <th className="px-5 py-3">Customer</th>
                           <th className="px-5 py-3">Phone</th>
@@ -1085,10 +1094,13 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                           <th className="px-5 py-3 text-right">Action</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="block divide-y divide-slate-100 xl:table-row-group">
                         {list.data.items.map((customer) => (
-                          <tr key={customer.id} className="hover:bg-slate-50/70">
-                            <td className="px-5 py-4">
+                          <tr
+                            key={customer.id}
+                            className="grid grid-cols-2 gap-1 p-3 hover:bg-slate-50/70 xl:table-row xl:p-0"
+                          >
+                            <td className="col-span-2 min-w-0 px-2 py-1 [overflow-wrap:anywhere] xl:px-4 xl:py-4">
                               <p className="font-semibold text-slate-900">{customer.displayName}</p>
                               <p className="mt-0.5 text-xs font-medium text-[#C8102E]">
                                 ID: {customer.customerNumber ?? 'pending backfill'}
@@ -1102,13 +1114,21 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                                 </p>
                               )}
                               {customer.shopAddress && (
-                                <p className="mt-1 max-w-xs truncate text-xs text-slate-500">
+                                <p className="mt-1 text-xs text-slate-500">
                                   Address: {customer.shopAddress}
                                 </p>
                               )}
                             </td>
-                            <td className="px-5 py-4 text-slate-600">{customer.phone || '—'}</td>
-                            <td className="px-5 py-4 text-slate-600">
+                            <td className="col-span-2 min-w-0 px-2 py-1 text-slate-600 [overflow-wrap:anywhere] xl:px-4 xl:py-4">
+                              <span className="block text-xs font-semibold text-slate-500 xl:hidden">
+                                Phone
+                              </span>
+                              {customer.phone || '—'}
+                            </td>
+                            <td className="col-span-2 min-w-0 px-2 py-1 text-slate-600 [overflow-wrap:anywhere] xl:px-4 xl:py-4">
+                              <span className="block text-xs font-semibold text-slate-500 xl:hidden">
+                                Current subscription
+                              </span>
                               {customer.currentSubscription ? (
                                 <>
                                   <p className="font-medium text-slate-800">
@@ -1127,20 +1147,26 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                                 'No active subscription'
                               )}
                             </td>
-                            <td className="px-5 py-4 text-slate-600">
+                            <td className="min-w-0 px-2 py-1 text-slate-600 [overflow-wrap:anywhere] xl:px-4 xl:py-4">
+                              <span className="block text-xs font-semibold text-slate-500 xl:hidden">
+                                Assigned employees
+                              </span>
                               {customer.assignedEmployeeIds?.length
                                 ? customer.assignedEmployeeIds.map(employeeName).join(', ')
                                 : 'Unassigned'}
                             </td>
-                            <td className="px-5 py-4">
+                            <td className="px-2 py-1 xl:px-4 xl:py-4">
+                              <span className="mb-1 block text-xs font-semibold text-slate-500 xl:hidden">
+                                Status
+                              </span>
                               <Badge tone={customer.status === 'ACTIVE' ? 'green' : 'slate'}>
                                 {customer.status === 'ACTIVE' ? 'Active' : 'Archived'}
                               </Badge>
                             </td>
-                            <td className="px-5 py-4 text-right">
+                            <td className="px-2 py-1 xl:px-4 xl:py-4 xl:text-right">
                               <Button
                                 variant="secondary"
-                                className="min-h-9 px-3"
+                                className="min-h-11 w-full px-2 xl:min-h-9 xl:w-auto"
                                 onClick={() =>
                                   navigate(`/${role.toLowerCase()}/customers/${customer.id}`)
                                 }
@@ -1153,12 +1179,12 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                       </tbody>
                     </table>
                   </div>
-                  <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-sm text-slate-500">
+                  <div className="flex flex-col gap-2 border-t border-slate-100 px-3 py-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                     <span>
                       {list.data.pagination.total} customer
                       {list.data.pagination.total === 1 ? '' : 's'}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Button
                         variant="secondary"
                         className="min-h-8 px-2"
@@ -1270,7 +1296,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                     </div>
                   </div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {!ownPortal &&
                     role === 'ADMIN' &&
                     canCreateCustomers &&
@@ -1458,14 +1484,14 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
               </Panel>
             </>
           ))}
-      </main>
+      </div>
       {activation?.activationUrl && (
-        <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/55 p-4">
+        <div className="fixed inset-0 z-[60] grid grid-rows-[minmax(0,1fr)] place-items-center bg-slate-950/55 p-3 sm:p-5">
           <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="customer-activation-title"
-            className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-7"
+            className="max-h-full min-h-0 w-full max-w-xl overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-7"
           >
             <h2 id="customer-activation-title" className="text-xl font-bold text-slate-900">
               Customer activation link
@@ -1504,12 +1530,12 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         </div>
       )}
       {loginPasswordOpen && currentCustomer && (
-        <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/55 p-4">
+        <div className="fixed inset-0 z-[60] grid grid-rows-[minmax(0,1fr)] place-items-center bg-slate-950/55 p-3 sm:p-5">
           <form
             role="dialog"
             aria-modal="true"
             aria-labelledby="customer-login-password-title"
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-7"
+            className="max-h-full min-h-0 w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-7"
             onSubmit={(event) => {
               event.preventDefault();
               if (loginPassword.length < 6 || loginPassword.length > 12) {
@@ -1563,12 +1589,12 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         </div>
       )}
       {resetPasswordOpen && currentCustomer && (
-        <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/55 p-4">
+        <div className="fixed inset-0 z-[60] grid grid-rows-[minmax(0,1fr)] place-items-center bg-slate-950/55 p-3 sm:p-5">
           <form
             role="dialog"
             aria-modal="true"
             aria-labelledby="customer-reset-password-title"
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-7"
+            className="max-h-full min-h-0 w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-7"
             onSubmit={(event) => {
               event.preventDefault();
               if (resetPassword.length < 6 || resetPassword.length > 12) {
@@ -1645,6 +1671,6 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         />
       )}
       {view}
-    </div>
+    </section>
   );
 }
