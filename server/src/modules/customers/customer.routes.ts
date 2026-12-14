@@ -110,6 +110,7 @@ customerRouter.patch(
 );
 customerRouter.delete(
   '/:customerId',
+  requireRole('ADMIN'),
   requireCsrf,
   validateRequest({ params: customerIdParamsSchema }),
   archiveCustomerController,

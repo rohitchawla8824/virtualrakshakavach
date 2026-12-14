@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -11,6 +11,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Trash2,
   UserPlus,
   UserX,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import { BackButton } from '@/components/ui/back-button';
 import { PasswordManagementPanel } from '@/features/auth/password-management-panel';
 import { getCurrentUser } from '@/features/auth/auth-api';
 import {
+  archiveCustomer,
   createCustomer,
   createCustomerAccount,
   fetchAssignableEmployees,
@@ -799,6 +801,90 @@ function RecordList({
   );
 }
 
+function RemoveCustomerDialog({
+  customer,
+  step,
+  pending,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  customer: CustomerRecord;
+  step: 1 | 2;
+  pending: boolean;
+  error: string | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (dialog.current && !dialog.current.open) dialog.current.showModal();
+    cancel.current?.focus();
+  }, [step]);
+
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby="remove-customer-title"
+      aria-describedby="remove-customer-prompt remove-customer-identity"
+      className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl backdrop:bg-black/60 sm:p-6"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!pending) onCancel();
+      }}
+    >
+      <div className="flex items-center gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-red-50 text-red-700">
+          <Trash2 size={20} aria-hidden="true" />
+        </span>
+        <h2 id="remove-customer-title" className="text-xl font-bold">
+          Remove Customer
+        </h2>
+      </div>
+      <p id="remove-customer-prompt" className="mt-4 text-sm text-slate-700">
+        {step === 1
+          ? 'Are you sure you want to remove this customer?'
+          : 'Are you absolutely sure? This action will deactivate customer access.'}
+      </p>
+      <div
+        id="remove-customer-identity"
+        className="mt-3 rounded-xl bg-slate-100 p-3 text-sm [overflow-wrap:anywhere]"
+      >
+        <p className="font-semibold">{customer.displayName}</p>
+        <p className="mt-1 text-slate-600">Customer ID: {customer.customerNumber || customer.id}</p>
+      </div>
+      {error && (
+        <p role="alert" className="mt-3 text-sm font-medium text-red-700">
+          {error}
+        </p>
+      )}
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <button
+          ref={cancel}
+          type="button"
+          disabled={pending}
+          onClick={onCancel}
+          className="min-h-11 rounded-xl bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+        >
+          No, Cancel
+        </button>
+        <Button
+          type="button"
+          variant="danger"
+          disabled={pending}
+          onClick={(event) => {
+            if (step === 2 && event.detail > 1) return;
+            onConfirm();
+          }}
+        >
+          {pending ? 'Removing…' : step === 1 ? 'Yes, Continue' : 'Yes, Remove Customer'}
+        </Button>
+      </div>
+    </dialog>
+  );
+}
+
 export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   const { customerId } = useParams();
   const navigate = useNavigate();
@@ -823,7 +909,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     role === 'ADMIN' ||
     (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:update') === true);
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('ALL');
+  const [status, setStatus] = useState('ACTIVE');
   const [page, setPage] = useState(1);
   const [recordPage, setRecordPage] = useState(1);
   const [tab, setTab] = useState<'overview' | 'subscriptions' | 'invoices' | 'payments'>(
@@ -837,6 +923,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   const [resetPasswordOpen, setResetPasswordOpen] = useState(false);
   const [resetPassword, setResetPassword] = useState('');
   const [resetPasswordConfirmation, setResetPasswordConfirmation] = useState('');
+  const [removal, setRemoval] = useState<{ customer: CustomerRecord; step: 1 | 2 } | null>(null);
 
   const list = useQuery({
     queryKey: ['customers', { search, status, page }],
@@ -895,6 +982,21 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         'error',
       ),
   });
+  const removeMutation = useMutation({
+    mutationFn: archiveCustomer,
+    onSuccess: async () => {
+      setRemoval(null);
+      setPage(1);
+      await queryClient.invalidateQueries({ queryKey: ['customers'] });
+      void queryClient.invalidateQueries({ queryKey: ['subscription-customers'] });
+      show('Customer removed. Account access has been revoked.', 'success');
+    },
+  });
+
+  function startRemoval(customer: CustomerRecord) {
+    removeMutation.reset();
+    setRemoval({ customer, step: 1 });
+  }
   const passwordResetMutation = useMutation({
     mutationFn: ({ id, password }: { id: string; password: string }) =>
       resetCustomerPassword(id, password),
@@ -1164,15 +1266,26 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                               </Badge>
                             </td>
                             <td className="px-2 py-1 xl:px-4 xl:py-4 xl:text-right">
-                              <Button
-                                variant="secondary"
-                                className="min-h-11 w-full px-2 xl:min-h-9 xl:w-auto"
-                                onClick={() =>
-                                  navigate(`/${role.toLowerCase()}/customers/${customer.id}`)
-                                }
-                              >
-                                View details
-                              </Button>
+                              <div className="flex flex-col gap-2 xl:items-end">
+                                <Button
+                                  variant="secondary"
+                                  className="min-h-11 w-full px-2 xl:min-h-9 xl:w-auto"
+                                  onClick={() =>
+                                    navigate(`/${role.toLowerCase()}/customers/${customer.id}`)
+                                  }
+                                >
+                                  View details
+                                </Button>
+                                {role === 'ADMIN' && !customer.archivedAt && (
+                                  <Button
+                                    variant="danger"
+                                    className="px-2"
+                                    onClick={() => startRemoval(customer)}
+                                  >
+                                    <Trash2 size={16} aria-hidden="true" /> Remove Customer
+                                  </Button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -1300,6 +1413,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                   {!ownPortal &&
                     role === 'ADMIN' &&
                     canCreateCustomers &&
+                    !currentCustomer?.archivedAt &&
                     !currentCustomer?.hasLogin && (
                       <Button
                         variant="secondary"
@@ -1321,42 +1435,57 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                     )}
                   {!ownPortal && canUpdateCustomer && (
                     <>
-                      {role === 'ADMIN' && currentCustomer?.hasLogin && (
-                        <Button
-                          variant="secondary"
-                          onClick={() => {
-                            setResetPassword('');
-                            setResetPasswordConfirmation('');
-                            setResetPasswordOpen(true);
-                          }}
-                        >
-                          <KeyRound size={16} /> Reset password
-                        </Button>
-                      )}
+                      {role === 'ADMIN' &&
+                        currentCustomer?.hasLogin &&
+                        !currentCustomer.archivedAt && (
+                          <Button
+                            variant="secondary"
+                            onClick={() => {
+                              setResetPassword('');
+                              setResetPasswordConfirmation('');
+                              setResetPasswordOpen(true);
+                            }}
+                          >
+                            <KeyRound size={16} /> Reset password
+                          </Button>
+                        )}
                       <Button variant="secondary" onClick={() => setEditorOpen(true)}>
                         <Edit3 size={16} /> Edit profile
                       </Button>
                     </>
                   )}
-                  {!ownPortal && canUpdateCustomer && customerId && currentCustomer && (
-                    <>
-                      <Button
-                        variant={currentCustomer.status === 'ACTIVE' ? 'danger' : 'secondary'}
-                        disabled={customerStatusMutation.isPending}
-                        onClick={() => {
-                          const next = currentCustomer.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-                          if (
-                            window.confirm(
-                              `${next === 'INACTIVE' ? 'Deactivate' : 'Activate'} ${currentCustomer.displayName}'s customer account?`,
+                  {!ownPortal &&
+                    canUpdateCustomer &&
+                    customerId &&
+                    currentCustomer &&
+                    !currentCustomer.archivedAt && (
+                      <>
+                        <Button
+                          variant={currentCustomer.status === 'ACTIVE' ? 'danger' : 'secondary'}
+                          disabled={customerStatusMutation.isPending}
+                          onClick={() => {
+                            const next =
+                              currentCustomer.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+                            if (
+                              window.confirm(
+                                `${next === 'INACTIVE' ? 'Deactivate' : 'Activate'} ${currentCustomer.displayName}'s customer account?`,
+                              )
                             )
-                          )
-                            customerStatusMutation.mutate({ id: currentCustomer.id, status: next });
-                        }}
-                      >
-                        <UserX size={16} />{' '}
-                        {currentCustomer.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                      </Button>
-                    </>
+                              customerStatusMutation.mutate({
+                                id: currentCustomer.id,
+                                status: next,
+                              });
+                          }}
+                        >
+                          <UserX size={16} />{' '}
+                          {currentCustomer.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                        </Button>
+                      </>
+                    )}
+                  {role === 'ADMIN' && currentCustomer && !currentCustomer.archivedAt && (
+                    <Button variant="danger" onClick={() => startRemoval(currentCustomer)}>
+                      <Trash2 size={16} aria-hidden="true" /> Remove Customer
+                    </Button>
                   )}
                 </div>
               </div>
@@ -1671,6 +1800,26 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         />
       )}
       {view}
+      {role === 'ADMIN' && removal && (
+        <RemoveCustomerDialog
+          customer={removal.customer}
+          step={removal.step}
+          pending={removeMutation.isPending}
+          error={
+            removeMutation.error instanceof Error
+              ? removeMutation.error.message
+              : removeMutation.isError
+                ? 'Customer could not be removed. Try again.'
+                : null
+          }
+          onCancel={() => setRemoval(null)}
+          onConfirm={() => {
+            if (removeMutation.isPending) return;
+            if (removal.step === 1) setRemoval({ ...removal, step: 2 });
+            else removeMutation.mutate(removal.customer.id);
+          }}
+        />
+      )}
     </section>
   );
 }

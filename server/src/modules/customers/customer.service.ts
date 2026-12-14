@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import { AuthError } from '../auth/auth.errors.js';
 import { requestEmailChange } from '../auth/auth.service.js';
 import { hashPassword } from '../auth/auth.crypto.js';
@@ -235,7 +235,7 @@ export async function listCustomers(
   const [items, total] = await Promise.all([
     CustomerModel.find(filter)
       .select(
-        'customerNumber userId displayName shopName shopAddress email phone cameraCount installationChargePaise assignedEmployeeIds primaryEmployeeId status createdAt updatedAt',
+        'customerNumber userId displayName shopName shopAddress email phone cameraCount installationChargePaise assignedEmployeeIds primaryEmployeeId status archivedAt createdAt updatedAt',
       )
       .populate('assignedEmployeeIds', 'displayName status')
       .populate('primaryEmployeeId', 'displayName status')
@@ -507,6 +507,8 @@ export async function activateExistingCustomerAccount(
 ) {
   if (auth.role !== 'ADMIN') throw forbidden();
   const customer = await findAccessibleCustomer(customerId, auth);
+  if (customer.archivedAt)
+    throw new AuthError(409, 'CUSTOMER_REMOVED', 'This customer has been removed.');
   if (customer.userId)
     throw new AuthError(409, 'CUSTOMER_LOGIN_EXISTS', 'This customer already has a login account.');
   if (!customer.customerNumber)
@@ -685,25 +687,46 @@ export async function updateCustomer(
 
 export async function archiveCustomer(customerId: string, auth: AuthContext) {
   if (auth.role !== 'ADMIN') throw forbidden();
-  const customer = await CustomerModel.findById(customerId);
-  if (!customer) throw notFound();
-  if (customer.status === 'INACTIVE') return customer;
-  customer.status = 'INACTIVE';
-  await customer.save();
-  if (customer.userId) {
-    await UserModel.updateOne({ _id: customer.userId }, { $set: { status: 'SUSPENDED' } });
-    await AuthSessionModel.updateMany(
-      { userId: customer.userId, revokedAt: null },
-      { $set: { revokedAt: new Date() } },
+  return mongoose.connection.transaction(async (session) => {
+    const customer = await CustomerModel.findById(customerId, null, { session });
+    if (!customer) throw notFound();
+    if (customer.archivedAt) return customer;
+
+    const archivedAt = new Date();
+    customer.status = 'INACTIVE';
+    customer.archivedAt = archivedAt;
+    await customer.save({ session });
+    if (customer.userId) {
+      await UserModel.updateOne(
+        { _id: customer.userId, role: 'CUSTOMER' },
+        { $set: { status: 'SUSPENDED' } },
+        { session },
+      );
+      await AuthSessionModel.updateMany(
+        { userId: customer.userId, revokedAt: null },
+        { $set: { revokedAt: archivedAt } },
+        { session },
+      );
+    }
+    await AuditLogModel.create(
+      [
+        {
+          actorUserId: auth.userId,
+          action: 'CUSTOMER_ARCHIVED',
+          entityType: 'Customer',
+          entityId: customer._id,
+          metadata: {
+            displayName: customer.displayName,
+            customerNumber: customer.customerNumber ?? null,
+            removedAt: archivedAt,
+            status: 'INACTIVE',
+          },
+        },
+      ],
+      { session },
     );
-  }
-  await AuditLogModel.create({
-    actorUserId: auth.userId,
-    action: 'CUSTOMER_ARCHIVED',
-    entityType: 'Customer',
-    entityId: customer._id,
+    return customer;
   });
-  return customer;
 }
 
 export async function setCustomerStatus(
@@ -714,36 +737,46 @@ export async function setCustomerStatus(
   if (auth.role === 'CUSTOMER') throw forbidden();
   if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:update');
   const accessible = await findAccessibleCustomer(customerId, auth);
-  const customer = await CustomerModel.findById(accessible._id);
-  if (!customer) throw notFound();
-  if (customer.status === status) return customer;
-  const previousStatus = customer.status;
-  customer.status = status;
-  await customer.save();
-  if (customer.userId) {
-    const user = await UserModel.findById(customer.userId);
-    if (user) {
-      if (status === 'INACTIVE') {
-        user.status = 'SUSPENDED';
-        await user.save();
-        await AuthSessionModel.updateMany(
-          { userId: user._id, revokedAt: null },
-          { $set: { revokedAt: new Date() } },
-        );
-      } else if (user.status === 'SUSPENDED') {
-        user.status = 'ACTIVE';
-        await user.save();
+  return mongoose.connection.transaction(async (session) => {
+    const customer = await CustomerModel.findById(accessible._id, null, { session });
+    if (!customer) throw notFound();
+    if (customer.archivedAt)
+      throw new AuthError(409, 'CUSTOMER_REMOVED', 'This customer has been removed.');
+    if (customer.status === status) return customer;
+    const previousStatus = customer.status;
+    customer.status = status;
+    await customer.save({ session });
+    if (customer.userId) {
+      const user = await UserModel.findById(customer.userId, null, { session });
+      if (user) {
+        if (status === 'INACTIVE') {
+          user.status = 'SUSPENDED';
+          await user.save({ session });
+          await AuthSessionModel.updateMany(
+            { userId: user._id, revokedAt: null },
+            { $set: { revokedAt: new Date() } },
+            { session },
+          );
+        } else if (user.status === 'SUSPENDED') {
+          user.status = 'ACTIVE';
+          await user.save({ session });
+        }
       }
     }
-  }
-  await AuditLogModel.create({
-    actorUserId: auth.userId,
-    action: status === 'ACTIVE' ? 'CUSTOMER_ACTIVATED' : 'CUSTOMER_DEACTIVATED',
-    entityType: 'Customer',
-    entityId: customer._id,
-    metadata: { changes: { status: { from: previousStatus, to: status } } },
+    await AuditLogModel.create(
+      [
+        {
+          actorUserId: auth.userId,
+          action: status === 'ACTIVE' ? 'CUSTOMER_ACTIVATED' : 'CUSTOMER_DEACTIVATED',
+          entityType: 'Customer',
+          entityId: customer._id,
+          metadata: { changes: { status: { from: previousStatus, to: status } } },
+        },
+      ],
+      { session },
+    );
+    return customer;
   });
-  return customer;
 }
 
 export async function requestCustomerPasswordReset(
@@ -755,6 +788,8 @@ export async function requestCustomerPasswordReset(
   // an administrator can replace credentials for an existing customer login.
   if (auth.role !== 'ADMIN') throw forbidden();
   const customer = await findAccessibleCustomer(customerId, auth);
+  if (customer.archivedAt)
+    throw new AuthError(409, 'CUSTOMER_REMOVED', 'This customer has been removed.');
   if (!customer.userId)
     throw new AuthError(
       409,

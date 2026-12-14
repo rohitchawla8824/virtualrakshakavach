@@ -9,10 +9,19 @@ export async function connectDatabase(options: { autoIndex?: boolean } = {}) {
   }
 
   mongoose.set('strictQuery', true);
-  await mongoose.connect(env.MONGODB_URI, {
-    autoIndex: options.autoIndex ?? env.NODE_ENV !== 'production',
-    serverSelectionTimeoutMS: 10_000,
-  });
+  try {
+    await mongoose.connect(env.MONGODB_URI, {
+      autoIndex: options.autoIndex ?? env.NODE_ENV !== 'production',
+      serverSelectionTimeoutMS: 10_000,
+    });
+  } catch (error) {
+    logger.error(
+      { errorName: error instanceof Error ? error.name : 'UnknownError' },
+      'MongoDB connection failed; database-dependent features are unavailable.',
+    );
+    if (env.NODE_ENV === 'production') throw error;
+    return false;
+  }
   logger.info({ database: mongoose.connection.name }, 'MongoDB connection established');
   return true;
 }

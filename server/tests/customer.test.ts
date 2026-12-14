@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import { app } from '../src/app.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
 import {
@@ -11,7 +11,7 @@ import {
   UserModel,
 } from '../src/modules/identity/identity.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
-import { InvoiceModel } from '../src/modules/finance/finance.model.js';
+import { InvoiceModel, PaymentModel } from '../src/modules/finance/finance.model.js';
 import { SubscriptionModel } from '../src/modules/subscriptions/subscription.model.js';
 import { assignInitialSubscription } from '../src/modules/subscriptions/subscription.service.js';
 import {
@@ -23,7 +23,13 @@ import {
   updateCustomer,
   setCustomerStatus,
 } from '../src/modules/customers/customer.service.js';
-import { hashPassword, verifyPassword } from '../src/modules/auth/auth.crypto.js';
+import {
+  createCsrfToken,
+  hashPassword,
+  signAccessToken,
+  verifyPassword,
+} from '../src/modules/auth/auth.crypto.js';
+import { ACCESS_COOKIE } from '../src/modules/auth/auth.cookies.js';
 import { customerRouter } from '../src/modules/customers/customer.routes.js';
 import {
   createCustomerSchema,
@@ -64,6 +70,38 @@ const employee: AuthContext = {
   role: 'EMPLOYEE',
   permissions: ['customers:create', 'customers:read', 'customers:update', 'subscriptions:assign'],
 };
+const customerAccount: AuthContext = {
+  userId: '665f00000000000000000020',
+  customerId: '665f00000000000000000008',
+  sessionId: 'session-customer',
+  role: 'CUSTOMER',
+  permissions: [],
+};
+
+function mockTransaction() {
+  const session = {};
+  vi
+    .spyOn(mongoose.connection, 'transaction')
+    .mockImplementation(async (work) => work(session as never));
+  return session;
+}
+
+async function sessionHeaders(auth: AuthContext) {
+  vi.spyOn(AuthSessionModel, 'findOne').mockResolvedValue({
+    id: auth.sessionId,
+    lastUsedAt: new Date(),
+  } as never);
+  vi.spyOn(UserModel, 'findById').mockResolvedValue({
+    id: auth.userId,
+    _id: auth.userId,
+    role: auth.role,
+    status: 'ACTIVE',
+  } as never);
+  return {
+    Cookie: `${ACCESS_COOKIE}=${await signAccessToken(auth.userId, auth.sessionId)}`,
+    'x-csrf-token': createCsrfToken(auth.sessionId),
+  };
+}
 const requiredSubscription = {
   subscriptionPlanId: '665f00000000000000000031',
   cameraCount: 1,
@@ -395,6 +433,7 @@ describe('customer management service', () => {
   });
 
   it('lets an authorized employee deactivate an assigned customer and revokes sessions', async () => {
+    mockTransaction();
     const id = '665f00000000000000000008';
     const accessible = chain({ _id: id, userId: '665f00000000000000000020', status: 'ACTIVE' });
     vi.spyOn(CustomerModel, 'findOne').mockReturnValue(accessible as never);
@@ -473,22 +512,111 @@ describe('customer management service', () => {
     );
   });
 
-  it('archives without deleting the customer profile', async () => {
-    const customer = {
-      _id: '665f00000000000000000008',
-      status: 'ACTIVE',
-      userId: null,
-      save: vi.fn().mockResolvedValue(undefined),
-    };
-    vi.spyOn(CustomerModel, 'findById').mockResolvedValue(customer as never);
-    vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
+  it.each([employee, customerAccount])('rejects direct removal by $role', async (auth) => {
+    const headers = await sessionHeaders(auth);
+    vi.spyOn(EmployeeModel, 'findOne').mockResolvedValue({
+      id: employee.employeeId,
+      permissions: employee.permissions,
+    } as never);
+    vi.spyOn(CustomerModel, 'findOne').mockResolvedValue({
+      id: customerAccount.customerId,
+    } as never);
+    const lookup = vi.spyOn(CustomerModel, 'findById');
+    const response = await request(app)
+      .delete(`/api/v1/customers/${customerAccount.customerId}`)
+      .set(headers);
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('FORBIDDEN');
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('lets Admin archive a customer, revokes access, and leaves financial records in place', async () => {
+    const headers = await sessionHeaders(admin);
+    const session = mockTransaction();
+    const customer = new CustomerModel({
+      _id: customerAccount.customerId,
+      customerNumber: 'VRK-000008',
+      displayName: 'Sample customer',
+      userId: customerAccount.userId,
+    });
+    const save = vi.spyOn(customer, 'save').mockResolvedValue(customer);
+    vi.spyOn(CustomerModel, 'findById').mockResolvedValue(customer);
+    const suspend = vi
+      .spyOn(UserModel, 'updateOne')
+      .mockResolvedValue({ modifiedCount: 1 } as never);
+    const revoke = vi
+      .spyOn(AuthSessionModel, 'updateMany')
+      .mockResolvedValue({ modifiedCount: 1 } as never);
+    const audit = vi.spyOn(AuditLogModel, 'create').mockResolvedValue({} as never);
     const deleteSpy = vi.spyOn(CustomerModel, 'deleteOne');
+    const deleteInvoices = vi.spyOn(InvoiceModel, 'deleteMany');
+    const deletePayments = vi.spyOn(PaymentModel, 'deleteMany');
+    const deleteSubscriptions = vi.spyOn(SubscriptionModel, 'deleteMany');
 
-    const result = await archiveCustomer(customer._id, admin);
-
-    expect(result.status).toBe('INACTIVE');
-    expect(customer.save).toHaveBeenCalledOnce();
+    const url = `/api/v1/customers/${customer.id}`;
+    const result = await request(app).delete(url).set(headers);
+    expect(result.status).toBe(200);
+    expect(result.body.customer).toMatchObject({ id: customer.id, status: 'INACTIVE' });
+    expect(customer.archivedAt).toBeInstanceOf(Date);
+    expect(save).toHaveBeenCalledWith({ session });
+    expect(suspend).toHaveBeenCalledWith(
+      { _id: customer.userId, role: 'CUSTOMER' },
+      { $set: { status: 'SUSPENDED' } },
+      { session },
+    );
+    expect(revoke).toHaveBeenCalledWith(
+      { userId: customer.userId, revokedAt: null },
+      { $set: { revokedAt: customer.archivedAt } },
+      { session },
+    );
+    expect(audit).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          actorUserId: admin.userId,
+          action: 'CUSTOMER_ARCHIVED',
+          entityId: customer._id,
+          metadata: {
+            displayName: 'SAMPLE CUSTOMER',
+            customerNumber: 'VRK-000008',
+            removedAt: customer.archivedAt,
+            status: 'INACTIVE',
+          },
+        }),
+      ],
+      { session },
+    );
+    expect((await request(app).delete(url).set(headers)).status).toBe(200);
+    expect(audit).toHaveBeenCalledOnce();
     expect(deleteSpy).not.toHaveBeenCalled();
+    expect(deleteInvoices).not.toHaveBeenCalled();
+    expect(deletePayments).not.toHaveBeenCalled();
+    expect(deleteSubscriptions).not.toHaveBeenCalled();
+
+    const lookup = vi
+      .spyOn(CustomerModel, 'findOne')
+      .mockImplementation(
+        (filter) => chain(filter?.status === customer.status ? customer : null) as never,
+      );
+    const login = await request(app).post('/api/v1/auth/customer/login').send({
+      customerNumber: 'VRK-000008',
+      password: 'Customer8!',
+    });
+    expect(lookup).toHaveBeenCalledWith({ customerNumber: 'VRK-000008', status: 'ACTIVE' });
+    expect(login.status).toBe(401);
+    expect(login.body.error.code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('blocks the ordinary status endpoint from reactivating a removed customer', async () => {
+    mockTransaction();
+    const id = customerAccount.customerId!;
+    vi.spyOn(CustomerModel, 'findOne').mockReturnValue(chain({ _id: id }) as never);
+    vi.spyOn(CustomerModel, 'findById').mockResolvedValue({
+      status: 'INACTIVE',
+      archivedAt: new Date(),
+    } as never);
+    await expect(setCustomerStatus(id, 'ACTIVE', employee)).rejects.toMatchObject({
+      code: 'CUSTOMER_REMOVED',
+    });
   });
 
   it('rejects a primary employee who is not assigned to the customer', async () => {

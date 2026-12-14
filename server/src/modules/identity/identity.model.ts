@@ -69,6 +69,7 @@ const customerSchema = new Schema(
     },
     assignedEmployeeIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Employee' }], default: [] },
     primaryEmployeeId: { type: Schema.Types.ObjectId, ref: 'Employee' },
+    archivedAt: { type: Date },
     status: { type: String, enum: ['ACTIVE', 'INACTIVE'], default: 'ACTIVE', required: true },
   },
   { timestamps: true, versionKey: false },

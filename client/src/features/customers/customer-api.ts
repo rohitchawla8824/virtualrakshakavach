@@ -14,6 +14,7 @@ export type CustomerRecord = {
   installationChargePaise?: number;
   installationChargeBilled?: boolean;
   status: 'ACTIVE' | 'INACTIVE';
+  archivedAt?: string;
   assignedEmployeeIds?: (EmployeeOption | string)[];
   primaryEmployeeId?: EmployeeOption | string | null;
   createdAt?: string;
