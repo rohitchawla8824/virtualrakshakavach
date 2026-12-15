@@ -1,5 +1,6 @@
 import PDFKit from 'pdfkit';
 import { PDFDocument } from 'pdf-lib';
+import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
@@ -21,6 +22,18 @@ export async function finishCustomerInvoice(
   } | null,
 ) {
   const output = await PDFDocument.load(base);
+  const sealPage = output.getPages().at(-1)!;
+  const seal = await output.embedPng(
+    await readFile(resolve('client/public/images/vrk-authorized-seal.png')),
+  );
+  const sealSize = seal.scaleToFit(106, 68);
+  sealPage.drawImage(seal, {
+    ...sealSize,
+    x: 470 - sealSize.width / 2,
+    y: sealPage.getHeight() - top + 23,
+  });
+  if (!terms.length) return Buffer.from(await output.save());
+
   const overlay = new PDFKit({ size: [595, 842], margin: 0, autoFirstPage: false });
   const chunks: Buffer[] = [];
   const bytes = new Promise<Buffer>((resolveBytes, reject) => {

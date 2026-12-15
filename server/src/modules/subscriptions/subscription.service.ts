@@ -3,6 +3,7 @@ import { AuthError } from '../auth/auth.errors.js';
 import type { AuthContext } from '../auth/auth.types.js';
 import { CustomerModel, EmployeeModel } from '../identity/identity.model.js';
 import { InvoiceModel } from '../finance/finance.model.js';
+import { customerInvoiceTerms, invoiceBusiness } from '../finance/customer-invoice-terms.js';
 import { PlanModel } from '../catalogue/catalogue.model.js';
 import { AuditLogModel } from '../operations/operations.model.js';
 import { enqueueForCustomer, enqueueNotification } from '../operations/notification.service.js';
@@ -347,6 +348,8 @@ async function createPeriod(
       subscriptionId: subscription._id,
       sourceKey,
       documentKind: 'BALANCE',
+      invoiceBusiness,
+      invoiceTerms: customerInvoiceTerms,
       issuedAt: new Date(),
       dueAt: opts.invoiceDueAt ?? new Date(),
       lines: [

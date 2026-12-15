@@ -13,6 +13,7 @@ import {
 } from './finance.model.js';
 import { finishCustomerInvoice } from './customer-invoice-footer.js';
 import { invoicePdf } from './invoice.pdf.js';
+import { getInvoiceSettlement } from './finance.service.js';
 
 function customerScope(req: Request) {
   if (req.auth?.role === 'ADMIN') return undefined;
@@ -111,7 +112,13 @@ async function documents(
       return [
         {
           ...totals,
-          ...(pdfFor ? { charge, invoiceTerms: a.invoiceTerms, business: a.invoiceBusiness } : {}),
+          ...(pdfFor
+            ? {
+                charge,
+                invoiceTerms: charge.invoiceTerms ?? a.invoiceTerms,
+                business: charge.invoiceBusiness ?? a.invoiceBusiness,
+              }
+            : {}),
           invoiceNumber: 'VRK-' + String(a._id).toUpperCase(),
           paymentId: String(p._id),
           balanceId: String(charge._id),
@@ -143,11 +150,18 @@ export const customerPaymentInvoicePdf: RequestHandler = async (req, res) => {
   if (typeof balanceId !== 'string') throw missing();
   const [d] = await documents(scope, { paymentId, balanceId });
   if (!d?.charge) throw missing();
+  const settlement = d.charge.invoiceBusiness
+    ? await getInvoiceSettlement(
+        { _id: d.charge._id, customerId: d.charge.customerId, paymentStatus: d.status, paidPaise: d.paidPaise },
+        d.paymentId,
+      )
+    : undefined;
   const date = (v: Date) => v.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' });
   let footerTop = 0;
   const pdf = invoicePdf(
     {
       ...d,
+      ...(settlement ? { settlement } : {}),
       businessHeader: d.business
         ? `GSTIN ${d.business.gstin}  |  Contact ${d.business.contact}  |  Helpline ${d.business.helpline}`
         : undefined,
@@ -155,7 +169,6 @@ export const customerPaymentInvoicePdf: RequestHandler = async (req, res) => {
       subtotalPaise: d.charge.subtotalPaise,
       discountPaise: d.charge.discountPaise,
       taxPaise: d.charge.taxPaise,
-      taxConfigurationStatus: d.charge.taxConfigurationStatus,
       taxLabel: d.charge.taxLabel,
       customerSnapshot: {
         ...d.charge.customerSnapshot,
@@ -179,9 +192,5 @@ export const customerPaymentInvoicePdf: RequestHandler = async (req, res) => {
       'Content-Disposition',
       `${req.query.download === '1' ? 'attachment' : 'inline'}; filename="${d.invoiceNumber}.pdf"`,
     )
-    .send(
-      d.invoiceTerms?.length
-        ? await finishCustomerInvoice(pdf, footerTop, d.invoiceTerms, d.invoiceNumber, d.business)
-        : pdf,
-    );
+    .send(await finishCustomerInvoice(pdf, footerTop, d.invoiceTerms ?? [], d.invoiceNumber, d.business));
 };

@@ -35,6 +35,13 @@ common practice. Record future approvals here with date, owner, and affected mod
 
 ## Rules for handling unresolved items
 
+The owner supplied GSTIN `08HZXPS3852M1Z1` on 2026-12-15 for display and snapshotting.
+GST Tax Invoice and Bill of Supply issuance still require verification of the registered supplier
+name and address, approved HSN/SAC and tax treatments per service, place-of-supply and reverse
+charge rules, and any applicable e-invoicing requirements. The Finance payment statement is
+separate from statutory invoices. Its payment verification mark is a ledger status. Certificate
+signing requires an authorized signatory certificate and a verified signing integration.
+
 - Keep affected capabilities disabled or explicitly configurable until approval is documented.
 - Do not encode placeholder tax rates as defaults or present sandbox payments as real collections.
 - Do not invent business address, contact details, or GSTIN; invoices must state when business contact details are not configured.

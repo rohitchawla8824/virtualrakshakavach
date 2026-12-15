@@ -39,6 +39,18 @@ const invoiceCustomerSnapshotSchema = new Schema(
   },
   { _id: false },
 );
+const invoiceBusinessSchema = new Schema(
+  {
+    gstin: String,
+    contact: String,
+    helpline: String,
+    bank: String,
+    branch: String,
+    account: String,
+    ifsc: String,
+  },
+  { _id: false },
+);
 const invoiceSchema = new Schema(
   {
     invoiceNumber: { type: String, required: true, trim: true, maxlength: 64 },
@@ -46,6 +58,8 @@ const invoiceSchema = new Schema(
     serviceStartsAt: Date,
     serviceEndsAt: Date,
     documentKind: { type: String, enum: ['BALANCE'] },
+    invoiceBusiness: { type: invoiceBusinessSchema, immutable: true },
+    invoiceTerms: { type: [String], default: undefined, immutable: true },
     installationChargeCustomerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customerSnapshot: { type: invoiceCustomerSnapshotSchema },
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription' },
@@ -224,18 +238,7 @@ paymentSubmissionSchema.index(
 const allocationSchema = new Schema(
   {
     invoiceBusiness: {
-      type: new Schema(
-        {
-          gstin: String,
-          contact: String,
-          helpline: String,
-          bank: String,
-          branch: String,
-          account: String,
-          ifsc: String,
-        },
-        { _id: false },
-      ),
+      type: invoiceBusinessSchema,
       immutable: true,
       default: () => ({ ...invoiceBusiness }),
     },

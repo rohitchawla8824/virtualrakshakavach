@@ -1,4 +1,7 @@
+import { invoicePaymentStatus } from './finance.calculations.js';
+
 type InvoicePdfData = {
+  documentTitle?: 'PAYMENT STATEMENT';
   businessHeader?: string;
   invoiceNumber: string;
   status: string;
@@ -9,7 +12,6 @@ type InvoicePdfData = {
   taxablePaise?: number;
   taxPaise: number;
   totalPaise: number;
-  taxConfigurationStatus?: string;
   taxLabel?: string | null;
   notes?: string | null;
   paymentTerms?: string | null;
@@ -17,6 +19,13 @@ type InvoicePdfData = {
   paidPaise?: number;
   outstandingPaise?: number;
   paymentStatus?: string;
+  settlement?: {
+    receivedAt: Date;
+    method: string;
+    reference?: string | null;
+    verifier: string;
+    verifiedAt: Date;
+  };
   customerSnapshot?: {
     gstin?: string | null;
     state?: string | null;
@@ -174,6 +183,15 @@ export function invoicePdf(
   const line = (x1: number, y1: number, x2: number, y2: number, color = '0.84 0.85 0.87') => {
     commands.push(`${color} RG 0.6 w ${x1} ${y1} m ${x2} ${y2} l S`);
   };
+  const drawShield = (x: number, bottom: number, size: number) => {
+    if (!dimensions) return;
+    const scale = Math.min(size / dimensions.width, size / dimensions.height);
+    const width = dimensions.width * scale;
+    const height = dimensions.height * scale;
+    commands.push(
+      `q ${width} 0 0 ${height} ${x + (size - width) / 2} ${bottom + (size - height) / 2} cm /Logo Do Q`,
+    );
+  };
   const startPage = (first: boolean) => {
     if (commands.length) pageStreams.push(commands.join('\n'));
     commands = [];
@@ -181,17 +199,8 @@ export function invoicePdf(
     commands.push(
       '0.07 0.07 0.08 rg 0 792 595 50 re f',
       '0.78 0.06 0.18 rg 0 786 595 3 re f',
-      ...(image && dimensions
-        ? (() => {
-            const scale = Math.min(38 / dimensions.width, 38 / dimensions.height);
-            const width = dimensions.width * scale;
-            const height = dimensions.height * scale;
-            return [
-              `q ${width} 0 0 ${height} ${38 + (38 - width) / 2} ${798 + (38 - height) / 2} cm /Logo Do Q`,
-            ];
-          })()
-        : []),
     );
+    drawShield(38, 798, 38);
     text('VIRTUAL RAKSHA KAVACH', image ? 86 : 38, 820, 13, true, '0.98 0.98 0.99');
     text(
       invoice.businessHeader ??
@@ -207,7 +216,7 @@ export function invoicePdf(
     line(38, 38, 557, 38);
     text(`${invoice.invoiceNumber}  |  Page ${pageNumber}`, 38, 23, 7, false, '0.38 0.38 0.41');
     if (first) {
-      text('INVOICE', 38, 744, 20, true, '0.78 0.06 0.18');
+      text(invoice.documentTitle ?? 'INVOICE', 38, 744, 20, true, '0.78 0.06 0.18');
       text(`Invoice date  ${date(invoice.issuedAt)}`, 38, 720, 9);
       text(
         `${invoice.businessHeader ? 'Next due date' : 'Due date'}  ${date(invoice.dueAt)}`,
@@ -297,8 +306,7 @@ export function invoicePdf(
 
   const paid = invoice.paidPaise ?? 0;
   const due = invoice.outstandingPaise ?? Math.max(0, invoice.totalPaise - paid);
-  const paymentStatus =
-    invoice.paymentStatus ?? (due === 0 ? 'PAID' : paid > 0 ? 'PARTIALLY PAID' : 'UNPAID');
+  const paymentStatus = invoice.paymentStatus ?? invoicePaymentStatus(paid, due);
   const summaryLines: Array<[string, string]> = [
     ['Subtotal', money(invoice.subtotalPaise)],
     ['Discount', `- ${money(invoice.discountPaise)}`],
@@ -320,6 +328,19 @@ export function invoicePdf(
   ];
   const summaryHeight = 18 * summaryLines.length + 18;
   if (y - summaryHeight < 150) startContinuedPage();
+  if (paymentStatus === 'PAID' && paid > 0 && due === 0 && invoice.settlement) {
+    const settlement = invoice.settlement;
+    commands.push(`0.10 0.42 0.28 RG 1.2 w 38 ${y - 35} 165 24 re S`);
+    text('PAID IN FULL', 48, y - 28, 12, true, '0.10 0.42 0.28');
+    const dateAndMethod = `Final payment: ${date(settlement.receivedAt)} | ${settlement.method.replaceAll('_', ' ')}`;
+    const paymentLines = [
+      dateAndMethod,
+      ...(settlement.reference ? [`Reference / UTR: ${settlement.reference}`] : []),
+      `Verified by: ${settlement.verifier}`,
+      `Verification date: ${date(settlement.verifiedAt)}`,
+    ].flatMap((value) => wrap(value.replace(/(\S{50})(?=\S)/g, '$1 '), 50));
+    paymentLines.forEach((value, index) => text(value, 38, y - 48 - index * 9, 7));
+  }
   let summaryY = y - 18;
   for (const [label, amount] of summaryLines) {
     const isTotal = label === 'Grand total' || label === 'Balance due';
@@ -352,36 +373,11 @@ export function invoicePdf(
     }
     y -= 5;
   }
-  if (invoice.taxConfigurationStatus !== 'NOT_CONFIGURED') {
-    if (y < 110) startContinuedPage();
-    text(
-      'GST applicability and invoice compliance are pending approval; this is not a GST tax invoice.',
-      38,
-      y,
-      7,
-      false,
-      '0.38 0.38 0.41',
-    );
-    y -= 20;
-  } else {
-    if (y < 110) startContinuedPage();
-    text(
-      'GST is not configured; this is not a GST tax invoice.',
-      38,
-      y,
-      7,
-      false,
-      '0.38 0.38 0.41',
-    );
-    y -= 20;
-  }
-  if (y < 110) startContinuedPage();
+  if (y < 126) startContinuedPage();
   line(38, y - 19, 198, y - 19);
   text('Customer signature', 38, y - 33, 8, true);
-  line(390, y - 19, 550, y - 19);
-  text('Authorized signature', 405, y - 33, 8, true);
-  text('Virtual Raksha Kavach', 405, y - 46, 7);
-  onFooter?.(842 - y + 60);
+  text('Authorized Signature', 430, y - 70, 8, true);
+  onFooter?.(842 - y + 86);
   pageStreams.push(commands.join('\n'));
 
   const objects = [

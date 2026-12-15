@@ -5,10 +5,13 @@ import { app } from '../src/app.js';
 import {
   InvoiceCounterModel,
   InvoiceModel,
+  PaymentAllocationModel,
   PaymentModel,
+  PaymentSubmissionModel,
+  RefundModel,
   TaxConfigurationModel,
 } from '../src/modules/finance/finance.model.js';
-import { CustomerModel } from '../src/modules/identity/identity.model.js';
+import { CustomerModel, UserModel } from '../src/modules/identity/identity.model.js';
 import { ProductModel } from '../src/modules/catalogue/catalogue.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
 import {
@@ -23,6 +26,7 @@ import { paymentFingerprint } from '../src/modules/finance/finance.service.js';
 import {
   createInvoice,
   getInvoice,
+  getInvoiceSettlement,
   getPaymentReceipt,
   issueInvoice,
   listInvoices,
@@ -64,6 +68,49 @@ function queryChain(value: unknown) {
   return query;
 }
 describe('financial calculations and safeguards', () => {
+  it.each([
+    { approved: true, refund: 0, expected: true },
+    { approved: false, refund: 0, expected: false },
+    { approved: true, refund: 100, expected: false },
+  ])('requires a matching approved ledger settlement before printing a stamp (%j)', async ({
+    approved, refund, expected,
+  }) => {
+    const invoiceId = new mongoose.Types.ObjectId();
+    const customerId = new mongoose.Types.ObjectId();
+    const paymentId = new mongoose.Types.ObjectId();
+    const submissionId = new mongoose.Types.ObjectId();
+    const verifierId = new mongoose.Types.ObjectId();
+    const date = new Date('2026-12-01T10:00:00Z');
+    const query = (result: unknown) => ({
+      select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue(result),
+    }) as never;
+    vi.spyOn(PaymentAllocationModel, 'find').mockReturnValue(query([{ paymentId, amountPaise: 1000 }]));
+    vi.spyOn(RefundModel, 'find').mockReturnValue(query(refund ? [{ paymentId, amountPaise: refund }] : []));
+    vi.spyOn(PaymentModel, 'find').mockReturnValue(query([
+      { _id: paymentId, submissionId, method: 'UPI', reference: 'SYNTHETIC-UTR', receivedAt: date },
+    ]));
+    const findApproval = vi.spyOn(PaymentSubmissionModel, 'findOne').mockReturnValue(
+      query(approved ? { verifiedByUserId: verifierId, verifiedAt: date } : null),
+    );
+    vi.spyOn(UserModel, 'findById').mockReturnValue(query({ role: 'ADMIN' }));
+
+    const settlement = await getInvoiceSettlement({
+      _id: invoiceId,
+      customerId,
+      paymentStatus: 'PAID',
+      paidPaise: 1000,
+    });
+    if (refund === 0) {
+      expect(findApproval).toHaveBeenCalledWith({
+        _id: submissionId, customerId, invoiceId, paymentId, status: 'APPROVED',
+      });
+    }
+    if (expected) expect(settlement).toMatchObject({ reference: 'SYNTHETIC-UTR', verifier: 'ADMIN' });
+    else expect(settlement).toBeUndefined();
+  });
+
   it('uses the customer shop address by default in the immutable invoice snapshot', async () => {
     const customerId = '665f00000000000000000021';
     const productId = '665f00000000000000000022';
@@ -143,6 +190,7 @@ describe('financial calculations and safeguards', () => {
             shopName: 'Synthetic Shop',
             address: '12 Sample Road',
           }),
+          invoiceBusiness: expect.objectContaining({ gstin: '08HZXPS3852M1Z1' }),
         }),
       ],
       { session },

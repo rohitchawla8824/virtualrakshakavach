@@ -173,3 +173,8 @@ export function planPaymentAllocation(
   if (allocated > BigInt(amountPaise)) throw new RangeError('Allocations exceed payment amount.');
   return { allocations: requested, advancePaise: amountPaise - Number(allocated) };
 }
+export function invoicePaymentStatus(paidPaise: number, outstandingPaise: number, pending = false) {
+  if (paidPaise > 0 && outstandingPaise === 0) return 'PAID';
+  if (pending) return 'PAYMENT_VERIFICATION_PENDING';
+  return paidPaise > 0 ? 'PARTIALLY_PAID' : 'UNPAID';
+}

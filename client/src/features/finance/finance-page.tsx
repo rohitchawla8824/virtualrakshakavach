@@ -575,13 +575,14 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                                   Pay Now
                                 </Link>
                               )}
-                            {i.documentKind !== 'BALANCE' && (
+                            {!['DRAFT', 'VOID'].includes(i.status) &&
+                              (role !== 'CUSTOMER' || (i.documentKind !== 'BALANCE' && Boolean(i.paidPaise))) && (
                               <a
                                 className="inline-flex min-h-10 items-center font-semibold text-red-700 underline xl:min-h-0"
                                 href={`/api/v1/invoices/${i.id}/pdf`}
                                 download={`${i.invoiceNumber}.pdf`}
                               >
-                                PDF
+                                {i.documentKind === 'BALANCE' ? 'Statement PDF' : 'PDF'}
                               </a>
                             )}
                           </div>
@@ -1007,6 +1008,10 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                 }
               }}
             >
+              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                GST Tax Invoice and Bill of Supply issuance require verified supplier details and an
+                approved GST configuration. Use this form to record an amount due.
+              </p>
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <Field
                   label="Find customer"

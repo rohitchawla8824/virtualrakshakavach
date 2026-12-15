@@ -11,8 +11,10 @@ import {
   calculateInvoiceLines,
   calculateOutstanding,
   canReserveAllocationRefund,
+  invoicePaymentStatus,
   planPaymentAllocation,
 } from './finance.calculations.js';
+import { customerInvoiceTerms, invoiceBusiness } from './customer-invoice-terms.js';
 import {
   InvoiceCounterModel,
   InvoiceModel,
@@ -211,7 +213,7 @@ async function recomputeInvoice(invoiceId: Types.ObjectId, session: mongoose.Cli
   const paid = amounts.get(String(invoiceId)) ?? 0;
   const due = calculateOutstanding(invoice.totalPaise, [paid]);
   invoice.status =
-    due === 0
+    paid > 0 && due === 0
       ? 'PAID'
       : paid > 0
         ? 'PARTIALLY_PAID'
@@ -415,6 +417,8 @@ export async function createInvoice(
           {
             invoiceNumber: number,
             documentKind: 'BALANCE',
+            invoiceBusiness,
+            invoiceTerms: customerInvoiceTerms,
             customerId: input.customerId,
             ...(input.installationChargePaise !== undefined && action === 'ISSUE'
               ? { installationChargeCustomerId: customer._id }
@@ -770,8 +774,7 @@ export async function listInvoices(
         ...invoice,
         paidPaise,
         outstandingPaise,
-        paymentStatus:
-          outstandingPaise === 0 ? 'PAID' : paidPaise > 0 ? 'PARTIALLY_PAID' : 'UNPAID',
+        paymentStatus: invoicePaymentStatus(paidPaise, outstandingPaise),
       };
     }),
     pagination: { page: args.page, limit: args.limit, total, pages: Math.ceil(total / args.limit) },
@@ -1387,15 +1390,20 @@ export async function getInvoice(invoiceId: string, auth: AuthContext) {
       : false,
     true,
   );
-  const [amounts, allocations] = await Promise.all([
+  const [amounts, allocations, pending] = await Promise.all([
     amountByInvoice(String(invoice.customerId), [invoice._id]),
     PaymentAllocationModel.find({ invoiceId: invoice._id })
-      .populate({
+      .populate<{ paymentId: { method: string; status: string } | null }>({
         path: 'paymentId',
         select: 'amountPaise method status reference receivedAt createdAt',
       })
       .sort({ createdAt: 1 })
       .lean(),
+    PaymentSubmissionModel.exists({
+      invoiceId: invoice._id,
+      customerId: invoice.customerId,
+      status: 'PENDING_VERIFICATION',
+    }),
   ]);
   const paidPaise = Math.max(0, amounts.get(String(invoice._id)) ?? 0);
   const outstandingPaise = calculateOutstanding(invoice.totalPaise, [paidPaise]);
@@ -1421,8 +1429,74 @@ export async function getInvoice(invoiceId: string, auth: AuthContext) {
     paidPaise,
     outstandingPaise,
     ...(upiPaymentLink ? { upiPaymentLink } : {}),
-    paymentStatus: outstandingPaise === 0 ? 'PAID' : paidPaise > 0 ? 'PARTIALLY_PAID' : 'UNPAID',
+    paymentStatus: invoicePaymentStatus(paidPaise, outstandingPaise, Boolean(pending)),
     paymentHistory: allocations,
+  };
+}
+
+export async function getInvoiceSettlement(
+  invoice: Pick<Awaited<ReturnType<typeof getInvoice>>, '_id' | 'customerId' | 'paymentStatus' | 'paidPaise'>,
+  paymentId?: string,
+) {
+  if (invoice.paymentStatus !== 'PAID') return undefined;
+  const [allocations, refunds] = await Promise.all([
+    PaymentAllocationModel.find({ invoiceId: invoice._id, amountPaise: { $gt: 0 } })
+      .select('paymentId amountPaise')
+      .sort({ createdAt: -1, _id: -1 })
+      .lean(),
+    RefundModel.find({ invoiceId: invoice._id, status: 'PROCESSED' })
+      .select('paymentId amountPaise')
+      .lean(),
+  ]);
+  const payments = await PaymentModel.find({
+    _id: { $in: allocations.map((allocation) => allocation.paymentId) },
+    customerId: invoice.customerId,
+    status: 'SUCCEEDED',
+  })
+    .select('method receivedAt reference createdAt createdByUserId +submissionId')
+    .lean();
+  // Test transactions are valid in the sandbox ledger and do not certify real payment.
+  if (payments.some((payment) => payment.method === 'RAZORPAY_SANDBOX')) return undefined;
+  const byId = new Map(payments.map((payment) => [String(payment._id), payment]));
+  const refunded = new Map<string, number>();
+  for (const refund of refunds) {
+    const id = String(refund.paymentId);
+    refunded.set(id, (refunded.get(id) ?? 0) + refund.amountPaise);
+  }
+  const settled = allocations.filter((allocation) => {
+    const id = String(allocation.paymentId);
+    return byId.has(id) && allocation.amountPaise > (refunded.get(id) ?? 0);
+  });
+  const confirmedPaise = settled.reduce(
+    (sum, allocation) => sum + allocation.amountPaise - (refunded.get(String(allocation.paymentId)) ?? 0),
+    0,
+  );
+  const closingPaymentId = String(settled[0]?.paymentId);
+  const latest = byId.get(closingPaymentId);
+  if (!latest || confirmedPaise !== invoice.paidPaise || (paymentId && paymentId !== closingPaymentId))
+    return undefined;
+  const verification = latest.submissionId
+    ? await PaymentSubmissionModel.findOne({
+        _id: latest.submissionId,
+        customerId: invoice.customerId,
+        invoiceId: invoice._id,
+        paymentId: latest._id,
+        status: 'APPROVED',
+      }).select('verifiedByUserId verifiedAt').lean()
+    : null;
+  if (latest.method === 'UPI' && !verification) return undefined;
+  const verifierId = verification?.verifiedByUserId ?? latest.createdByUserId;
+  const verifier = verifierId ? await UserModel.findById(verifierId).select('role').lean() : null;
+  if (verifier?.role !== 'ADMIN' && verifier?.role !== 'EMPLOYEE') return undefined;
+  const employee = verifier.role === 'EMPLOYEE'
+    ? await EmployeeModel.findOne({ userId: verifierId }).select('displayName').lean()
+    : null;
+  return {
+    receivedAt: latest.receivedAt ?? latest.createdAt,
+    method: latest.method,
+    reference: latest.reference,
+    verifier: employee?.displayName ? `${employee.displayName} (Employee)` : verifier.role,
+    verifiedAt: verification?.verifiedAt ?? latest.createdAt,
   };
 }
 export async function getPayment(paymentId: string, auth: AuthContext) {

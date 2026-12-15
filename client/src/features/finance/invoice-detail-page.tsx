@@ -15,6 +15,7 @@ import {
   voidInvoice,
   type Invoice,
 } from './finance-api';
+import { printInvoice } from './print-invoice';
 
 const UPI_ID = 'virtualrakshakavach@aubank';
 const UPI_PAYEE_NAME = 'VIRTUAL RAKSHA KAVACH';
@@ -55,7 +56,8 @@ const todayInIndia = () =>
     day: '2-digit',
   }).format(new Date());
 const statusLabel = (invoice: Invoice) =>
-  invoice.paymentStatus ?? (invoice.status === 'DRAFT' ? 'DRAFT' : invoice.status);
+  (['DRAFT', 'VOID'].includes(invoice.status) ? invoice.status : invoice.paymentStatus ?? invoice.status)
+    .replaceAll('_', ' ');
 
 export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' }) {
   const { invoiceId = '' } = useParams();
@@ -213,7 +215,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           </Badge>
         </div>
         <div className="flex flex-wrap gap-2">
-          {role !== 'CUSTOMER' && invoice.documentKind !== 'BALANCE' && (
+          {role !== 'CUSTOMER' && !['DRAFT', 'VOID'].includes(invoice.status) && (
             <>
               {' '}
               <a
@@ -221,10 +223,10 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                 href={`/api/v1/invoices/${invoice.id}/pdf`}
                 download={`${invoice.invoiceNumber}.pdf`}
               >
-                <Download size={16} /> Download PDF
+                <Download size={16} /> {invoice.documentKind === 'BALANCE' ? 'Download statement' : 'Download PDF'}
               </a>
-              <Button variant="secondary" onClick={() => window.print()}>
-                <Printer size={16} /> Print invoice
+              <Button variant="secondary" onClick={() => printInvoice(`/api/v1/invoices/${invoice.id}/pdf?inline=1`, document.body)}>
+                <Printer size={16} /> {invoice.documentKind === 'BALANCE' ? 'Print statement' : 'Print invoice'}
               </Button>
             </>
           )}

@@ -10,6 +10,7 @@ import {
   decideRefund,
   getPaymentSubmissionProof,
   getInvoice,
+  getInvoiceSettlement,
   getPayment,
   getPaymentReceipt,
   issueInvoice,
@@ -25,6 +26,8 @@ import {
 } from './finance.service.js';
 import { paymentReceiptPdf } from './finance.pdf.js';
 import { invoicePdf } from './invoice.pdf.js';
+import { customerInvoiceTerms, invoiceBusiness } from './customer-invoice-terms.js';
+import { finishCustomerInvoice } from './customer-invoice-footer.js';
 function auth(req: Parameters<RequestHandler>[0]) {
   if (!req.auth) throw new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
   return req.auth;
@@ -71,17 +74,38 @@ export const voidInvoiceController: RequestHandler = async (req, res) =>
     ),
   });
 export const invoicePdfController: RequestHandler = async (req, res) => {
-  const i = await getInvoice(String(req.params.invoiceId), auth(req));
-  if (i.documentKind === 'BALANCE' || (req.auth?.role === 'CUSTOMER' && !i.paidPaise))
+  const actor = auth(req);
+  const i = await getInvoice(String(req.params.invoiceId), actor);
+  if (['DRAFT', 'VOID'].includes(i.status) || (actor.role === 'CUSTOMER' && (i.documentKind === 'BALANCE' || !i.paidPaise)))
     throw new AuthError(
       404,
       'INVOICE_NOT_ISSUED',
-      'An invoice is available after verified payment.',
+      'No issued PDF is available for this record.',
     );
+  const business = i.invoiceBusiness ?? invoiceBusiness;
+  const [settlement, logo] = await Promise.all([getInvoiceSettlement(i), pdfLogo()]);
+  const hasSandboxPayment = i.paymentHistory.some(
+    ({ paymentId }) => paymentId?.method === 'RAZORPAY_SANDBOX' && paymentId.status === 'SUCCEEDED',
+  );
+  let footerTop = 0;
+  const pdf = invoicePdf(
+    {
+      ...i,
+      ...(i.documentKind === 'BALANCE' ? { documentTitle: 'PAYMENT STATEMENT' } : {}),
+      businessHeader: `GSTIN ${business.gstin}  |  Contact ${business.contact}  |  Helpline ${business.helpline}`,
+      ...(hasSandboxPayment && i.paymentStatus === 'PAID'
+        ? { paymentStatus: 'SANDBOX PAYMENT RECORDED' }
+        : {}),
+      ...(settlement ? { settlement } : {}),
+    },
+    logo,
+    (top) => { footerTop = top; },
+  );
   res
     .type('application/pdf')
-    .setHeader('Content-Disposition', `attachment; filename="${i.invoiceNumber}.pdf"`)
-    .send(invoicePdf(i, await pdfLogo()));
+    .set('Cache-Control', 'private, no-store')
+    .set('Content-Disposition', `${req.query.inline === '1' ? 'inline' : 'attachment'}; filename="${i.invoiceNumber}.pdf"`)
+    .send(await finishCustomerInvoice(pdf, footerTop, i.invoiceTerms ?? customerInvoiceTerms, i.invoiceNumber, business));
 };
 export const listPaymentsController: RequestHandler = async (req, res) =>
   res.json(json(await listPayments(auth(req), req.query as never)));
