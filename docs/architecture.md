@@ -108,6 +108,11 @@ Relationships are initial schema definitions and indexes, not finalized business
 
 ## Financial and subscription invariants
 
+- Referral onboarding transactionally saves the customer, unique referral identity, a complimentary
+  period without an invoice, and a linked billable period with frozen plan pricing and camera count.
+  The subscription job creates the first normal balance invoice and marks its billing started in
+  one transaction. Staff can review referral history after cancellation or customer archival.
+
 - Store amounts as integer paise; do not use binary floating-point arithmetic for money.
 - Payment balance is derived from invoices, allocations, credits, and approved refunds; a manually
   edited balance is not the source of truth.

@@ -34,6 +34,8 @@ export type Subscription = {
   planNameSnapshot?: string;
   customPrice?: boolean;
   customDuration?: boolean;
+  complimentary?: boolean;
+  referralBillingPending?: boolean;
 };
 export type SubscriptionPricing = {
   cameraCount?: number;

@@ -134,6 +134,14 @@ passwords, session identifiers, or invitation/reset tokens.
 | `GET /customers/:customerId/payments`                                                 | Admin; assigned Employee with `customers:read`; owning Customer    | Paginated payment records.                                                                                                                                                                                                                                                                                                                |
 | `GET /customers/me`                                                                   | Customer                                                           | Own profile and financial summary; the customer ID is derived from the session.                                                                                                                                                                                                                                                           |
 | `GET /customers/me/subscriptions`, `/customers/me/invoices`, `/customers/me/payments` | Customer                                                           | Paginated records for the authenticated customer's own account.                                                                                                                                                                                                                                                                           |
+| `GET /customers/referrers?q=` | Admin; Employee with customer creation and subscription assignment permissions | Searches up to 20 eligible customers by name or Customer ID. Returns identifiers and display names only. |
+| `POST /customers/:customerId/referral/cancel` | Admin + CSRF | Cancels the remaining complimentary period with a recorded reason before paid billing starts. |
+| `PATCH /customers/:customerId/referral` | Admin + CSRF | Corrects the referrer on an existing open offer and records the previous referrer and reason in audit history. |
+
+To apply the referral at creation, provide `referredByCustomerId` and the new customer's phone to
+`POST /customers`. The first period is complimentary without a ledger charge. The existing
+subscription job issues the first billable balance when the scheduled normal period starts.
+`GET /reports/referrals` is Admin-only and accepts date and `customer` name or ID filters.
 
 Removal records `archivedAt` on the customer and marks the profile inactive. The ordinary customer
 status endpoint cannot reactivate a removed profile. Staff can still use their existing access

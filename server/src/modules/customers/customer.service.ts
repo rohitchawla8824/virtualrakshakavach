@@ -16,6 +16,9 @@ import { InvoiceModel, PaymentAllocationModel, PaymentModel } from '../finance/f
 import { SubscriptionEventModel, SubscriptionModel } from '../subscriptions/subscription.model.js';
 import {
   assignInitialSubscription,
+  assignReferralSubscription,
+  calculateMonthPeriod,
+  calculatePeriod,
   type SubscriptionPricing,
 } from '../subscriptions/subscription.service.js';
 
@@ -27,6 +30,7 @@ type CustomerCreateInput = SubscriptionPricing & {
   phone?: string;
   password?: string;
   subscriptionPlanId?: string;
+  referredByCustomerId?: string;
   cameraCount: number;
   subscriptionStartsAt: string;
   installationChargePaise?: number;
@@ -235,7 +239,7 @@ export async function listCustomers(
   const [items, total] = await Promise.all([
     CustomerModel.find(filter)
       .select(
-        'customerNumber userId displayName shopName shopAddress email phone cameraCount installationChargePaise assignedEmployeeIds primaryEmployeeId status archivedAt createdAt updatedAt',
+        'customerNumber userId displayName shopName shopAddress email phone cameraCount installationChargePaise referral.installationWaived assignedEmployeeIds primaryEmployeeId status archivedAt createdAt updatedAt',
       )
       .populate('assignedEmployeeIds', 'displayName status')
       .populate('primaryEmployeeId', 'displayName status')
@@ -264,7 +268,7 @@ export async function listCustomers(
       })
         .populate('planId', 'name pricePaise')
         .populate('invoiceId', 'totalPaise lines')
-        .sort({ status: 1, startsAt: -1 })
+        .sort({ status: 1, complimentary: -1, startsAt: -1 })
         .lean()
     : [];
   const currentSubscriptionByCustomer = new Map<string, (typeof subscriptions)[number]>();
@@ -277,6 +281,7 @@ export async function listCustomers(
     items.map((item) => ({
       ...item,
       installationChargePaise: item.installationChargePaise ?? 0,
+      installationSponsored: Boolean(item.referral?.installationWaived),
       installationChargeBilled: billed.has(String(item._id)),
       currentSubscription: (() => {
         const subscription = currentSubscriptionByCustomer.get(String(item._id));
@@ -294,6 +299,7 @@ export async function listCustomers(
             plan?.name ??
             'Subscription',
           amountPaise: subscription.amountPaise ?? invoice?.totalPaise ?? plan?.pricePaise ?? 0,
+          complimentary: Boolean(subscription.complimentary),
           startsAt: subscription.startsAt,
           endsAt: subscription.endsAt,
           status: subscription.status,
@@ -318,7 +324,7 @@ export async function getCustomer(customerId: string, auth: AuthContext) {
   })
     .populate('planId', 'name pricePaise')
     .populate('invoiceId', 'totalPaise lines')
-    .sort({ status: 1, startsAt: -1 })
+    .sort({ status: 1, complimentary: -1, startsAt: -1 })
     .lean();
   const currentPlan = currentSubscription?.planId as unknown as
     { name?: string; pricePaise?: number } | undefined;
@@ -327,7 +333,23 @@ export async function getCustomer(customerId: string, auth: AuthContext) {
   return {
     customer: {
       ...customer,
+      referral: customer.referral ? {
+        referrerNumber: customer.referral.referrerNumber,
+        referrerName: customer.referral.referrerName,
+        appliedAt: customer.referral.appliedAt,
+        startsAt: customer.referral.startsAt,
+        endsAt: customer.referral.endsAt,
+        nextBillingAt: customer.referral.nextBillingAt,
+        valuePaise: customer.referral.valuePaise,
+        installationWaived: customer.referral.installationWaived,
+        cancelledAt: customer.referral.cancelledAt,
+        billedAt: customer.referral.billedAt,
+        ...(auth.role === 'ADMIN'
+          ? { sponsoredInstallationPaise: customer.referral.sponsoredInstallationPaise }
+          : {}),
+      } : undefined,
       installationChargePaise: customer.installationChargePaise ?? 0,
+      installationSponsored: Boolean(customer.referral?.installationWaived),
       installationChargeBilled: isInstallationChargeBilled,
       currentSubscription: currentSubscription
         ? {
@@ -343,6 +365,7 @@ export async function getCustomer(customerId: string, auth: AuthContext) {
               currentPlan?.pricePaise ??
               0,
             startsAt: currentSubscription.startsAt,
+            complimentary: Boolean(currentSubscription.complimentary),
             endsAt: currentSubscription.endsAt,
             status: currentSubscription.status,
           }
@@ -355,6 +378,222 @@ export async function getCustomer(customerId: string, auth: AuthContext) {
 export async function getOwnCustomer(auth: AuthContext) {
   if (auth.role !== 'CUSTOMER' || !auth.customerId) throw forbidden();
   return getCustomer(auth.customerId, auth);
+}
+
+const referrerMinimumAgeMs = 86_400_000;
+function eligibleReferrerFilter(now: Date) {
+  return {
+    status: 'ACTIVE' as const,
+    archivedAt: null,
+    customerNumber: { $type: 'string' as const },
+    createdAt: { $lte: new Date(now.getTime() - referrerMinimumAgeMs) },
+  };
+}
+
+function matchingReferralPhone(phoneKey: string) {
+  return new RegExp(`^\\D*(?:(?:9\\D*1|0)\\D*)?${phoneKey.split('').join('\\D*')}\\D*$`);
+}
+
+function requireReferralCreate(auth: AuthContext) {
+  if (auth.role === 'CUSTOMER') throw forbidden();
+  requireEmployeePermission(auth, 'customers:create');
+  requireEmployeePermission(auth, 'subscriptions:assign');
+  if (auth.role === 'EMPLOYEE' && !auth.employeeId) throw forbidden();
+}
+
+export async function listEligibleReferrers(q: string, auth: AuthContext) {
+  requireReferralCreate(auth);
+  const pattern = new RegExp(escapeRegex(q), 'i');
+  const customers = await CustomerModel.find({
+    ...eligibleReferrerFilter(new Date()),
+    $or: [{ customerNumber: pattern }, { displayName: pattern }],
+  }).select('customerNumber displayName').sort({ displayName: 1, customerNumber: 1 }).limit(20).lean();
+  return customers.map(({ _id, displayName, customerNumber }) => ({
+    id: String(_id), name: displayName, customerNumber,
+  }));
+}
+
+export function referralPhoneKey(phone?: string) {
+  const digits = phone?.replace(/\D/g, '') ?? '';
+  const local = digits.length === 12 && digits.startsWith('91')
+    ? digits.slice(2)
+    : digits.length === 11 && digits.startsWith('0') ? digits.slice(1) : digits;
+  if (!/^\d{10}$/.test(local) || !phone || /[^\d+() .-]/.test(phone))
+    throw new AuthError(400, 'REFERRAL_PHONE_REQUIRED', 'Enter a valid 10-digit phone number for a referred customer.');
+  return local;
+}
+
+export function complimentaryValuePaise(amount: number, durationMonths: number | undefined, periodMs: number, freeMs: number) {
+  const divisor = BigInt(durationMonths ?? periodMs);
+  const numerator = BigInt(amount) * BigInt(durationMonths ? 1 : freeMs);
+  const result = (numerator + divisor / 2n) / divisor;
+  if (result > BigInt(Number.MAX_SAFE_INTEGER))
+    throw new AuthError(400, 'REFERRAL_VALUE_TOO_LARGE', 'The complimentary value exceeds the supported limit.');
+  return Number(result);
+}
+
+const duplicateReferral = () =>
+  new AuthError(409, 'REFERRAL_IDENTITY_EXISTS', 'This phone number or email belongs to an existing customer or referral.');
+
+async function createReferredCustomer(
+  input: CustomerCreateInput,
+  auth: AuthContext,
+  email: string | undefined,
+  assignedEmployeeIds: string[],
+  primaryEmployeeId: string | undefined,
+) {
+  const phoneKey = referralPhoneKey(input.phone);
+  const legacyPhone = matchingReferralPhone(phoneKey);
+  const emailPattern = email ? new RegExp(`^${escapeRegex(email)}$`, 'i') : undefined;
+  const passwordHash = input.password ? await hashPassword(input.password) : undefined;
+  const customerNumber = await nextCustomerNumber();
+  const now = new Date();
+  try {
+    return await mongoose.connection.transaction(async (session) => {
+      const referrer = await CustomerModel.findOne({
+        ...eligibleReferrerFilter(now), _id: input.referredByCustomerId,
+      }).select('customerNumber displayName phone email').session(session).lean();
+      if (!referrer?.customerNumber)
+        throw new AuthError(400, 'REFERRER_UNAVAILABLE', 'Choose an eligible active customer as the referrer.');
+      if ((referrer.phone && legacyPhone.test(referrer.phone)) ||
+          (referrer.email && emailPattern?.test(referrer.email)))
+        throw new AuthError(409, 'SELF_REFERRAL', 'A customer cannot refer themselves.');
+      const existing = await CustomerModel.exists({
+        $or: [
+          { phone: legacyPhone }, { 'referral.phoneKey': phoneKey },
+          ...(emailPattern ? [{ email: emailPattern }, { 'referral.emailKey': email }] : []),
+        ],
+      }).session(session);
+      if (existing || (email && await UserModel.exists({ email }).session(session))) throw duplicateReferral();
+      const user = passwordHash
+        ? (await UserModel.create([{
+            email, passwordHash, role: 'CUSTOMER', status: 'ACTIVE', mustChangePassword: false,
+          }], { session }))[0]
+        : undefined;
+      const [customer] = await CustomerModel.create([{
+        customerNumber, displayName: input.displayName.trim().toUpperCase(),
+        shopName: input.shopName, shopAddress: input.shopAddress, email, phone: input.phone,
+        installationChargePaise: 0, cameraCount: input.cameraCount, userId: user?._id,
+        assignedEmployeeIds, primaryEmployeeId,
+      }], { session });
+      const { subscription, complimentary } = await assignReferralSubscription({
+        ...input, planId: input.subscriptionPlanId, customerId: String(customer._id),
+        startsAt: input.subscriptionStartsAt,
+      }, auth, session);
+      const valuePaise = complimentaryValuePaise(
+        subscription.amountPaise!, subscription.durationMonths ?? undefined,
+        subscription.endsAt.getTime() - subscription.startsAt.getTime(),
+        complimentary.endsAt.getTime() - complimentary.startsAt.getTime(),
+      );
+      const referral = {
+        referrerId: referrer._id, referrerNumber: referrer.customerNumber,
+        referrerName: referrer.displayName, customerName: customer.displayName,
+        phoneKey, ...(email ? { emailKey: email } : {}),
+        appliedBy: auth.userId, appliedAt: now, ...complimentary, valuePaise,
+        sponsoredInstallationPaise: input.installationChargePaise ?? 0, installationWaived: true,
+      };
+      await CustomerModel.updateOne({ _id: customer._id }, { $set: { referral } }, { session });
+      await AuditLogModel.create([
+        { actorUserId: auth.userId, action: user ? 'CUSTOMER_ACCOUNT_CREATED' : 'CUSTOMER_PROFILE_CREATED',
+          entityType: 'Customer', entityId: customer._id, metadata: { customerNumber } },
+        { actorUserId: auth.userId, action: 'CUSTOMER_REFERRAL_APPLIED', entityType: 'Customer',
+          entityId: customer._id, metadata: {
+            customerNumber, referrerId: referrer._id, referrerNumber: referrer.customerNumber,
+            ...complimentary, valuePaise, sponsoredInstallationPaise: referral.sponsoredInstallationPaise,
+          } },
+      ], { session });
+      return { customerId: customerNumber, email, delivery: user ? 'STAFF_HANDOFF' as const : 'NONE' as const };
+    });
+  } catch (error) {
+    if (['referral.phoneKey', 'referral.emailKey', 'email'].some((key) => isDuplicateField(error, key)))
+      throw duplicateReferral();
+    throw error;
+  }
+}
+
+export async function cancelCustomerReferral(customerId: string, reason: string, auth: AuthContext) {
+  if (auth.role !== 'ADMIN') throw forbidden();
+  const now = new Date();
+  await mongoose.connection.transaction(async (session) => {
+    const customer = await CustomerModel.findById(customerId).session(session);
+    if (!customer?.referral) throw notFound();
+    if (customer.referral.cancelledAt) return;
+    if (customer.referral.endsAt <= now || customer.referral.billedAt)
+      throw new AuthError(409, 'REFERRAL_ALREADY_USED', 'The complimentary period has already finished.');
+    const paid = await SubscriptionModel.findOne({
+      customerId, referralBillingPending: true, invoiceId: null,
+    }).session(session);
+    if (!paid?.previousSubscriptionId)
+      throw new AuthError(409, 'REFERRAL_ALREADY_USED', 'The paid period has already been billed.');
+    const startsAt = new Date(Math.max(now.getTime(), customer.referral.startsAt.getTime()));
+    const period = paid.durationMonths
+      ? calculateMonthPeriod(startsAt, paid.durationMonths)
+      : calculatePeriod(startsAt, 'CUSTOM', paid.durationDaysSnapshot ?? undefined);
+    paid.startsAt = period.startsAt;
+    paid.endsAt = period.endsAt;
+    paid.nextDueAt = period.endsAt;
+    await paid.save({ session });
+    await SubscriptionModel.updateOne(
+      { _id: paid.previousSubscriptionId, complimentary: true },
+      { $set: { status: 'CANCELLED', ...(customer.referral.startsAt <= now ? { endsAt: now, nextDueAt: now } : {}) } },
+      { session },
+    );
+    const installationWaived = customer.referral.startsAt <= now;
+    await CustomerModel.updateOne({ _id: customer._id }, { $set: {
+      'referral.cancelledAt': now, 'referral.installationWaived': installationWaived,
+      'referral.nextBillingAt': startsAt,
+      ...(!installationWaived ? { installationChargePaise: customer.referral.sponsoredInstallationPaise } : {}),
+    } }, { session });
+    await SubscriptionEventModel.create([{
+      subscriptionId: paid.previousSubscriptionId, actorUserId: auth.userId,
+      type: 'CANCELLED', metadata: { reason, nextBillingAt: startsAt },
+    }], { session });
+    await AuditLogModel.create([{
+      actorUserId: auth.userId, action: 'CUSTOMER_REFERRAL_CANCELLED', entityType: 'Customer',
+      entityId: customer._id, metadata: { reason, installationWaived, nextBillingAt: startsAt },
+    }], { session });
+  });
+}
+
+export async function correctCustomerReferrer(
+  customerId: string, referrerId: string, reason: string, auth: AuthContext,
+) {
+  if (auth.role !== 'ADMIN') throw forbidden();
+  if (customerId.toLowerCase() === referrerId.toLowerCase())
+    throw new AuthError(409, 'SELF_REFERRAL', 'A customer cannot refer themselves.');
+  await mongoose.connection.transaction(async (session) => {
+    const customer = await CustomerModel.findById(customerId)
+      .select('+referral.phoneKey +referral.emailKey').session(session).lean();
+    const referral = customer?.referral;
+    if (!customer || !referral) throw notFound();
+    if (referral.cancelledAt || referral.billedAt || referral.endsAt <= new Date())
+      throw new AuthError(409, 'REFERRAL_CLOSED', 'This referral can no longer be corrected.');
+    if (String(referral.referrerId) === referrerId) return;
+    const referrer = await CustomerModel.findOne({
+      ...eligibleReferrerFilter(new Date()), _id: referrerId,
+    }).select('customerNumber displayName phone email').session(session).lean();
+    if (!referrer?.customerNumber)
+      throw new AuthError(400, 'REFERRER_UNAVAILABLE', 'Choose an eligible active customer as the referrer.');
+    const replacementPhone = referrer.phone;
+    const currentPhoneKey = customer.phone?.replace(/\D/g, '').slice(-10);
+    if ((replacementPhone && [referral.phoneKey, currentPhoneKey]
+      .some((key) => key && matchingReferralPhone(key).test(replacementPhone))) ||
+      (referrer.email && [referral.emailKey, customer.email].includes(referrer.email)))
+      throw new AuthError(409, 'SELF_REFERRAL', 'A customer cannot refer themselves.');
+    await CustomerModel.updateOne({ _id: customer._id }, { $set: {
+      'referral.referrerId': referrer._id,
+      'referral.referrerName': referrer.displayName,
+      'referral.referrerNumber': referrer.customerNumber,
+    } }, { session });
+    await AuditLogModel.create([{
+      actorUserId: auth.userId, action: 'CUSTOMER_REFERRER_CORRECTED', entityType: 'Customer',
+      entityId: customer._id, metadata: {
+        reason, previousReferrerId: referral.referrerId, previousReferrerNumber: referral.referrerNumber,
+        previousReferrerName: referral.referrerName, referrerId: referrer._id,
+        referrerNumber: referrer.customerNumber, referrerName: referrer.displayName,
+      },
+    }], { session });
+  });
 }
 
 export async function createCustomer(input: CustomerCreateInput, auth: AuthContext) {
@@ -377,6 +616,9 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
     assignedEmployeeIds = validated.employeeIds;
     primaryEmployeeId = validated.primaryEmployeeId;
   }
+
+  if (input.referredByCustomerId)
+    return createReferredCustomer(input, auth, email, assignedEmployeeIds, primaryEmployeeId);
 
   let customerId: Types.ObjectId | undefined;
   let userId: Types.ObjectId | undefined;
@@ -598,6 +840,8 @@ export async function updateCustomer(
     if ('assignedEmployeeIds' in input || 'primaryEmployeeId' in input) throw forbidden();
   }
   const current = await findAccessibleCustomer(customerId, auth);
+  if (current.referral?.installationWaived && input.installationChargePaise !== undefined)
+    throw new AuthError(409, 'INSTALLATION_SPONSORED', 'This customer’s installation is company sponsored.');
   const update: Record<string, unknown> = {};
   const unset: Record<string, ''> = {};
   if (input.displayName !== undefined) update.displayName = input.displayName.trim().toUpperCase();

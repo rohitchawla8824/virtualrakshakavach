@@ -30,6 +30,8 @@ import { PasswordManagementPanel } from '@/features/auth/password-management-pan
 import { getCurrentUser } from '@/features/auth/auth-api';
 import {
   archiveCustomer,
+  cancelReferral,
+  correctReferrer,
   createCustomer,
   createCustomerAccount,
   fetchAssignableEmployees,
@@ -37,6 +39,7 @@ import {
   fetchCustomerRecords,
   fetchCustomers,
   fetchOwnCustomer,
+  fetchReferrers,
   setCustomerStatus,
   resetCustomerPassword,
   requestCustomerEmailChange,
@@ -57,6 +60,7 @@ type CustomerFormValues = {
   password?: string;
   confirmPassword?: string;
   subscriptionPlanId: string;
+  referredByCustomerId?: string;
   customPlan?: { name: string; durationMonths: number; amountPaise: number };
   durationMonths?: number;
   pricePerCameraPaise?: number;
@@ -74,6 +78,108 @@ type CustomerEditorProps = {
   onClose: () => void;
   onSave: (values: CustomerFormValues, customer?: CustomerRecord) => Promise<void>;
 };
+
+function ReferralDetails({ customer, canCancel }: { customer: CustomerRecord; canCancel: boolean }) {
+  const referral = customer.referral!;
+  const query = useQueryClient();
+  const { show } = useToasts();
+  const [action, setAction] = useState<'cancel' | 'correct' | null>(null);
+  const [reason, setReason] = useState('');
+  const [search, setSearch] = useState('');
+  const [referrerId, setReferrerId] = useState('');
+  const referrers = useQuery({
+    queryKey: ['eligible-referrers', search], queryFn: () => fetchReferrers(search),
+    enabled: canCancel && action === 'correct',
+  });
+  const save = useMutation({
+    mutationFn: async () => {
+      if (action === 'correct') await correctReferrer(customer.id, referrerId, reason);
+      else await cancelReferral(customer.id, reason);
+    },
+    onSuccess: async () => {
+      show(action === 'correct' ? 'Referrer corrected.' : 'Referral benefit cancelled.', 'success');
+      setAction(null);
+      setReason('');
+      await Promise.all([
+        query.invalidateQueries({ queryKey: ['customers'] }),
+        query.invalidateQueries({ queryKey: ['reports'] }),
+        query.invalidateQueries({ queryKey: ['subscriptions'] }),
+      ]);
+    },
+    onError: (error) => show(error instanceof Error ? error.message : 'Referral update failed.', 'error'),
+  });
+  const date = (value: string) => new Intl.DateTimeFormat('en-IN', {
+    dateStyle: 'medium', timeZone: 'Asia/Kolkata',
+  }).format(new Date(value));
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const status = referral.cancelledAt ? 'Cancelled' : referral.billedAt ? 'Completed'
+    : Date.parse(referral.startsAt) > now ? 'Scheduled' : Date.parse(referral.endsAt) <= now
+      ? 'Billing due' : 'Complimentary';
+  const details = [
+    ['Referred by', referral.referrerName],
+    ['Referrer Customer ID', referral.referrerNumber],
+    ['Referral date', date(referral.appliedAt)],
+    ['Free subscription', '1 month'],
+    ['Complimentary start', date(referral.startsAt)],
+    ['Complimentary end', date(referral.endsAt)],
+    ['First billing date', date(referral.nextBillingAt ?? referral.endsAt)],
+    ['Installation', referral.installationWaived ? 'Free (Company Sponsored)' : 'Standard charge'],
+    ...(canCancel && referral.installationWaived
+      ? [['Sponsored installation cost', formatRupees(referral.sponsoredInstallationPaise)]]
+      : []),
+  ];
+  return (
+    <Panel className="mb-5 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Referral Details</h2>
+        <Badge tone={referral.cancelledAt ? 'slate' : 'green'}>{status}</Badge>
+      </div>
+      <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+        {details.map(([label, value]) => (
+          <div key={label}><dt className="font-medium text-slate-500">{label}</dt><dd className="break-words">{value}</dd></div>
+        ))}
+      </dl>
+      {canCancel && !customer.archivedAt && !referral.cancelledAt && !referral.billedAt && Date.parse(referral.endsAt) > now &&
+        (action ? (
+          <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
+            {action === 'correct' && (
+              <>
+                <Field label="Find replacement referrer" value={search} maxLength={100}
+                  onChange={(event) => { setSearch(event.target.value); setReferrerId(''); }} />
+                <label className="block text-sm font-medium">
+                  Referring customer
+                  <select className="field mt-1 w-full rounded-xl border p-2.5" value={referrerId}
+                    required onChange={(event) => setReferrerId(event.target.value)}>
+                    <option value="">Select an eligible customer</option>
+                    {referrers.data?.items.filter((item) => item.id !== customer.id && item.customerNumber !== referral.referrerNumber)
+                      .map((item) => <option key={item.id} value={item.id}>{item.name} · {item.customerNumber}</option>)}
+                  </select>
+                </label>
+              </>
+            )}
+            <Field label={action === 'correct' ? 'Reason for correcting the referrer' : 'Reason for cancelling the referral'} value={reason}
+              onChange={(event) => setReason(event.target.value)} required minLength={3} maxLength={500} />
+            {action === 'cancel' && <p className="text-sm">Cancelling ends the complimentary period and moves normal billing forward.</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button variant={action === 'cancel' ? 'danger' : 'primary'} type="submit" disabled={save.isPending}>
+                {action === 'cancel' ? 'Confirm cancellation' : 'Save referrer'}
+              </Button>
+              <Button variant="secondary" type="button" onClick={() => { setAction(null); setReason(''); }}>Keep referral</Button>
+            </div>
+          </form>
+        ) : (
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => setAction('correct')}>Correct referrer</Button>
+            <Button variant="secondary" onClick={() => setAction('cancel')}>Cancel referral benefit</Button>
+          </div>
+        ))}
+    </Panel>
+  );
+}
 
 const formatRupees = (paise: unknown) =>
   typeof paise === 'number'
@@ -167,6 +273,14 @@ function CustomerEditor({
 }: CustomerEditorProps) {
   const isAdmin = role === 'ADMIN';
   const isCreate = !customer;
+  const [referred, setReferred] = useState(false);
+  const [referrerSearch, setReferrerSearch] = useState('');
+  const [referrerId, setReferrerId] = useState('');
+  const referrers = useQuery({
+    queryKey: ['eligible-referrers', referrerSearch],
+    queryFn: () => fetchReferrers(referrerSearch),
+    enabled: isCreate && referred,
+  });
   const [displayName, setDisplayName] = useState(customer?.displayName ?? '');
   const [shopName, setShopName] = useState(customer?.shopName ?? '');
   const [shopAddress, setShopAddress] = useState(customer?.shopAddress ?? '');
@@ -251,6 +365,7 @@ function CustomerEditor({
           phone,
           ...(isCreate && isAdmin ? { password, confirmPassword } : {}),
           subscriptionPlanId,
+          ...(isCreate && referred && referrerId ? { referredByCustomerId: referrerId } : {}),
           ...(isCreate
             ? {
                 ...(durationMonths ? { durationMonths: Number(durationMonths) } : {}),
@@ -410,7 +525,7 @@ function CustomerEditor({
           )}
           {installationChargeEditable && (
             <Field
-              label="Installation charge (₹)"
+              label={isCreate && referred ? 'Company installation cost (₹)' : 'Installation charge (₹)'}
               type="number"
               min="0"
               step="0.01"
@@ -421,6 +536,46 @@ function CustomerEditor({
             />
           )}
         </div>
+        {isCreate && (
+          <section className="my-4 rounded-xl border border-slate-200 p-4">
+            <h3 className="font-semibold">Customer Referral</h3>
+            <label className="mt-3 block text-sm font-medium">
+              Is this customer referred by an existing customer?
+              <select className="field mt-1 w-full rounded-xl border p-2.5" value={referred ? 'yes' : 'no'}
+                onChange={(event) => {
+                  setReferred(event.target.value === 'yes');
+                  setReferrerId('');
+                  setReferrerSearch('');
+                }}>
+                <option value="no">No</option>
+                <option value="yes">Yes</option>
+              </select>
+            </label>
+            {referred && (
+              <div className="mt-3 space-y-3">
+                <Field label="Search existing customers" placeholder="Customer name or Customer ID"
+                  value={referrerSearch} maxLength={100}
+                  onChange={(event) => { setReferrerSearch(event.target.value); setReferrerId(''); }} />
+                <label className="block text-sm font-medium">
+                  Referring customer
+                  <select className="field mt-1 w-full rounded-xl border p-2.5" value={referrerId}
+                    onChange={(event) => setReferrerId(event.target.value)} required>
+                    <option value="">{referrers.isFetching ? 'Searching…' : 'Select an eligible customer'}</option>
+                    {referrers.data?.items.map((item) => (
+                      <option key={item.id} value={item.id}>{item.name} · {item.customerNumber}</option>
+                    ))}
+                  </select>
+                </label>
+                {referrers.isError && <p role="alert" className="text-sm text-red-700">Could not load eligible customers.</p>}
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+                  <p className="font-bold">FIRST MONTH FREE – REFERRAL OFFER</p>
+                  <p>INSTALLATION CHARGES – FREE (Company Sponsored)</p>
+                  <p>Enter the new customer’s phone number to validate the offer.</p>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
         {!isCreate && cameraEditable && (
           <div className="mt-4">
             <Field
@@ -565,9 +720,9 @@ function CustomerEditor({
                   required
                 />
                 <Field
-                  label="Subscription end date"
+                  label={referred ? 'Complimentary period end date' : 'Subscription end date'}
                   value={
-                    durationMonths
+                    referred ? calculateMonthsEnd(subscriptionStartsAt, 1) : durationMonths
                       ? calculateMonthsEnd(subscriptionStartsAt, Number(durationMonths))
                       : selectedPlan
                         ? new Intl.DateTimeFormat('en-IN', {
@@ -582,7 +737,7 @@ function CustomerEditor({
                 <Field
                   label="Next due date"
                   value={
-                    durationMonths
+                    referred ? calculateMonthsEnd(subscriptionStartsAt, 1) : durationMonths
                       ? calculateMonthsEnd(subscriptionStartsAt, Number(durationMonths))
                       : selectedPlan && legacyDaysPlan
                         ? new Intl.DateTimeFormat('en-IN', {
@@ -595,14 +750,14 @@ function CustomerEditor({
                 />
                 <div className="sm:col-span-2">
                   <p className="text-xs text-slate-500">
-                    Initial status:{' '}
+                    {referred ? 'Normal plan billing starts when the complimentary month ends.' : <>Initial status:{' '}
                     {subscriptionStartsAt &&
                     new Date(`${subscriptionStartsAt}T23:59:59+05:30`) < new Date()
                       ? 'Expired'
                       : subscriptionStartsAt > new Date().toISOString().slice(0, 10)
                         ? 'Upcoming'
                         : 'Active'}
-                    . Payment remains unpaid until recorded through Finance.
+                    . Payment remains unpaid until recorded through Finance.</>}
                   </p>
                 </div>
               </div>
@@ -1023,6 +1178,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         pricePerCameraPaise: values.pricePerCameraPaise,
         cameraCount: values.cameraCount,
         subscriptionStartsAt: values.subscriptionStartsAt,
+        ...(values.referredByCustomerId ? { referredByCustomerId: values.referredByCustomerId } : {}),
         ...(values.password ? { password: values.password } : {}),
         ...(values.email.trim() ? { email: values.email.trim() } : {}),
         ...(values.shopName.trim() ? { shopName: values.shopName.trim() } : {}),
@@ -1237,7 +1393,8 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                                     {customer.currentSubscription.planName}
                                   </p>
                                   <p>
-                                    {formatRupees(customer.currentSubscription.amountPaise)} ·{' '}
+                                    {customer.currentSubscription.complimentary ? 'Complimentary' :
+                                      formatRupees(customer.currentSubscription.amountPaise)} ·{' '}
                                     {customer.currentSubscription.status} ·{' '}
                                     {customer.cameraCount ?? '—'} cameras
                                   </p>
@@ -1403,8 +1560,8 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                         Installation charge:{' '}
                         {formatRupees(currentCustomer?.installationChargePaise ?? 0)}
                       </p>
-                      <Badge tone={currentCustomer?.installationChargeBilled ? 'green' : 'slate'}>
-                        {currentCustomer?.installationChargeBilled ? 'Billed' : 'Not invoiced'}
+                      <Badge tone={currentCustomer?.installationChargeBilled || currentCustomer?.installationSponsored ? 'green' : 'slate'}>
+                        {currentCustomer?.installationSponsored ? 'Company Sponsored' : currentCustomer?.installationChargeBilled ? 'Billed' : 'Not invoiced'}
                       </Badge>
                     </div>
                   </div>
@@ -1510,6 +1667,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                     )}
                   </div>
                 </Panel>
+              )}
+              {currentCustomer?.referral && (
+                <ReferralDetails customer={currentCustomer} canCancel={role === 'ADMIN'} />
               )}
               <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {[
@@ -1785,12 +1945,12 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
           role={role}
           customer={currentCustomer}
           installationChargeEditable={
-            role === 'ADMIN' ||
+            !currentCustomer?.referral?.installationWaived && (role === 'ADMIN' ||
             (role === 'EMPLOYEE' &&
               (customerId
                 ? session.data?.permissions?.includes('customers:update') === true &&
                   session.data?.permissions?.includes('installation-charges:update') === true
-                : session.data?.permissions?.includes('customers:create') === true))
+                : session.data?.permissions?.includes('customers:create') === true)))
           }
           cameraEditable={
             role === 'ADMIN' || session.data?.permissions?.includes('subscriptions:assign') === true

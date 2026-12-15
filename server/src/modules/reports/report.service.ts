@@ -15,12 +15,14 @@ export type ReportId =
   | 'subscriptions'
   | 'employee-performance'
   | 'refunds'
+  | 'referrals'
   | 'notification-delivery';
 export type ReportQuery = {
   from?: string;
   to?: string;
   period: 'daily' | 'weekly' | 'monthly';
   status?: 'ACTIVE' | 'EXPIRED' | 'UPCOMING';
+  customer?: string;
   page: number;
   limit: number;
 };
@@ -518,7 +520,43 @@ async function notificationDeliveryReport(auth: AuthContext, query: ReportQuery)
   };
 }
 
+async function referralReport(query: ReportQuery, auth: AuthContext) {
+  if (auth.role !== 'ADMIN') throw denied();
+  const { start, endExclusive } = dateRange(query);
+  const filter: Record<string, unknown> = {
+    'referral.appliedAt': { $gte: start, $lt: endExclusive },
+  };
+  if (query.customer) {
+    const search = new RegExp(query.customer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    filter.$or = ['customerNumber', 'referral.customerName', 'referral.referrerNumber', 'referral.referrerName']
+      .map((field) => ({ [field]: search }));
+  }
+  const [customers, total] = await Promise.all([
+    CustomerModel.find(filter)
+      .select('customerNumber referral')
+      .sort({ 'referral.appliedAt': -1, _id: -1 })
+      .skip((query.page - 1) * query.limit).limit(query.limit).lean(),
+    CustomerModel.countDocuments(filter),
+  ]);
+  return {
+    ...paging(customers.flatMap(({ customerNumber, referral }) => referral ? [{
+      referralAt: referral.appliedAt,
+      referrerName: referral.referrerName,
+      referrerId: referral.referrerNumber,
+      customerName: referral.customerName,
+      customerId: customerNumber,
+      complimentaryValuePaise: referral.valuePaise,
+      sponsoredInstallationPaise: referral.installationWaived ? referral.sponsoredInstallationPaise : 0,
+      status: referral.cancelledAt ? 'CANCELLED' : referral.billedAt ? 'COMPLETED'
+        : referral.startsAt > new Date() ? 'SCHEDULED' : referral.endsAt <= new Date()
+          ? 'BILLING DUE' : 'COMPLIMENTARY',
+    }] : []), total, query),
+    summary: { totalReferredCustomers: total },
+  };
+}
+
 export async function getReport(report: ReportId, query: ReportQuery, auth: AuthContext) {
+  if (report === 'referrals') return referralReport(query, auth);
   if (report === 'notification-delivery') return notificationDeliveryReport(auth, query);
   if (report === 'employee-performance') return employeePerformance(auth, query);
   requireFinanceReport(auth);

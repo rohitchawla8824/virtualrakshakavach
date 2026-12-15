@@ -394,13 +394,15 @@ export async function createInvoice(
       }
       const customer = await CustomerModel.findOne({ _id: input.customerId, status: 'ACTIVE' })
         .select(
-          'customerNumber displayName shopName shopAddress email phone installationChargePaise',
+          'customerNumber displayName shopName shopAddress email phone installationChargePaise referral.installationWaived',
         )
         .session(session)
         .lean();
       if (!customer) throw notFound();
       const action = input.action ?? 'ISSUE';
       if (input.installationChargePaise !== undefined) {
+        if (customer.referral?.installationWaived)
+          throw new AuthError(409, 'INSTALLATION_SPONSORED', 'This customer’s installation is company sponsored.');
         const existingChargeInvoice = await InvoiceModel.exists({
           customerId: customer._id,
           status: { $nin: ['DRAFT', 'VOID'] },
@@ -562,6 +564,10 @@ export async function issueInvoice(invoiceId: string, auth: AuthContext) {
           ],
         }).session(session);
         if (existingChargeInvoice) throw installationChargeAlreadyInvoiced();
+        if (await CustomerModel.exists({
+          _id: invoice.customerId, 'referral.installationWaived': true,
+        }).session(session))
+          throw new AuthError(409, 'INSTALLATION_SPONSORED', 'This customer’s installation is company sponsored.');
         invoice.installationChargeCustomerId = invoice.customerId;
       }
       const productIds = invoice.lines.flatMap((line) =>

@@ -44,6 +44,27 @@ employeeSchema.index(
 );
 employeeSchema.index({ status: 1, displayName: 1 }, { name: 'employees_status_name' });
 
+const referralSchema = new Schema(
+  {
+    referrerId: { type: Schema.Types.ObjectId, required: true },
+    referrerNumber: { type: String, required: true },
+    referrerName: { type: String, required: true },
+    customerName: { type: String, required: true },
+    phoneKey: { type: String, required: true, select: false },
+    emailKey: { type: String, select: false },
+    appliedBy: { type: Schema.Types.ObjectId, required: true, select: false },
+    appliedAt: { type: Date, required: true },
+    startsAt: { type: Date, required: true },
+    endsAt: { type: Date, required: true },
+    nextBillingAt: Date,
+    valuePaise: { type: Number, required: true, validate: Number.isSafeInteger },
+    sponsoredInstallationPaise: { type: Number, required: true, validate: Number.isSafeInteger },
+    installationWaived: { type: Boolean, required: true },
+    cancelledAt: Date,
+    billedAt: Date,
+  },
+  { _id: false },
+);
 const customerSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', unique: true, sparse: true },
@@ -60,6 +81,7 @@ const customerSchema = new Schema(
     email: { type: String, trim: true, lowercase: true, maxlength: 254 },
     phone: { type: String, trim: true, maxlength: 32 },
     cameraCount: { type: Number, min: 1, max: 100000, validate: Number.isSafeInteger },
+    referral: { type: referralSchema },
     installationChargePaise: {
       type: Number,
       min: 0,
@@ -74,6 +96,14 @@ const customerSchema = new Schema(
   },
   { timestamps: true, versionKey: false },
 );
+export const referralIndexes = [
+  ['referral.phoneKey', 'customer_referral_phone_unique'],
+  ['referral.emailKey', 'customer_referral_email_unique'],
+] as const;
+for (const [field, name] of referralIndexes) {
+  customerSchema.index({ [field]: 1 }, { unique: true, sparse: true, name });
+}
+customerSchema.index({ 'referral.appliedAt': -1 }, { sparse: true, name: 'customer_referral_date' });
 const customerCounterSchema = new Schema(
   {
     _id: { type: String, required: true },

@@ -7,6 +7,9 @@ import {
   setCustomerStatusController,
   resetCustomerPasswordController,
   createCustomerController,
+  cancelReferralController,
+  correctReferrerController,
+  listReferrersController,
   getCustomerController,
   getOwnCustomerController,
   listCustomerRecordsController,
@@ -18,6 +21,9 @@ import {
 } from './customer.controller.js';
 import {
   createCustomerSchema,
+  cancelReferralSchema,
+  correctReferrerSchema,
+  referrerQuerySchema,
   customerIdParamsSchema,
   customerOwnRecordParamsSchema,
   customerListQuerySchema,
@@ -49,6 +55,21 @@ customerRouter.post(
   requireCsrf,
   validateRequest({ body: createCustomerSchema }),
   createCustomerController,
+);
+customerRouter.get('/referrers', validateRequest({ query: referrerQuerySchema }), listReferrersController);
+customerRouter.post(
+  '/:customerId/referral/cancel',
+  requireRole('ADMIN'),
+  requireCsrf,
+  validateRequest({ params: customerIdParamsSchema, body: cancelReferralSchema }),
+  cancelReferralController,
+);
+customerRouter.patch(
+  '/:customerId/referral',
+  requireRole('ADMIN'),
+  requireCsrf,
+  validateRequest({ params: customerIdParamsSchema, body: correctReferrerSchema }),
+  correctReferrerController,
 );
 customerRouter.patch(
   '/:customerId/status',

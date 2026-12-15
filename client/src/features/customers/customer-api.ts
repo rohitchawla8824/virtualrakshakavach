@@ -13,6 +13,20 @@ export type CustomerRecord = {
   cameraCount?: number;
   installationChargePaise?: number;
   installationChargeBilled?: boolean;
+  installationSponsored?: boolean;
+  referral?: {
+    referrerNumber: string;
+    referrerName: string;
+    appliedAt: string;
+    startsAt: string;
+    endsAt: string;
+    nextBillingAt?: string;
+    valuePaise: number;
+    sponsoredInstallationPaise?: number;
+    installationWaived: boolean;
+    cancelledAt?: string;
+    billedAt?: string;
+  };
   status: 'ACTIVE' | 'INACTIVE';
   archivedAt?: string;
   assignedEmployeeIds?: (EmployeeOption | string)[];
@@ -22,6 +36,7 @@ export type CustomerRecord = {
     id: string;
     planName: string;
     amountPaise: number;
+    complimentary?: boolean;
     startsAt: string;
     endsAt: string;
     status: 'ACTIVE' | 'UPCOMING' | 'EXPIRED' | 'CANCELLED';
@@ -73,6 +88,23 @@ export function fetchOwnCustomer(): Promise<CustomerDetail> {
   return authenticatedApiRequest<CustomerDetail>('/customers/me');
 }
 
+export function fetchReferrers(q: string) {
+  return authenticatedApiRequest<{ items: { id: string; name: string; customerNumber: string }[] }>(
+    `/customers/referrers?${new URLSearchParams({ q })}`,
+  );
+}
+
+export function cancelReferral(customerId: string, reason: string) {
+  return authenticatedApiRequest<{ cancelled: boolean }>(`/customers/${customerId}/referral/cancel`, {
+    method: 'POST', body: JSON.stringify({ reason }),
+  });
+}
+export function correctReferrer(customerId: string, referrerId: string, reason: string) {
+  return authenticatedApiRequest<{ updated: boolean }>(`/customers/${customerId}/referral`, {
+    method: 'PATCH', body: JSON.stringify({ referrerId, reason }),
+  });
+}
+
 export type EmployeeProfile = {
   _id: string;
   employeeCode: string;
@@ -109,6 +141,7 @@ export function createCustomer(input: {
   phone?: string;
   password?: string;
   subscriptionPlanId?: string;
+  referredByCustomerId?: string;
   customPlan?: { name: string; durationMonths: number; amountPaise: number };
   durationMonths?: number;
   pricePerCameraPaise?: number;

@@ -13,6 +13,7 @@ const reportTitles: Record<ReportId, string> = {
   'employee-performance': 'Employee collections report',
   refunds: 'Refunds report',
   'notification-delivery': 'Notification delivery report',
+  referrals: 'Customer referral report',
 };
 
 function csvValue(value: unknown) {

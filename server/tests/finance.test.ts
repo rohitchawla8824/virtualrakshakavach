@@ -348,7 +348,7 @@ describe('financial calculations and safeguards', () => {
     expect(pdf).toContain('(Customer ID: VRK-000001)');
     expect(pdf).toContain('(Shop: Synthetic Safety Shop)');
     expect(pdf).toContain('(Installation Charge)');
-    expect(pdf).toContain('(Authorized signature)');
+    expect(pdf).toContain('(Authorized Signature)');
   });
   it('keeps invoice PDFs clearly separate from GST tax invoices', () => {
     const pdf = invoicePdf({
@@ -360,7 +360,6 @@ describe('financial calculations and safeguards', () => {
       discountPaise: 0,
       taxPaise: 0,
       totalPaise: 150_000,
-      taxConfigurationStatus: 'NOT_CONFIGURED',
       customerSnapshot: { displayName: 'Synthetic Customer' },
       lines: [
         {
@@ -372,7 +371,7 @@ describe('financial calculations and safeguards', () => {
       ],
     }).toString();
     expect(pdf).toContain('(INVOICE)');
-    expect(pdf).toContain('(GST is not configured; this is not a GST tax invoice.)');
+    expect(pdf).not.toContain('GST is not configured');
     expect(pdf).toContain('(Amount in words: One Thousand Five Hundred Rupees Only)');
     expect(pdf).not.toContain('(TAX INVOICE)');
   });

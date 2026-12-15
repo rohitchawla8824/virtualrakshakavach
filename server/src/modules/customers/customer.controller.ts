@@ -6,6 +6,9 @@ import {
   setCustomerStatus,
   requestCustomerPasswordReset,
   createCustomer,
+  cancelCustomerReferral,
+  correctCustomerReferrer,
+  listEligibleReferrers,
   getCustomer,
   getOwnCustomer,
   listCustomerRecords,
@@ -76,6 +79,21 @@ export const createCustomerController: RequestHandler = async (request, response
     email: customer.email,
     delivery: customer.delivery,
   });
+};
+
+export const listReferrersController: RequestHandler = async (request, response) => {
+  response.json({ items: await listEligibleReferrers(String(request.query.q ?? ''), customerAuth(request)) });
+};
+
+export const cancelReferralController: RequestHandler = async (request, response) => {
+  await cancelCustomerReferral(String(request.params.customerId), request.body.reason, customerAuth(request));
+  response.json({ cancelled: true });
+};
+export const correctReferrerController: RequestHandler = async (request, response) => {
+  await correctCustomerReferrer(
+    String(request.params.customerId), request.body.referrerId, request.body.reason, customerAuth(request),
+  );
+  response.json({ updated: true });
 };
 
 export const activateExistingCustomerAccountController: RequestHandler = async (

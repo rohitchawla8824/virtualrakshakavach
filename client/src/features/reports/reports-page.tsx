@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CalendarDays, Download, FileText, RefreshCw, TrendingUp } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Badge, Button, EmptyState, ErrorState, Panel, Skeleton } from '@/components/ui/primitives';
 import { BackButton } from '@/components/ui/back-button';
 import { useToasts } from '@/components/ui/use-toasts';
@@ -45,6 +45,7 @@ const choices: Array<{ id: ReportId; title: string; description: string }> = [
     description: 'Successful manual collections by employee.',
   },
   { id: 'refunds', title: 'Refunds', description: 'Refund requests and processed refund totals.' },
+  { id: 'referrals', title: 'Referral Report', description: 'Referred customers, complimentary subscription value and sponsored installation.' },
   {
     id: 'notification-delivery',
     title: 'Notification delivery',
@@ -185,14 +186,19 @@ function SummaryCards({
   );
 }
 export function ReportsPage() {
-  const [report, setReport] = useState<ReportId>('collections');
+  const [search] = useSearchParams();
+  const [report, setReport] = useState<ReportId>(search.get('report') === 'referrals' ? 'referrals' : 'collections');
   const [from, setFrom] = useState(initialFrom);
   const [to, setTo] = useState(initialTo);
   const [period, setPeriod] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const [status, setStatus] = useState<'ACTIVE' | 'EXPIRED' | 'UPCOMING'>('ACTIVE');
   const [page, setPage] = useState(1);
   const { show } = useToasts();
-  const filters: ReportFilters = { from, to, period, status, page, limit: 20 };
+  const [customer, setCustomer] = useState('');
+  const filters: ReportFilters = {
+    from, to, period, status, page, limit: 20,
+    ...(report === 'referrals' && customer.trim() ? { customer: customer.trim() } : {}),
+  };
   const result = useQuery({
     queryKey: ['reports', report, filters],
     queryFn: () => fetchReport(report, filters),
@@ -349,6 +355,12 @@ export function ReportsPage() {
               <option value="EXPIRED">Expired subscriptions</option>
               <option value="UPCOMING">Upcoming renewals</option>
             </select>
+          )}
+          {report === 'referrals' && (
+            <input aria-label="Filter referrals by customer name or ID"
+              className="field w-full rounded-lg border px-3 py-2 text-sm sm:w-auto"
+              placeholder="Customer name or ID" value={customer} maxLength={100}
+              onChange={(event) => { setCustomer(event.target.value); setPage(1); }} />
           )}
           <span className="text-sm text-slate-500">{config.description}</span>
         </div>

@@ -26,6 +26,16 @@ common practice. Record future approvals here with date, owner, and affected mod
 
 ## Pending decisions and module dependencies
 
+Referral onboarding grants one calendar month to a new customer before the saved paid period.
+Referrers must have been active customer records for at least 24 hours and must currently be active
+and unarchived. The offer requires an Indian phone number; the original normalized phone and
+optional email remain reserved for referral eligibility after profile edits or cancellation.
+The company-sponsored installation amount is tracked for reporting as a promotional cost.
+Referral value is the saved plan total prorated to one month, rounded to the nearest paise.
+Admin cancellation ends remaining free coverage and advances the first paid period. An installation
+waiver already in effect is retained. The original referral and both subscription periods remain
+in history.
+
 | Pending decision                                                                                                             | Owner to confirm  | Blocked or conditional modules                                                                                  |
 | ---------------------------------------------------------------------------------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
 | Business invoice profile: registered business name, address, contact details, payment instructions, and any applicable GSTIN | Client            | Completion of branded business identity details; GSTIN remains omitted unless supplied and confirmed applicable |

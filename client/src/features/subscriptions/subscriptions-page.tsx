@@ -510,7 +510,8 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                       </td>
                       <td className="min-w-0 px-2 py-1 [overflow-wrap:anywhere] xl:px-4 xl:py-3">
                         <span className="block text-xs text-slate-500 xl:hidden">Invoice</span>
-                        {invoice?.invoiceNumber ?? '—'}
+                        {sub.complimentary ? 'Complimentary' : sub.referralBillingPending
+                          ? `Billing starts ${indiaDate(sub.startsAt)}` : invoice?.invoiceNumber ?? '—'}
                       </td>
                       <td className="min-w-0 px-2 py-1 xl:px-4 xl:py-3">
                         <span className="mb-1 block text-xs text-slate-500 xl:hidden">Status</span>
@@ -525,7 +526,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                           >
                             History
                           </Button>
-                          {canAssign && sub.status !== 'CANCELLED' && (
+                          {canAssign && !sub.complimentary && !sub.referralBillingPending && sub.status !== 'CANCELLED' && (
                             <Button
                               variant="ghost"
                               className="min-h-11 px-2 xl:min-h-8"
@@ -566,7 +567,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                               Renew / change plan
                             </Button>
                           )}
-                          {canAssign && ['ACTIVE', 'UPCOMING'].includes(sub.status) && (
+                          {canAssign && !sub.complimentary && !sub.referralBillingPending && ['ACTIVE', 'UPCOMING'].includes(sub.status) && (
                             <Button
                               variant="ghost"
                               className="min-h-11 px-2 text-red-700 xl:min-h-8"

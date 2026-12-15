@@ -1096,7 +1096,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                       type="checkbox"
                       className="mt-1"
                       checked={includeInstallationCharge}
-                      disabled={selectedInvoiceCustomer.installationChargeBilled === true}
+                      disabled={selectedInvoiceCustomer.installationChargeBilled || selectedInvoiceCustomer.installationSponsored}
                       onChange={(event) => setIncludeInstallationCharge(event.target.checked)}
                     />
                     <span className="min-w-0 flex-1">
@@ -1104,13 +1104,14 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                       <span className="mt-1 block text-sm text-slate-500">
                         Suggested amount:{' '}
                         {money(selectedInvoiceCustomer.installationChargePaise ?? 0)}
-                        {selectedInvoiceCustomer.installationChargeBilled
+                        {selectedInvoiceCustomer.installationSponsored ? ' · Free (Company Sponsored)' : selectedInvoiceCustomer.installationChargeBilled
                           ? ' · Already invoiced'
                           : ' · Not added unless selected'}
                       </span>
                     </span>
                   </label>
                   {includeInstallationCharge &&
+                    !selectedInvoiceCustomer.installationSponsored &&
                     selectedInvoiceCustomer.installationChargeBilled !== true && (
                       <Field
                         className="mt-3 max-w-xs"

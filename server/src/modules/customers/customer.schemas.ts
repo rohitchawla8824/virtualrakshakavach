@@ -5,6 +5,9 @@ const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const phone = z.string().trim().max(32).optional();
 
 export const customerIdParamsSchema = z.object({ customerId: objectId }).strict();
+export const referrerQuerySchema = z.object({ q: z.string().trim().max(100).default('') }).strict();
+export const cancelReferralSchema = z.object({ reason: z.string().trim().min(3).max(500) }).strict();
+export const correctReferrerSchema = cancelReferralSchema.extend({ referrerId: objectId });
 export const customerRecordParamsSchema = z
   .object({ customerId: objectId, kind: z.enum(['subscriptions', 'invoices', 'payments']) })
   .strict();
@@ -38,6 +41,7 @@ export const createCustomerSchema = z
       .max(12, 'Password must be between 6 and 12 characters.')
       .optional(),
     subscriptionPlanId: objectId.optional(),
+    referredByCustomerId: objectId.optional(),
     cameraCount: z.number().int().safe().min(1).max(100000),
     subscriptionStartsAt: z.iso.datetime({ offset: true }),
     installationChargePaise: z.number().int().safe().min(0).optional(),

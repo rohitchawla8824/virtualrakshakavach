@@ -8,12 +8,14 @@ export type ReportId =
   | 'subscriptions'
   | 'employee-performance'
   | 'refunds'
+  | 'referrals'
   | 'notification-delivery';
 export type ReportFilters = {
   from: string;
   to: string;
   period?: 'daily' | 'weekly' | 'monthly';
   status?: 'ACTIVE' | 'EXPIRED' | 'UPCOMING';
+  customer?: string;
   page?: number;
   limit?: number;
 };

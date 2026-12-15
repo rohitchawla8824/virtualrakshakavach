@@ -137,6 +137,7 @@ describe('UPI payment submissions', () => {
       aggregateQuery([{ _id: invoiceObjectId, paise: 25_000 }]) as never,
     );
     vi.spyOn(RefundModel, 'aggregate').mockReturnValue(aggregateQuery([]) as never);
+    vi.spyOn(PaymentSubmissionModel, 'exists').mockResolvedValue(null);
     const history = {
       populate: vi.fn(),
       sort: vi.fn(),
