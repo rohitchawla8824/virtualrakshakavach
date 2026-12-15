@@ -15,6 +15,7 @@ export type CustomerRecord = {
   installationChargeBilled?: boolean;
   installationSponsored?: boolean;
   referral?: {
+    complimentaryOnly?: boolean;
     referrerNumber: string;
     referrerName: string;
     appliedAt: string;
@@ -145,7 +146,7 @@ export function createCustomer(input: {
   customPlan?: { name: string; durationMonths: number; amountPaise: number };
   durationMonths?: number;
   pricePerCameraPaise?: number;
-  cameraCount: number;
+  cameraCount?: number;
   subscriptionStartsAt: string;
   installationChargePaise?: number;
   assignedEmployeeIds?: string[];

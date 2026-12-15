@@ -138,9 +138,9 @@ passwords, session identifiers, or invitation/reset tokens.
 | `POST /customers/:customerId/referral/cancel` | Admin + CSRF | Cancels the remaining complimentary period with a recorded reason before paid billing starts. |
 | `PATCH /customers/:customerId/referral` | Admin + CSRF | Corrects the referrer on an existing open offer and records the previous referrer and reason in audit history. |
 
-To apply the referral at creation, provide `referredByCustomerId` and the new customer's phone to
-`POST /customers`. The first period is complimentary without a ledger charge. The existing
-subscription job issues the first billable balance when the scheduled normal period starts.
+To apply the referral at creation, provide `referredByCustomerId`, the new customer's phone and
+`subscriptionStartsAt` to `POST /customers`. The system assigns one month of complimentary coverage
+at ₹0. Staff can assign a paid plan separately after the free period ends.
 `GET /reports/referrals` is Admin-only and accepts date and `customer` name or ID filters.
 
 Removal records `archivedAt` on the customer and marks the profile inactive. The ordinary customer

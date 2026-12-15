@@ -318,20 +318,16 @@ async function createPeriod(
     previousId?: string;
     invoiceDueAt?: Date;
     periodNumber?: number;
-    referral?: { session: ClientSession; complimentary: Period };
   } & SubscriptionPricing = {},
 ) {
   if (Boolean(planId) === Boolean(opts.customPlan))
     throw new AuthError(400, 'PLAN_UNAVAILABLE', 'Choose one active or custom plan.');
-  const session = opts.referral?.session;
   const planQuery = planId ? PlanModel.findOne({ _id: planId, status: 'ACTIVE' }) : null;
-  if (session) planQuery?.session(session);
   const plan = planQuery ? await planQuery.lean() : null;
   if (planId && !plan)
     throw new AuthError(400, 'PLAN_UNAVAILABLE', 'Choose an active subscription plan.');
   const customerQuery = CustomerModel.findById(customerId)
     .select('cameraCount customerNumber displayName shopName shopAddress');
-  if (session) customerQuery.session(session);
   const customer = await customerQuery.lean();
   if (!customer) throw missing();
   const cameraCount = opts.cameraCount ?? customer.cameraCount;
@@ -394,33 +390,6 @@ async function createPeriod(
     previousSubscriptionId: opts.previousId,
     periodNumber: opts.periodNumber ?? 1,
   };
-  if (opts.referral) {
-    const { session, complimentary } = opts.referral;
-    const [free] = await SubscriptionModel.create([{
-      ...record,
-      ...complimentary,
-      complimentary: true,
-      durationMonths: 1,
-      amountPaise: 0,
-      paymentStatus: 'COMPLIMENTARY',
-      nextDueAt: complimentary.endsAt,
-      status: complimentary.startsAt > now ? 'UPCOMING' : 'ACTIVE',
-    }], { session });
-    const [paid] = await SubscriptionModel.create([{
-      ...record,
-      status: 'UPCOMING',
-      periodNumber: 2,
-      previousSubscriptionId: free._id,
-      referralBillingPending: true,
-    }], { session });
-    await SubscriptionEventModel.create([
-      { subscriptionId: free._id, actorUserId: auth.userId, type: 'ASSIGNED',
-        metadata: { complimentary: true, startsAt: free.startsAt, endsAt: free.endsAt } },
-      { subscriptionId: paid._id, actorUserId: auth.userId, type: 'ASSIGNED',
-        metadata: { scheduledBilling: true, startsAt: paid.startsAt, amountPaise } },
-    ], { session });
-    return paid;
-  }
   const subscription = await SubscriptionModel.create(record);
   let invoiceId: Types.ObjectId;
   try {
@@ -458,18 +427,34 @@ async function createPeriod(
 }
 
 export async function assignReferralSubscription(
-  input: { customerId: string; planId?: string; startsAt: string } & SubscriptionPricing,
+  input: { customerId: string; startsAt: string },
   auth: AuthContext,
   session: ClientSession,
 ) {
   permission(auth, 'subscriptions:assign');
-  const complimentary = calculateMonthPeriod(new Date(input.startsAt), 1);
-  if (complimentary.endsAt <= new Date())
+  const startsAt = new Date(input.startsAt);
+  if (!Number.isFinite(startsAt.getTime()))
+    throw new AuthError(400, 'INVALID_DATE', 'Provide a valid subscription start date.');
+  const now = new Date();
+  const complimentary = calculateMonthPeriod(startsAt, 1);
+  if (complimentary.endsAt <= now)
     throw new AuthError(400, 'REFERRAL_PERIOD_ENDED', 'Select a start date with an available complimentary month.');
-  const subscription = await createPeriod(input.customerId, input.planId, complimentary.endsAt, auth, {
-    ...input,
-    referral: { session, complimentary },
-  });
+  const [subscription] = await SubscriptionModel.create([{
+    customerId: input.customerId,
+    ...complimentary,
+    planNameSnapshot: 'First Month Free',
+    complimentary: true,
+    durationMonths: 1,
+    amountPaise: 0,
+    paymentStatus: 'COMPLIMENTARY',
+    status: startsAt > now ? 'UPCOMING' : 'ACTIVE',
+  }], { session });
+  await SubscriptionEventModel.create([{
+    subscriptionId: subscription._id,
+    actorUserId: auth.userId,
+    type: 'ASSIGNED',
+    metadata: { complimentary: true, ...complimentary },
+  }], { session });
   return { subscription, complimentary };
 }
 
@@ -514,13 +499,16 @@ export async function assignSubscription(
     throw new AuthError(400, 'INVALID_DATE', 'Provide a valid subscription start date.');
   const existing = await SubscriptionModel.exists({
     customerId: input.customerId,
-    status: { $in: ['ACTIVE', 'UPCOMING'] },
+    $or: [
+      { status: { $in: ['ACTIVE', 'UPCOMING'] } },
+      { status: 'EXPIRED', complimentary: true, endsAt: { $gt: startsAt } },
+    ],
   });
   if (existing)
     throw new AuthError(
       409,
       'ACTIVE_SUBSCRIPTION_EXISTS',
-      'This customer already has an active or upcoming subscription.',
+      'This customer already has an active or upcoming subscription, or the start date overlaps complimentary coverage.',
     );
   return createPeriod(input.customerId, input.planId, startsAt, auth, {
     invoiceDueAt: input.invoiceDueAt ? new Date(input.invoiceDueAt) : undefined,

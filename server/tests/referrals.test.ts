@@ -4,13 +4,12 @@ import type { AuthContext } from '../src/modules/auth/auth.types.js';
 import { PlanModel } from '../src/modules/catalogue/catalogue.model.js';
 import {
   cancelCustomerReferral,
-  complimentaryValuePaise,
   correctCustomerReferrer,
   createCustomer,
   listEligibleReferrers,
   referralPhoneKey,
 } from '../src/modules/customers/customer.service.js';
-import { updateCustomerSchema } from '../src/modules/customers/customer.schemas.js';
+import { createCustomerSchema, updateCustomerSchema } from '../src/modules/customers/customer.schemas.js';
 import { CustomerCounterModel, CustomerModel } from '../src/modules/identity/identity.model.js';
 import { InvoiceModel, PaymentModel } from '../src/modules/finance/finance.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
@@ -44,8 +43,6 @@ const onboarding = {
   displayName: 'Synthetic Shop',
   phone: '+91 00000-00001',
   referredByCustomerId: String(new Types.ObjectId()),
-  subscriptionPlanId: String(new Types.ObjectId()),
-  cameraCount: 2,
   subscriptionStartsAt: '2099-01-31T06:30:00Z',
   installationChargePaise: 50000,
 };
@@ -68,10 +65,9 @@ function initialCustomerMocks(referrerPhone = '0000000002', existing = false) {
   return { customer, session, create, update, audit };
 }
 
-it('creates two linked periods at onboarding with no invoice or payment and waives installation', async () => {
+it('assigns only the fixed free month at onboarding and waives installation', async () => {
   const { customer, session, create, update, audit } = initialCustomerMocks();
-  vi.spyOn(PlanModel, 'findOne').mockReturnValue(query({ name: 'Bronze', duration: 'MONTHLY', pricePaise: 300000 }));
-  vi.spyOn(CustomerModel, 'findById').mockReturnValue(query(customer));
+  const planLookup = vi.spyOn(PlanModel, 'findOne');
   const subscriptions = vi.spyOn(SubscriptionModel, 'create').mockImplementation((docs) =>
     Promise.resolve((docs as unknown as object[]).map((doc) => new SubscriptionModel(doc))) as never,
   );
@@ -81,16 +77,13 @@ it('creates two linked periods at onboarding with no invoice or payment and waiv
 
   await expect(createCustomer(onboarding, admin)).resolves.toMatchObject({ customerId: 'VRK-000003' });
   expect(create).toHaveBeenCalledWith([expect.objectContaining({ installationChargePaise: 0 })], { session });
-  expect(subscriptions).toHaveBeenNthCalledWith(1, [expect.objectContaining({
+  expect(subscriptions).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({
+    planNameSnapshot: 'First Month Free', durationMonths: 1,
     complimentary: true, amountPaise: 0, paymentStatus: 'COMPLIMENTARY',
     endsAt: new Date('2099-02-28T06:30:00Z'),
   })], { session });
-  expect(subscriptions).toHaveBeenNthCalledWith(2, [expect.objectContaining({
-    planId: onboarding.subscriptionPlanId, cameraCount: 2, amountPaise: 600000,
-    referralBillingPending: true, startsAt: new Date('2099-02-28T06:30:00Z'),
-  })], { session });
   expect(update).toHaveBeenCalledWith({ _id: customer._id }, { $set: { referral: expect.objectContaining({
-    referrerNumber: 'VRK-000001', valuePaise: 600000,
+    referrerNumber: 'VRK-000001', valuePaise: 0, complimentarySubscriptionId: expect.any(Types.ObjectId),
     phoneKey: '0000000001', sponsoredInstallationPaise: 50000, installationWaived: true,
   }) } }, { session });
   expect(audit).toHaveBeenCalledWith(expect.arrayContaining([
@@ -98,6 +91,20 @@ it('creates two linked periods at onboarding with no invoice or payment and waiv
   ]), { session });
   expect(invoices).not.toHaveBeenCalled();
   expect(payments).not.toHaveBeenCalled();
+  expect(planLookup).not.toHaveBeenCalled();
+});
+
+it.each([
+  { subscriptionPlanId: String(new Types.ObjectId()) },
+  { durationMonths: 2 },
+  { cameraCount: 2 },
+  { pricePerCameraPaise: 0 },
+  { customPlan: { name: 'Custom', durationMonths: 1, amountPaise: 0 } },
+])('rejects overrides of the referral plan (%j)', async (override) => {
+  expect(createCustomerSchema.safeParse(onboarding).success).toBe(true);
+  expect(createCustomerSchema.safeParse({ ...onboarding, ...override }).success).toBe(false);
+  await expect(createCustomer({ ...onboarding, ...override }, admin))
+    .rejects.toMatchObject({ code: 'REFERRAL_PLAN_FIXED' });
 });
 
 it.each([
@@ -189,8 +196,6 @@ it('allows Admin to cancel a scheduled benefit with its history and standard pla
   }, { session });
 });
 
-it('normalizes referrals to the same identity and values multi-month plans in integer paise', () => {
+it('normalizes phone numbers to the same referral identity', () => {
   expect(referralPhoneKey('+91 (00000) 00001')).toBe(referralPhoneKey('0000000001'));
-  expect(complimentaryValuePaise(900001, 3, 90, 30)).toBe(300000);
-  expect(complimentaryValuePaise(100001, undefined, 90, 30)).toBe(33334);
 });

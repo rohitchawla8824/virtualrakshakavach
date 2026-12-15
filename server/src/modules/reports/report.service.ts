@@ -549,7 +549,7 @@ async function referralReport(query: ReportQuery, auth: AuthContext) {
       sponsoredInstallationPaise: referral.installationWaived ? referral.sponsoredInstallationPaise : 0,
       status: referral.cancelledAt ? 'CANCELLED' : referral.billedAt ? 'COMPLETED'
         : referral.startsAt > new Date() ? 'SCHEDULED' : referral.endsAt <= new Date()
-          ? 'BILLING DUE' : 'COMPLIMENTARY',
+          ? (referral.complimentarySubscriptionId ? 'COMPLETED' : 'BILLING DUE') : 'COMPLIMENTARY',
     }] : []), total, query),
     summary: { totalReferredCustomers: total },
   };

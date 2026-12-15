@@ -469,10 +469,6 @@ export function AdminDashboardPage() {
           >
             View reports <ArrowRight size={16} />
           </Link>
-          <Link to="/admin/reports?report=referrals"
-            className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-red-200 px-3 text-sm font-semibold text-[#C8102E]">
-            Referral Report <ArrowRight size={16} />
-          </Link>
         </div>
       </section>
 

@@ -62,6 +62,7 @@ const referralSchema = new Schema(
     installationWaived: { type: Boolean, required: true },
     cancelledAt: Date,
     billedAt: Date,
+    complimentarySubscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription' },
   },
   { _id: false },
 );

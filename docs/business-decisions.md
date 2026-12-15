@@ -26,15 +26,15 @@ common practice. Record future approvals here with date, owner, and affected mod
 
 ## Pending decisions and module dependencies
 
-Referral onboarding grants one calendar month to a new customer before the saved paid period.
+Referral onboarding assigns the fixed First Month Free plan for one calendar month. Staff set the
+start date and can assign a paid plan separately after the complimentary period ends.
 Referrers must have been active customer records for at least 24 hours and must currently be active
 and unarchived. The offer requires an Indian phone number; the original normalized phone and
 optional email remain reserved for referral eligibility after profile edits or cancellation.
 The company-sponsored installation amount is tracked for reporting as a promotional cost.
-Referral value is the saved plan total prorated to one month, rounded to the nearest paise.
-Admin cancellation ends remaining free coverage and advances the first paid period. An installation
-waiver already in effect is retained. The original referral and both subscription periods remain
-in history.
+The fixed offer is recorded at ₹0. Existing referrals with a scheduled paid period retain their
+saved pricing and billing schedule. Admin cancellation ends remaining free coverage and preserves
+the referral history and any installation waiver already in effect.
 
 | Pending decision                                                                                                             | Owner to confirm  | Blocked or conditional modules                                                                                  |
 | ---------------------------------------------------------------------------------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |

@@ -118,7 +118,7 @@ function ReferralDetails({ customer, canCancel }: { customer: CustomerRecord; ca
   }, []);
   const status = referral.cancelledAt ? 'Cancelled' : referral.billedAt ? 'Completed'
     : Date.parse(referral.startsAt) > now ? 'Scheduled' : Date.parse(referral.endsAt) <= now
-      ? 'Billing due' : 'Complimentary';
+      ? (referral.complimentaryOnly ? 'Completed' : 'Billing due') : 'Complimentary';
   const details = [
     ['Referred by', referral.referrerName],
     ['Referrer Customer ID', referral.referrerNumber],
@@ -126,7 +126,7 @@ function ReferralDetails({ customer, canCancel }: { customer: CustomerRecord; ca
     ['Free subscription', '1 month'],
     ['Complimentary start', date(referral.startsAt)],
     ['Complimentary end', date(referral.endsAt)],
-    ['First billing date', date(referral.nextBillingAt ?? referral.endsAt)],
+    ...(!referral.complimentaryOnly ? [['First billing date', date(referral.nextBillingAt ?? referral.endsAt)]] : []),
     ['Installation', referral.installationWaived ? 'Free (Company Sponsored)' : 'Standard charge'],
     ...(canCancel && referral.installationWaived
       ? [['Sponsored installation cost', formatRupees(referral.sponsoredInstallationPaise)]]
@@ -163,7 +163,13 @@ function ReferralDetails({ customer, canCancel }: { customer: CustomerRecord; ca
             )}
             <Field label={action === 'correct' ? 'Reason for correcting the referrer' : 'Reason for cancelling the referral'} value={reason}
               onChange={(event) => setReason(event.target.value)} required minLength={3} maxLength={500} />
-            {action === 'cancel' && <p className="text-sm">Cancelling ends the complimentary period and moves normal billing forward.</p>}
+            {action === 'cancel' && (
+              <p className="text-sm">
+                {referral.complimentaryOnly
+                  ? 'Cancelling ends the complimentary period.'
+                  : 'Cancelling ends the complimentary period and moves normal billing forward.'}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               <Button variant={action === 'cancel' ? 'danger' : 'primary'} type="submit" disabled={save.isPending}>
                 {action === 'cancel' ? 'Confirm cancellation' : 'Save referrer'}
@@ -316,7 +322,7 @@ function CustomerEditor({
   const plans = useQuery({
     queryKey: ['subscription-plans'],
     queryFn: fetchPlans,
-    enabled: isCreate,
+    enabled: isCreate && !referred,
   });
   const selectedPlan = plans.data?.items.find((plan) => plan.id === subscriptionPlanId);
   const isCustomPlan = subscriptionPlanId === 'CUSTOM';
@@ -338,7 +344,7 @@ function CustomerEditor({
     setError('');
     try {
       if (
-        isCreate &&
+        isCreate && !referred &&
         (!Number.isInteger(Number(cameraCount)) ||
           Number(cameraCount) < 1 ||
           Number(cameraCount) > 100000 ||
@@ -346,14 +352,15 @@ function CustomerEditor({
       )
         throw new Error('Choose a plan and enter a positive whole camera count.');
       if (
-        isCreate &&
+        isCreate && !referred &&
         (!legacyDaysPlan || durationMonths !== '') &&
         (!Number.isInteger(Number(durationMonths)) ||
           Number(durationMonths) < 1 ||
           Number(durationMonths) > 120)
       )
         throw new Error('Duration must be 1 to 120 whole months.');
-      const selectedPrice = isCreate
+      if (isCreate && referred && !referrerId) throw new Error('Select an eligible referring customer.');
+      const selectedPrice = isCreate && !referred
         ? rupeesToPaise(pricePerCamera, 'subscription amount')
         : undefined;
       await onSave(
@@ -366,13 +373,13 @@ function CustomerEditor({
           ...(isCreate && isAdmin ? { password, confirmPassword } : {}),
           subscriptionPlanId,
           ...(isCreate && referred && referrerId ? { referredByCustomerId: referrerId } : {}),
-          ...(isCreate
+          ...(isCreate && !referred
             ? {
                 ...(durationMonths ? { durationMonths: Number(durationMonths) } : {}),
                 ...(!isCustomPlan ? { pricePerCameraPaise: selectedPrice } : {}),
               }
             : {}),
-          ...(isCustomPlan
+          ...(!referred && isCustomPlan
             ? {
                 customPlan: {
                   name: customPlanName.trim() || 'Custom Plan',
@@ -383,7 +390,7 @@ function CustomerEditor({
             : {}),
           cameraCount: cameraCount ? Number(cameraCount) : 0,
           subscriptionStartsAt: new Date(`${subscriptionStartsAt}T12:00:00+05:30`).toISOString(),
-          ...(installationChargeEditable
+          ...(installationChargeEditable && !referred
             ? { installationChargePaise: rupeesToPaise(installationCharge) }
             : {}),
           assignedEmployeeIds,
@@ -471,7 +478,8 @@ function CustomerEditor({
             autoComplete="off"
           />
           <Field
-            label="Phone (optional)"
+            label={referred ? 'Phone' : 'Phone (optional)'}
+            required={referred}
             type="tel"
             value={phone}
             onChange={(event) => setPhone(event.target.value)}
@@ -523,9 +531,9 @@ function CustomerEditor({
               </label>
             </>
           )}
-          {installationChargeEditable && (
+          {installationChargeEditable && !referred && (
             <Field
-              label={isCreate && referred ? 'Company installation cost (₹)' : 'Installation charge (₹)'}
+              label="Installation charge (₹)"
               type="number"
               min="0"
               step="0.01"
@@ -570,7 +578,6 @@ function CustomerEditor({
                 <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
                   <p className="font-bold">FIRST MONTH FREE – REFERRAL OFFER</p>
                   <p>INSTALLATION CHARGES – FREE (Company Sponsored)</p>
-                  <p>Enter the new customer’s phone number to validate the offer.</p>
                 </div>
               </div>
             )}
@@ -601,10 +608,29 @@ function CustomerEditor({
             <h3 id="customer-subscription-title" className="text-sm font-semibold text-slate-800">
               Subscription details
             </h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Select an active plan. An unpaid invoice is generated for the plan amount.
-            </p>
-            {plans.isLoading ? (
+            {!referred && (
+              <p className="mt-1 text-xs text-slate-500">
+                Select an active plan. An unpaid invoice is generated for the plan amount.
+              </p>
+            )}
+            {referred ? (
+              <div className="mt-3 grid min-w-0 gap-4 sm:grid-cols-2">
+                <Field label="Subscription plan" value="First Month Free" readOnly />
+                <Field label="Subscription amount (₹)" value="0.00" readOnly />
+                <Field
+                  label="Subscription start date"
+                  type="date"
+                  value={subscriptionStartsAt}
+                  onChange={(event) => setSubscriptionStartsAt(event.target.value)}
+                  required
+                />
+                <Field
+                  label="Complimentary period end date"
+                  value={calculateMonthsEnd(subscriptionStartsAt, 1)}
+                  readOnly
+                />
+              </div>
+            ) : plans.isLoading ? (
               <Skeleton className="mt-3 h-11" />
             ) : plans.isError ? (
               <div className="mt-3 flex items-center justify-between gap-2 text-sm text-danger">
@@ -720,9 +746,9 @@ function CustomerEditor({
                   required
                 />
                 <Field
-                  label={referred ? 'Complimentary period end date' : 'Subscription end date'}
+                  label="Subscription end date"
                   value={
-                    referred ? calculateMonthsEnd(subscriptionStartsAt, 1) : durationMonths
+                    durationMonths
                       ? calculateMonthsEnd(subscriptionStartsAt, Number(durationMonths))
                       : selectedPlan
                         ? new Intl.DateTimeFormat('en-IN', {
@@ -737,7 +763,7 @@ function CustomerEditor({
                 <Field
                   label="Next due date"
                   value={
-                    referred ? calculateMonthsEnd(subscriptionStartsAt, 1) : durationMonths
+                    durationMonths
                       ? calculateMonthsEnd(subscriptionStartsAt, Number(durationMonths))
                       : selectedPlan && legacyDaysPlan
                         ? new Intl.DateTimeFormat('en-IN', {
@@ -750,14 +776,14 @@ function CustomerEditor({
                 />
                 <div className="sm:col-span-2">
                   <p className="text-xs text-slate-500">
-                    {referred ? 'Normal plan billing starts when the complimentary month ends.' : <>Initial status:{' '}
+                    Initial status:{' '}
                     {subscriptionStartsAt &&
                     new Date(`${subscriptionStartsAt}T23:59:59+05:30`) < new Date()
                       ? 'Expired'
                       : subscriptionStartsAt > new Date().toISOString().slice(0, 10)
                         ? 'Upcoming'
                         : 'Active'}
-                    . Payment remains unpaid until recorded through Finance.</>}
+                    . Payment remains unpaid until recorded through Finance.
                   </p>
                 </div>
               </div>
@@ -864,7 +890,7 @@ function CustomerEditor({
           </Button>
           <Button
             type="submit"
-            disabled={saving || (isCreate && (!selectedPlan || plans.isLoading || plans.isError))}
+            disabled={saving || (isCreate && (referred ? !referrerId : !subscriptionPlanId || plans.isLoading || plans.isError))}
           >
             {saving ? 'Saving…' : isCreate ? 'Create customer' : 'Save changes'}
           </Button>
@@ -1171,14 +1197,17 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     if (!customer) {
       const created = await createCustomer({
         displayName: values.displayName,
-        ...(values.customPlan
-          ? { customPlan: values.customPlan }
-          : { subscriptionPlanId: values.subscriptionPlanId }),
-        durationMonths: values.durationMonths,
-        pricePerCameraPaise: values.pricePerCameraPaise,
-        cameraCount: values.cameraCount,
+        ...(values.referredByCustomerId
+          ? { referredByCustomerId: values.referredByCustomerId }
+          : {
+              ...(values.customPlan
+                ? { customPlan: values.customPlan }
+                : { subscriptionPlanId: values.subscriptionPlanId }),
+              durationMonths: values.durationMonths,
+              pricePerCameraPaise: values.pricePerCameraPaise,
+              cameraCount: values.cameraCount,
+            }),
         subscriptionStartsAt: values.subscriptionStartsAt,
-        ...(values.referredByCustomerId ? { referredByCustomerId: values.referredByCustomerId } : {}),
         ...(values.password ? { password: values.password } : {}),
         ...(values.email.trim() ? { email: values.email.trim() } : {}),
         ...(values.shopName.trim() ? { shopName: values.shopName.trim() } : {}),
