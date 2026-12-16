@@ -12,6 +12,8 @@ const subscriptionSchema = new Schema(
     durationDaysSnapshot: Number,
     complimentary: Boolean,
     referralBillingPending: Boolean,
+    referrerResume: Boolean,
+    referralRewardFor: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customPrice: { type: Boolean, default: false },
     customDuration: { type: Boolean, default: false },
     nextDueAt: { type: Date },

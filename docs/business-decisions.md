@@ -26,15 +26,14 @@ common practice. Record future approvals here with date, owner, and affected mod
 
 ## Pending decisions and module dependencies
 
-Referral onboarding assigns the fixed First Month Free plan for one calendar month. Staff set the
-start date and can assign a paid plan separately after the complimentary period ends.
-Referrers must have been active customer records for at least 24 hours and must currently be active
-and unarchived. The offer requires an Indian phone number; the original normalized phone and
-optional email remain reserved for referral eligibility after profile edits or cancellation.
-The company-sponsored installation amount is tracked for reporting as a promotional cost.
-The fixed offer is recorded at ₹0. Existing referrals with a scheduled paid period retain their
-saved pricing and billing schedule. Admin cancellation ends remaining free coverage and preserves
-the referral history and any installation waiver already in effect.
+New referral onboarding bills the newly referred customer for their selected plan and waives their
+installation charge. The company-sponsored installation amount is tracked as a promotional cost.
+An active, unarchived referrer receives one complimentary month under their existing subscription
+configuration. Multiple rewards queue in order, and paid billing resumes after the last free month.
+The offer requires an Indian phone number. The original normalized phone and optional email remain
+reserved for eligibility after profile edits or cancellation.
+Legacy referral periods retain their existing recipient, saved pricing and billing schedule.
+Admin cancellation preserves referral history and any installation waiver already in effect.
 
 | Pending decision                                                                                                             | Owner to confirm  | Blocked or conditional modules                                                                                  |
 | ---------------------------------------------------------------------------------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |

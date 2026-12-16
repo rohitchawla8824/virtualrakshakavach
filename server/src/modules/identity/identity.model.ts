@@ -54,8 +54,9 @@ const referralSchema = new Schema(
     emailKey: { type: String, select: false },
     appliedBy: { type: Schema.Types.ObjectId, required: true, select: false },
     appliedAt: { type: Date, required: true },
-    startsAt: { type: Date, required: true },
-    endsAt: { type: Date, required: true },
+    rewardRecipient: { type: String, enum: ['REFERRER'] },
+    startsAt: Date,
+    endsAt: Date,
     nextBillingAt: Date,
     valuePaise: { type: Number, required: true, validate: Number.isSafeInteger },
     sponsoredInstallationPaise: { type: Number, required: true, validate: Number.isSafeInteger },
@@ -66,6 +67,17 @@ const referralSchema = new Schema(
   },
   { _id: false },
 );
+
+export function referralRewardStatus(referral: {
+  cancelledAt?: Date | null;
+  startsAt?: Date | null;
+  endsAt?: Date | null;
+}, now = new Date()) {
+  if (referral.cancelledAt) return 'CANCELLED';
+  if (!referral.startsAt || !referral.endsAt) return 'PENDING';
+  if (referral.startsAt > now) return 'SCHEDULED';
+  return referral.endsAt <= now ? 'COMPLETED' : 'ACTIVE';
+}
 const customerSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', unique: true, sparse: true },
@@ -83,6 +95,7 @@ const customerSchema = new Schema(
     phone: { type: String, trim: true, maxlength: 32 },
     cameraCount: { type: Number, min: 1, max: 100000, validate: Number.isSafeInteger },
     referral: { type: referralSchema },
+    referralScheduleVersion: { type: Number, select: false },
     installationChargePaise: {
       type: Number,
       min: 0,
@@ -105,6 +118,7 @@ for (const [field, name] of referralIndexes) {
   customerSchema.index({ [field]: 1 }, { unique: true, sparse: true, name });
 }
 customerSchema.index({ 'referral.appliedAt': -1 }, { sparse: true, name: 'customer_referral_date' });
+customerSchema.index({ 'referral.referrerId': 1, 'referral.appliedAt': 1 }, { sparse: true, name: 'customer_referrer_queue' });
 const customerCounterSchema = new Schema(
   {
     _id: { type: String, required: true },

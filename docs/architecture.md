@@ -108,9 +108,10 @@ Relationships are initial schema definitions and indexes, not finalized business
 
 ## Financial and subscription invariants
 
-- Referral onboarding transactionally saves the customer, unique referral identity, and a fixed
-  complimentary month. Staff can assign a separate paid plan after coverage ends. The subscription
-  job continues to process paid periods already scheduled by earlier referrals.
+- Referral onboarding transactionally saves the customer, unique referral identity, sponsored
+  installation, and usual paid subscription. Each referral queues a separate complimentary month
+  for the referrer. The subscription job processes pending rewards and resumes paid billing after
+  free coverage, including paid periods already scheduled by legacy referrals.
 
 - Store amounts as integer paise; do not use binary floating-point arithmetic for money.
 - Payment balance is derived from invoices, allocations, credits, and approved refunds; a manually

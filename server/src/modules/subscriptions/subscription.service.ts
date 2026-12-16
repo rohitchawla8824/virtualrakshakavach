@@ -131,14 +131,17 @@ async function event(
   actorUserId: string | undefined,
   type: 'ASSIGNED' | 'RENEWED' | 'CANCELLED' | 'STATUS_CHANGED' | 'EXPIRY_REMINDER_SENT',
   metadata: Record<string, unknown> = {},
+  session?: ClientSession,
 ) {
-  await SubscriptionEventModel.create({
+  const record = {
     subscriptionId,
     actorUserId,
     type,
     metadata,
     occurredAt: new Date(),
-  });
+  };
+  if (session) await SubscriptionEventModel.create([record], { session });
+  else await SubscriptionEventModel.create(record);
 }
 
 export async function listPlans(auth: AuthContext, q = '', status = 'ACTIVE', p = 1, limit = 20) {
@@ -319,15 +322,18 @@ async function createPeriod(
     invoiceDueAt?: Date;
     periodNumber?: number;
   } & SubscriptionPricing = {},
+  session?: ClientSession,
 ) {
   if (Boolean(planId) === Boolean(opts.customPlan))
     throw new AuthError(400, 'PLAN_UNAVAILABLE', 'Choose one active or custom plan.');
   const planQuery = planId ? PlanModel.findOne({ _id: planId, status: 'ACTIVE' }) : null;
+  if (session) planQuery?.session(session);
   const plan = planQuery ? await planQuery.lean() : null;
   if (planId && !plan)
     throw new AuthError(400, 'PLAN_UNAVAILABLE', 'Choose an active subscription plan.');
   const customerQuery = CustomerModel.findById(customerId)
     .select('cameraCount customerNumber displayName shopName shopAddress');
+  if (session) customerQuery.session(session);
   const customer = await customerQuery.lean();
   if (!customer) throw missing();
   const cameraCount = opts.cameraCount ?? customer.cameraCount;
@@ -390,12 +396,14 @@ async function createPeriod(
     previousSubscriptionId: opts.previousId,
     periodNumber: opts.periodNumber ?? 1,
   };
-  const subscription = await SubscriptionModel.create(record);
+  const subscription = session
+    ? (await SubscriptionModel.create([record], { session }))[0]
+    : await SubscriptionModel.create(record);
   let invoiceId: Types.ObjectId;
   try {
-    invoiceId = await issueSubscriptionBalance(subscription, customer, opts.invoiceDueAt ?? now);
+    invoiceId = await issueSubscriptionBalance(subscription, customer, opts.invoiceDueAt ?? now, session);
   } catch (error) {
-    await SubscriptionModel.deleteOne({ _id: subscription._id });
+    if (!session) await SubscriptionModel.deleteOne({ _id: subscription._id });
     throw error;
   }
   const actor = await changedBy(auth);
@@ -411,7 +419,7 @@ async function createPeriod(
     endsAt: period.endsAt,
     ...actor,
     periodNumber: subscription.periodNumber,
-  });
+  }, session);
 
   if (opts.previousId) {
     await enqueueForCustomer({
@@ -426,60 +434,166 @@ async function createPeriod(
   return subscription;
 }
 
-export async function assignReferralSubscription(
-  input: { customerId: string; startsAt: string },
-  auth: AuthContext,
+// Serialize referral scheduling and deferred billing for the same referrer.
+export async function lockReferrerSchedule(customerId: Types.ObjectId | string, session: ClientSession) {
+  await CustomerModel.updateOne({ _id: customerId }, { $inc: { referralScheduleVersion: 1 } }, { session });
+}
+
+const kolkataOffsetMs = 330 * 60_000;
+
+function nextKolkataDay(date: Date) {
+  const local = new Date(date.getTime() + kolkataOffsetMs);
+  local.setUTCHours(0, 0, 0, 0);
+  local.setUTCDate(local.getUTCDate() + 1);
+  return local.getTime() - kolkataOffsetMs;
+}
+
+function calculateReferrerMonthPeriod(start: Date, months: number): Period {
+  const local = calculateMonthPeriod(new Date(start.getTime() + kolkataOffsetMs), months);
+  return { startsAt: start, endsAt: new Date(local.endsAt.getTime() - kolkataOffsetMs) };
+}
+
+export async function scheduleReferrerCredits(
+  customerId: Types.ObjectId | string,
+  now: Date,
   session: ClientSession,
 ) {
-  permission(auth, 'subscriptions:assign');
-  const startsAt = new Date(input.startsAt);
-  if (!Number.isFinite(startsAt.getTime()))
-    throw new AuthError(400, 'INVALID_DATE', 'Provide a valid subscription start date.');
-  const now = new Date();
-  const complimentary = calculateMonthPeriod(startsAt, 1);
-  if (complimentary.endsAt <= now)
-    throw new AuthError(400, 'REFERRAL_PERIOD_ENDED', 'Select a start date with an available complimentary month.');
-  const [subscription] = await SubscriptionModel.create([{
-    customerId: input.customerId,
-    ...complimentary,
-    planNameSnapshot: 'First Month Free',
-    complimentary: true,
-    durationMonths: 1,
-    amountPaise: 0,
-    paymentStatus: 'COMPLIMENTARY',
-    status: startsAt > now ? 'UPCOMING' : 'ACTIVE',
-  }], { session });
-  await SubscriptionEventModel.create([{
-    subscriptionId: subscription._id,
-    actorUserId: auth.userId,
-    type: 'ASSIGNED',
-    metadata: { complimentary: true, ...complimentary },
-  }], { session });
-  return { subscription, complimentary };
+  const referrer = await CustomerModel.exists({ _id: customerId, status: 'ACTIVE', archivedAt: null }).session(session);
+  if (!referrer) return;
+  const paid = await SubscriptionModel.findOne({
+    customerId, status: { $ne: 'CANCELLED' }, complimentary: { $ne: true }, referralBillingPending: { $ne: true },
+    cameraCount: { $gt: 0 }, amountPaise: { $gte: 0 },
+    $or: [{ durationMonths: { $gt: 0 } }, { durationDaysSnapshot: { $gt: 0 } }],
+  }).sort({ endsAt: -1 }).session(session).lean();
+  if (!paid) return;
+
+  const pending = await CustomerModel.find({
+    'referral.referrerId': customerId, 'referral.rewardRecipient': 'REFERRER',
+    'referral.cancelledAt': null, 'referral.complimentarySubscriptionId': null,
+  }).sort({ 'referral.appliedAt': 1, _id: 1 }).select('_id referral').session(session).lean();
+  if (!pending.length) return;
+
+  const latestCredit = await SubscriptionModel.findOne({
+    customerId, referralRewardFor: { $exists: true }, status: { $ne: 'CANCELLED' },
+  }).sort({ endsAt: -1 }).session(session).lean();
+  const afterPaid = paid.endsAt >= now ? nextKolkataDay(paid.endsAt) : now.getTime();
+  let start = new Date(Math.max(afterPaid, latestCredit?.endsAt.getTime() ?? 0));
+  const previous = latestCredit && latestCredit.endsAt >= paid.endsAt ? latestCredit : paid;
+  let previousId = previous._id;
+  let periodNumber = previous.periodNumber;
+  const snapshot = {
+    customerId, planId: paid.planId, planNameSnapshot: paid.planNameSnapshot,
+    cameraCount: paid.cameraCount, pricePerCameraPaise: paid.pricePerCameraPaise,
+    fixedAmount: paid.fixedAmount, customPrice: paid.customPrice, customDuration: paid.customDuration,
+  };
+  for (const recipient of pending) {
+    const period = calculateReferrerMonthPeriod(start, 1);
+    const [credit] = await SubscriptionModel.create([{
+      ...snapshot, ...period, nextDueAt: period.endsAt, durationMonths: 1,
+      amountPaise: 0, paymentStatus: 'COMPLIMENTARY', complimentary: true,
+      status: start > now ? 'UPCOMING' : 'ACTIVE', referralRewardFor: recipient._id,
+      renewalKey: `referrer-credit:${recipient._id}`,
+      previousSubscriptionId: previousId, periodNumber: ++periodNumber,
+    }], { session });
+    await CustomerModel.updateOne({ _id: recipient._id }, { $set: {
+      'referral.startsAt': period.startsAt, 'referral.endsAt': period.endsAt,
+      'referral.complimentarySubscriptionId': credit._id,
+    } }, { session });
+    await event(credit._id, undefined, 'ASSIGNED', { referralRewardFor: recipient._id, ...period }, session);
+    previousId = credit._id;
+    start = period.endsAt;
+  }
+
+  const period = paid.durationMonths
+    ? calculateReferrerMonthPeriod(start, paid.durationMonths)
+    : calculatePeriod(start, 'CUSTOM', paid.durationDaysSnapshot ?? undefined);
+  const continuation = {
+    ...snapshot, ...period, nextDueAt: period.endsAt, durationMonths: paid.durationMonths,
+    durationDaysSnapshot: paid.durationDaysSnapshot, amountPaise: paid.amountPaise,
+    previousSubscriptionId: previousId, periodNumber: periodNumber + 1,
+    status: 'UPCOMING' as const, paymentStatus: 'UNPAID' as const, referrerResume: true, referralBillingPending: true,
+  };
+  const resume = await SubscriptionModel.findOne({
+    customerId, referrerResume: true, referralBillingPending: true, invoiceId: null,
+  }).session(session);
+  if (resume) {
+    resume.set(continuation);
+    await resume.save({ session });
+  } else {
+    await SubscriptionModel.create([continuation], { session });
+  }
+}
+
+export async function cancelReferrerCredit(
+  customerId: Types.ObjectId,
+  creditId: Types.ObjectId | undefined | null,
+  now: Date,
+  session: ClientSession,
+) {
+  await lockReferrerSchedule(customerId, session);
+  if (!creditId) return;
+  const credit = await SubscriptionModel.findOne({ _id: creditId, customerId, referralRewardFor: { $exists: true } }).session(session);
+  if (!credit || credit.endsAt <= now)
+    throw new AuthError(409, 'REFERRAL_ALREADY_USED', 'The complimentary period has already finished.');
+  const future = await SubscriptionModel.find({
+    customerId, referralRewardFor: { $exists: true }, status: 'UPCOMING', startsAt: { $gte: credit.endsAt },
+  }).sort({ startsAt: 1 }).session(session);
+  const resume = await SubscriptionModel.findOne({
+    customerId, referrerResume: true, referralBillingPending: true, invoiceId: null,
+  }).session(session);
+  const cutover = new Date(Math.max(now.getTime(), credit.startsAt.getTime()));
+  credit.status = 'CANCELLED';
+  if (credit.startsAt < now) {
+    credit.endsAt = now;
+    credit.nextDueAt = now;
+  }
+  await credit.save({ session });
+  let start = cutover;
+  let previousId = credit.startsAt < now ? credit._id : credit.previousSubscriptionId;
+  for (const row of future) {
+    const period = calculateReferrerMonthPeriod(start, 1);
+    row.set({ ...period, nextDueAt: period.endsAt, previousSubscriptionId: previousId });
+    await row.save({ session });
+    await CustomerModel.updateOne({ _id: row.referralRewardFor }, { $set: {
+      'referral.startsAt': period.startsAt, 'referral.endsAt': period.endsAt,
+    } }, { session });
+    start = period.endsAt;
+    previousId = row._id;
+  }
+  if (resume) {
+    const period = resume.durationMonths
+      ? calculateReferrerMonthPeriod(start, resume.durationMonths)
+      : calculatePeriod(start, 'CUSTOM', resume.durationDaysSnapshot ?? undefined);
+    resume.set({ ...period, nextDueAt: period.endsAt, previousSubscriptionId: previousId });
+    await resume.save({ session });
+  }
 }
 
 /** Create the required first subscription while a staff member creates a customer. */
 export async function assignInitialSubscription(
   input: { customerId: string; planId?: string; startsAt: string } & SubscriptionPricing,
   auth: AuthContext,
+  session?: ClientSession,
 ) {
   if (auth.role === 'CUSTOMER') throw deny();
   permission(auth, 'subscriptions:assign');
-  await customerAccess(input.customerId, auth, 'subscriptions:assign');
+  // A transaction caller has just created and assigned this customer in the same session.
+  if (!session) await customerAccess(input.customerId, auth, 'subscriptions:assign');
   const startsAt = new Date(input.startsAt);
   if (!Number.isFinite(startsAt.getTime()))
     throw new AuthError(400, 'INVALID_DATE', 'Provide a valid subscription start date.');
-  const existing = await SubscriptionModel.exists({
+  const lookup = SubscriptionModel.exists({
     customerId: input.customerId,
     status: { $in: ['ACTIVE', 'UPCOMING'] },
   });
+  const existing = await (session ? lookup.session(session) : lookup);
   if (existing)
     throw new AuthError(
       409,
       'ACTIVE_SUBSCRIPTION_EXISTS',
       'This customer already has an active or upcoming subscription.',
     );
-  return createPeriod(input.customerId, input.planId, startsAt, auth, input);
+  return createPeriod(input.customerId, input.planId, startsAt, auth, input, session);
 }
 
 export async function assignSubscription(
@@ -540,7 +654,10 @@ export async function renewSubscription(
   const existing = await SubscriptionModel.findOne({ renewalKey: input.renewalKey });
   if (existing) return existing;
   const alreadyScheduled = await SubscriptionModel.exists({
-    previousSubscriptionId: current._id,
+    $or: [
+      { previousSubscriptionId: current._id },
+      { customerId: current.customerId, referrerResume: true, referralBillingPending: true },
+    ],
     status: { $in: ['ACTIVE', 'UPCOMING'] },
   });
   if (alreadyScheduled)
@@ -792,11 +909,22 @@ export async function runSubscriptionExpiryJob(now = new Date()) {
 }
 
 export async function billDueReferralPeriods(now: Date) {
+  const pendingReferrers = await CustomerModel.distinct('referral.referrerId', {
+    'referral.rewardRecipient': 'REFERRER', 'referral.cancelledAt': null,
+    'referral.complimentarySubscriptionId': null,
+  });
+  for (const referrerId of pendingReferrers) {
+    await mongoose.connection.transaction(async session => {
+      await lockReferrerSchedule(referrerId, session);
+      await scheduleReferrerCredits(referrerId, now, session);
+    });
+  }
   const candidates = await SubscriptionModel.find({
     referralBillingPending: true, startsAt: { $lte: now },
-  }).select('_id').lean();
+  }).select('_id customerId referrerResume').lean();
   for (const candidate of candidates) {
     await mongoose.connection.transaction(async (session) => {
+      if (candidate.referrerResume) await lockReferrerSchedule(candidate.customerId, session);
       const period = await SubscriptionModel.findOne({
         _id: candidate._id, referralBillingPending: true, startsAt: { $lte: now }, invoiceId: null,
       }).session(session);
@@ -804,7 +932,7 @@ export async function billDueReferralPeriods(now: Date) {
       const customer = await CustomerModel.findOne({
         _id: period.customerId, status: 'ACTIVE', archivedAt: null,
       }).session(session).lean();
-      if (!customer?.referral) return;
+      if (!customer || (!period.referrerResume && !customer.referral)) return;
       period.referralBillingPending = false;
       period.status = period.endsAt <= now ? 'EXPIRED' : 'ACTIVE';
       const invoiceId = await issueSubscriptionBalance(period, customer, period.startsAt, session);
@@ -812,9 +940,11 @@ export async function billDueReferralPeriods(now: Date) {
         { _id: period.previousSubscriptionId, complimentary: true, status: { $ne: 'CANCELLED' } },
         { $set: { status: 'EXPIRED' } }, { session },
       );
-      await CustomerModel.updateOne(
-        { _id: customer._id }, { $set: { 'referral.billedAt': now } }, { session },
-      );
+      if (!period.referrerResume) {
+        await CustomerModel.updateOne(
+          { _id: customer._id }, { $set: { 'referral.billedAt': now } }, { session },
+        );
+      }
       await AuditLogModel.create([{
         action: 'REFERRAL_BILLING_STARTED', entityType: 'Customer', entityId: customer._id,
         metadata: { invoiceId, subscriptionId: period._id, amountPaise: period.amountPaise },

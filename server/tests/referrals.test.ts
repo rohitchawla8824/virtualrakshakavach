@@ -65,46 +65,70 @@ function initialCustomerMocks(referrerPhone = '0000000002', existing = false) {
   return { customer, session, create, update, audit };
 }
 
-it('assigns only the fixed free month at onboarding and waives installation', async () => {
+it('bills the new customer normally and queues two free months for the existing referrer', async () => {
   const { customer, session, create, update, audit } = initialCustomerMocks();
-  const planLookup = vi.spyOn(PlanModel, 'findOne');
+  const planId = new Types.ObjectId();
+  const referrerId = new Types.ObjectId(onboarding.referredByCustomerId);
+  const existingPeriod = new SubscriptionModel({
+    customerId: referrerId, planId, planNameSnapshot: 'Bronze',
+    cameraCount: 4, pricePerCameraPaise: 300000, durationMonths: 1, amountPaise: 1200000,
+    startsAt: new Date('2098-12-31T06:30:00Z'),
+    endsAt: new Date('2099-01-31T06:30:00Z'), status: 'ACTIVE',
+  });
+  const anotherRecipient = new Types.ObjectId();
+  vi.spyOn(PlanModel, 'findOne').mockReturnValue(query({ _id: planId, duration: 'MONTHLY', name: 'Bronze', pricePaise: 300000 }));
+  vi.spyOn(CustomerModel, 'findById').mockReturnValue(query(customer));
+  vi.spyOn(CustomerModel, 'exists').mockReturnValueOnce(query(null)).mockReturnValueOnce(query({ _id: referrerId }));
+  vi.spyOn(CustomerModel, 'find').mockReturnValue(query([{ _id: customer._id }, { _id: anotherRecipient }]));
+  vi.spyOn(SubscriptionModel, 'exists').mockReturnValue(query(null));
+  vi.spyOn(SubscriptionModel, 'findOne').mockReturnValueOnce(query(existingPeriod))
+    .mockReturnValueOnce(query(null)).mockReturnValueOnce(query(null));
   const subscriptions = vi.spyOn(SubscriptionModel, 'create').mockImplementation((docs) =>
-    Promise.resolve((docs as unknown as object[]).map((doc) => new SubscriptionModel(doc))) as never,
+    Promise.resolve((docs as unknown as object[]).map((doc) => {
+      const record = new SubscriptionModel(doc);
+      vi.spyOn(record, 'save').mockResolvedValue(record);
+      return record;
+    })) as never,
   );
   vi.spyOn(SubscriptionEventModel, 'create').mockResolvedValue([] as never);
-  const invoices = vi.spyOn(InvoiceModel, 'create');
+  const invoices = vi.spyOn(InvoiceModel, 'create').mockResolvedValue([] as never);
   const payments = vi.spyOn(PaymentModel, 'create');
 
-  await expect(createCustomer(onboarding, admin)).resolves.toMatchObject({ customerId: 'VRK-000003' });
-  expect(create).toHaveBeenCalledWith([expect.objectContaining({ installationChargePaise: 0 })], { session });
-  expect(subscriptions).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({
-    planNameSnapshot: 'First Month Free', durationMonths: 1,
-    complimentary: true, amountPaise: 0, paymentStatus: 'COMPLIMENTARY',
-    endsAt: new Date('2099-02-28T06:30:00Z'),
+  await expect(createCustomer({ ...onboarding, subscriptionPlanId: String(planId), cameraCount: 2 }, admin))
+    .resolves.toMatchObject({ customerId: 'VRK-000003' });
+  expect(create).toHaveBeenCalledWith([expect.objectContaining({ installationChargePaise: 0, cameraCount: 2 })], { session });
+  expect(invoices).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({
+    customerId: customer._id, totalPaise: 600000,
+  })], { session });
+  expect(subscriptions).toHaveBeenNthCalledWith(2, [expect.objectContaining({
+    customerId: referrerId, cameraCount: 4, planNameSnapshot: 'Bronze',
+    startsAt: new Date('2099-01-31T18:30:00Z'), endsAt: new Date('2099-02-28T18:30:00Z'),
+    amountPaise: 0, complimentary: true, referralRewardFor: customer._id,
+  })], { session });
+  expect(subscriptions).toHaveBeenNthCalledWith(3, [expect.objectContaining({
+    customerId: referrerId, referralRewardFor: anotherRecipient,
+    startsAt: new Date('2099-02-28T18:30:00Z'), endsAt: new Date('2099-03-31T18:30:00Z'),
+    amountPaise: 0,
+  })], { session });
+  expect(subscriptions).toHaveBeenNthCalledWith(4, [expect.objectContaining({
+    customerId: referrerId, amountPaise: 1200000, referralBillingPending: true,
+    startsAt: new Date('2099-03-31T18:30:00Z'), referrerResume: true,
   })], { session });
   expect(update).toHaveBeenCalledWith({ _id: customer._id }, { $set: { referral: expect.objectContaining({
-    referrerNumber: 'VRK-000001', valuePaise: 0, complimentarySubscriptionId: expect.any(Types.ObjectId),
-    phoneKey: '0000000001', sponsoredInstallationPaise: 50000, installationWaived: true,
+    rewardRecipient: 'REFERRER', referrerNumber: 'VRK-000001', sponsoredInstallationPaise: 50000,
   }) } }, { session });
   expect(audit).toHaveBeenCalledWith(expect.arrayContaining([
     expect.objectContaining({ actorUserId: admin.userId, action: 'CUSTOMER_REFERRAL_APPLIED' }),
   ]), { session });
-  expect(invoices).not.toHaveBeenCalled();
   expect(payments).not.toHaveBeenCalled();
-  expect(planLookup).not.toHaveBeenCalled();
+  expect(existingPeriod.endsAt).toEqual(new Date('2099-01-31T06:30:00Z'));
 });
 
-it.each([
-  { subscriptionPlanId: String(new Types.ObjectId()) },
-  { durationMonths: 2 },
-  { cameraCount: 2 },
-  { pricePerCameraPaise: 0 },
-  { customPlan: { name: 'Custom', durationMonths: 1, amountPaise: 0 } },
-])('rejects overrides of the referral plan (%j)', async (override) => {
-  expect(createCustomerSchema.safeParse(onboarding).success).toBe(true);
-  expect(createCustomerSchema.safeParse({ ...onboarding, ...override }).success).toBe(false);
-  await expect(createCustomer({ ...onboarding, ...override }, admin))
-    .rejects.toMatchObject({ code: 'REFERRAL_PLAN_FIXED' });
+it('requires normal plan and camera pricing inputs for a referred customer', () => {
+  expect(createCustomerSchema.safeParse(onboarding).success).toBe(false);
+  expect(createCustomerSchema.safeParse({
+    ...onboarding, subscriptionPlanId: String(new Types.ObjectId()), cameraCount: 2,
+  }).success).toBe(true);
 });
 
 it.each([
@@ -130,8 +154,9 @@ it('enforces employee permissions and blocks adding a referral to an existing pr
   expect(updateCustomerSchema.safeParse({ referredByCustomerId: onboarding.referredByCustomerId }).success).toBe(false);
 });
 
-it('uses saved camera pricing when billing becomes due and issues exactly one invoice on repeated runs', async () => {
+it.each([false, true])('resumes billing at saved camera pricing exactly once (referrer: %s)', async (referrerResume) => {
   const session = stubTransaction();
+  vi.spyOn(CustomerModel, 'distinct').mockResolvedValue([] as never);
   const freeId = new Types.ObjectId();
   const customerId = new Types.ObjectId();
   const startsAt = new Date('2099-02-28T06:30:00Z');
@@ -139,16 +164,17 @@ it('uses saved camera pricing when billing becomes due and issues exactly one in
     customerId, startsAt, endsAt: new Date('2099-03-28T06:30:00Z'), status: 'UPCOMING',
     previousSubscriptionId: freeId, amountPaise: 600000, pricePerCameraPaise: 300000,
     planNameSnapshot: 'Bronze', durationMonths: 1, cameraCount: 2, referralBillingPending: true,
+    referrerResume,
   });
   vi.spyOn(paid, 'save').mockResolvedValue(paid);
-  const dueQuery = vi.spyOn(SubscriptionModel, 'find').mockReturnValue(query([{ _id: paid._id }]));
+  const dueQuery = vi.spyOn(SubscriptionModel, 'find').mockReturnValue(query([{ _id: paid._id, customerId, referrerResume }]));
   vi.spyOn(SubscriptionModel, 'findOne').mockImplementation(() =>
     query(paid.referralBillingPending ? paid : null),
   );
   vi.spyOn(CustomerModel, 'findOne').mockReturnValue(query({
-    _id: customerId, displayName: 'SYNTHETIC SHOP', referral: { startsAt },
+    _id: customerId, displayName: 'SYNTHETIC SHOP', ...(referrerResume ? {} : { referral: { startsAt } }),
   }));
-  vi.spyOn(CustomerModel, 'updateOne').mockResolvedValue({} as never);
+  const updateCustomer = vi.spyOn(CustomerModel, 'updateOne').mockResolvedValue({} as never);
   vi.spyOn(SubscriptionModel, 'updateOne').mockResolvedValue({} as never);
   vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
   const invoice = vi.spyOn(InvoiceModel, 'create').mockResolvedValue([] as never);
@@ -161,6 +187,10 @@ it('uses saved camera pricing when billing becomes due and issues exactly one in
     lines: [expect.objectContaining({ quantity: 2, unitPricePaise: 300000 })],
   })], { session });
   expect(paid.referralBillingPending).toBe(false);
+  if (referrerResume) {
+    expect(updateCustomer).toHaveBeenCalledWith({ _id: customerId }, { $inc: { referralScheduleVersion: 1 } }, { session });
+    expect(updateCustomer).not.toHaveBeenCalledWith({ _id: customerId }, { $set: { 'referral.billedAt': startsAt } }, { session });
+  }
 });
 
 it('allows Admin to cancel a scheduled benefit with its history and standard plan preserved', async () => {

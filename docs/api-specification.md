@@ -136,11 +136,11 @@ passwords, session identifiers, or invitation/reset tokens.
 | `GET /customers/me/subscriptions`, `/customers/me/invoices`, `/customers/me/payments` | Customer                                                           | Paginated records for the authenticated customer's own account.                                                                                                                                                                                                                                                                           |
 | `GET /customers/referrers?q=` | Admin; Employee with customer creation and subscription assignment permissions | Searches up to 20 eligible customers by name or Customer ID. Returns identifiers and display names only. |
 | `POST /customers/:customerId/referral/cancel` | Admin + CSRF | Cancels the remaining complimentary period with a recorded reason before paid billing starts. |
-| `PATCH /customers/:customerId/referral` | Admin + CSRF | Corrects the referrer on an existing open offer and records the previous referrer and reason in audit history. |
+| `PATCH /customers/:customerId/referral` | Admin + CSRF | Corrects the referrer on a legacy open offer and records the previous referrer and reason in audit history. |
 
-To apply the referral at creation, provide `referredByCustomerId`, the new customer's phone and
-`subscriptionStartsAt` to `POST /customers`. The system assigns one month of complimentary coverage
-at ₹0. Staff can assign a paid plan separately after the free period ends.
+To apply a referral, provide `referredByCustomerId` along with the normal customer and subscription
+fields to `POST /customers`. The new customer pays for their selected plan and receives sponsored
+installation. The system queues one complimentary month for the referrer.
 `GET /reports/referrals` is Admin-only and accepts date and `customer` name or ID filters.
 
 Removal records `archivedAt` on the customer and marks the profile inactive. The ordinary customer

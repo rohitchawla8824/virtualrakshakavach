@@ -51,15 +51,8 @@ export const createCustomerSchema = z
   .merge(subscriptionPricingSchema.omit({ cameraCount: true }))
   .strict()
   .refine(
-    (v) => Boolean(v.referredByCustomerId) ||
-      (Boolean(v.subscriptionPlanId) !== Boolean(v.customPlan) && v.cameraCount !== undefined),
+    (v) => Boolean(v.subscriptionPlanId) !== Boolean(v.customPlan) && v.cameraCount !== undefined,
     'Choose a saved or custom plan and enter a camera count.',
-  )
-  .refine(
-    (v) => !v.referredByCustomerId || [
-      v.subscriptionPlanId, v.customPlan, v.durationMonths, v.pricePerCameraPaise, v.cameraCount,
-    ].every((setting) => setting === undefined),
-    'For the referral plan, only the subscription start date can be set.',
   );
 export const updateCustomerSchema = z
   .object({

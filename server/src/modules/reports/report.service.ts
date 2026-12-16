@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 import { AuthError } from '../auth/auth.errors.js';
 import type { AuthContext } from '../auth/auth.types.js';
-import { CustomerModel, EmployeeModel } from '../identity/identity.model.js';
+import { CustomerModel, EmployeeModel, referralRewardStatus } from '../identity/identity.model.js';
 import { NotificationModel } from '../operations/operations.model.js';
 import { SubscriptionModel } from '../subscriptions/subscription.model.js';
 import { InvoiceModel, PaymentModel, RefundModel } from '../finance/finance.model.js';
@@ -531,15 +531,21 @@ async function referralReport(query: ReportQuery, auth: AuthContext) {
     filter.$or = ['customerNumber', 'referral.customerName', 'referral.referrerNumber', 'referral.referrerName']
       .map((field) => ({ [field]: search }));
   }
-  const [customers, total] = await Promise.all([
+  const [customers, total, companyCosts] = await Promise.all([
     CustomerModel.find(filter)
       .select('customerNumber referral')
       .sort({ 'referral.appliedAt': -1, _id: -1 })
       .skip((query.page - 1) * query.limit).limit(query.limit).lean(),
     CustomerModel.countDocuments(filter),
+    CustomerModel.aggregate<{ totalPaise: string }>([
+      { $match: { ...filter, 'referral.installationWaived': true } },
+      { $group: { _id: null, total: { $sum: { $toDecimal: '$referral.sponsoredInstallationPaise' } } } },
+      { $project: { _id: 0, totalPaise: { $toString: '$total' } } },
+    ]),
   ]);
   return {
-    ...paging(customers.flatMap(({ customerNumber, referral }) => referral ? [{
+    ...paging(customers.flatMap(({ _id, customerNumber, referral }) => referral ? [{
+      id: String(_id),
       referralAt: referral.appliedAt,
       referrerName: referral.referrerName,
       referrerId: referral.referrerNumber,
@@ -547,11 +553,15 @@ async function referralReport(query: ReportQuery, auth: AuthContext) {
       customerId: customerNumber,
       complimentaryValuePaise: referral.valuePaise,
       sponsoredInstallationPaise: referral.installationWaived ? referral.sponsoredInstallationPaise : 0,
-      status: referral.cancelledAt ? 'CANCELLED' : referral.billedAt ? 'COMPLETED'
+      rewardStartsAt: referral.startsAt,
+      rewardEndsAt: referral.endsAt,
+      status: referral.rewardRecipient === 'REFERRER' ? referralRewardStatus(referral)
+        : referral.cancelledAt ? 'CANCELLED' : referral.billedAt ? 'COMPLETED'
+        : !referral.startsAt || !referral.endsAt ? 'PENDING'
         : referral.startsAt > new Date() ? 'SCHEDULED' : referral.endsAt <= new Date()
           ? (referral.complimentarySubscriptionId ? 'COMPLETED' : 'BILLING DUE') : 'COMPLIMENTARY',
     }] : []), total, query),
-    summary: { totalReferredCustomers: total },
+    summary: { totalReferredCustomers: total, companyBorneInstallationPaise: companyCosts[0]?.totalPaise ?? '0' },
   };
 }
 

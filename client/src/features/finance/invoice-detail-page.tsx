@@ -195,10 +195,10 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       {view}
       <BackButton fallbackTo={backPath} />
       <header className="invoice-actions flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div>
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <div className="min-w-0">
             <p className="text-xs font-bold uppercase tracking-[.2em] text-red-700">Invoice</p>
-            <h1 className="text-xl font-bold">{invoice.invoiceNumber}</h1>
+            <h1 className="text-xl font-bold [overflow-wrap:anywhere]">{invoice.invoiceNumber}</h1>
           </div>
           <Badge
             tone={
@@ -255,19 +255,19 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       </header>
 
       <article className="invoice-sheet mx-auto max-w-5xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-10">
-        <header className="invoice-brand flex items-center justify-between gap-5 border-b-2 border-red-700 pb-5">
-          <div className="flex items-center gap-4">
-            <img className="h-14 w-14 rounded-lg object-contain" src="/virtuallogo.jpeg" alt="" />
-            <div>
+        <header className="invoice-brand flex flex-col gap-4 border-b-2 border-red-700 pb-5 sm:flex-row sm:items-center sm:justify-between sm:gap-5 print:flex-row print:items-center print:justify-between">
+          <div className="flex min-w-0 items-center gap-4">
+            <img className="h-14 w-14 shrink-0 rounded-lg object-contain" src="/virtuallogo.jpeg" alt="" />
+            <div className="min-w-0">
               <h2 className="text-lg font-extrabold tracking-wide">VIRTUAL RAKSHA KAVACH</h2>
               <p className="text-xs text-slate-500">
                 Business address and contact details are not configured
               </p>
             </div>
           </div>
-          <div className="text-right">
-            <p className="text-3xl font-bold tracking-wide text-red-700">INVOICE</p>
-            <p className="mt-1 text-sm font-semibold">{invoice.invoiceNumber}</p>
+          <div className="min-w-0 sm:text-right print:text-right">
+            <p className="text-2xl font-bold tracking-wide text-red-700 sm:text-3xl print:text-3xl">INVOICE</p>
+            <p className="mt-1 text-sm font-semibold [overflow-wrap:anywhere]">{invoice.invoiceNumber}</p>
             {invoice.status === 'DRAFT' && (
               <p className="mt-1 text-xs font-bold uppercase text-red-700">Draft - Not issued</p>
             )}

@@ -45,7 +45,7 @@ const choices: Array<{ id: ReportId; title: string; description: string }> = [
     description: 'Successful manual collections by employee.',
   },
   { id: 'refunds', title: 'Refunds', description: 'Refund requests and processed refund totals.' },
-  { id: 'referrals', title: 'Referral Report', description: 'Referred customers, complimentary subscription value and sponsored installation.' },
+  { id: 'referrals', title: 'Referral Management', description: 'Review referrer rewards, scheduled dates and company-sponsored installation costs.' },
   {
     id: 'notification-delivery',
     title: 'Notification delivery',
@@ -458,6 +458,10 @@ export function ReportsPage() {
                               >
                                 {String(row[key])}
                               </Badge>
+                            ) : report === 'referrals' && key === 'customerName' && typeof row.id === 'string' ? (
+                              <Link className="font-semibold text-red-700 hover:underline" to={`/admin/customers/${row.id}`}>
+                                {cell(row[key], key)}
+                              </Link>
                             ) : (
                               cell(row[key], key)
                             )}

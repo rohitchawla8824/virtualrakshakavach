@@ -108,25 +108,26 @@ function ReferralDetails({ customer, canCancel }: { customer: CustomerRecord; ca
     },
     onError: (error) => show(error instanceof Error ? error.message : 'Referral update failed.', 'error'),
   });
-  const date = (value: string) => new Intl.DateTimeFormat('en-IN', {
+  const date = (value?: string) => value ? new Intl.DateTimeFormat('en-IN', {
     dateStyle: 'medium', timeZone: 'Asia/Kolkata',
-  }).format(new Date(value));
+  }).format(new Date(value)) : 'Pending';
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  const status = referral.cancelledAt ? 'Cancelled' : referral.billedAt ? 'Completed'
-    : Date.parse(referral.startsAt) > now ? 'Scheduled' : Date.parse(referral.endsAt) <= now
-      ? (referral.complimentaryOnly ? 'Completed' : 'Billing due') : 'Complimentary';
+  const status = referral.rewardStatus?.toLowerCase() ?? (referral.cancelledAt ? 'Cancelled' : referral.billedAt ? 'Completed'
+    : Date.parse(referral.startsAt ?? '') > now ? 'Scheduled' : Date.parse(referral.endsAt ?? '') <= now
+      ? (referral.complimentaryOnly ? 'Completed' : 'Billing due') : 'Complimentary');
   const details = [
     ['Referred by', referral.referrerName],
     ['Referrer Customer ID', referral.referrerNumber],
     ['Referral date', date(referral.appliedAt)],
-    ['Free subscription', '1 month'],
+    ['Free subscription', referral.rewardRecipient === 'REFERRER' ? '1 month for the referrer' : '1 month'],
     ['Complimentary start', date(referral.startsAt)],
-    ['Complimentary end', date(referral.endsAt)],
-    ...(!referral.complimentaryOnly ? [['First billing date', date(referral.nextBillingAt ?? referral.endsAt)]] : []),
+    ['Complimentary end', date(referral.rewardRecipient === 'REFERRER' && referral.endsAt
+      ? new Date(Date.parse(referral.endsAt) - 1).toISOString() : referral.endsAt)],
+    ...(!referral.rewardRecipient && !referral.complimentaryOnly ? [['First billing date', date(referral.nextBillingAt ?? referral.endsAt)]] : []),
     ['Installation', referral.installationWaived ? 'Free (Company Sponsored)' : 'Standard charge'],
     ...(canCancel && referral.installationWaived
       ? [['Sponsored installation cost', formatRupees(referral.sponsoredInstallationPaise)]]
@@ -143,7 +144,7 @@ function ReferralDetails({ customer, canCancel }: { customer: CustomerRecord; ca
           <div key={label}><dt className="font-medium text-slate-500">{label}</dt><dd className="break-words">{value}</dd></div>
         ))}
       </dl>
-      {canCancel && !customer.archivedAt && !referral.cancelledAt && !referral.billedAt && Date.parse(referral.endsAt) > now &&
+      {canCancel && !customer.archivedAt && !referral.cancelledAt && !referral.billedAt && (!referral.endsAt || Date.parse(referral.endsAt) > now) &&
         (action ? (
           <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
             {action === 'correct' && (
@@ -165,7 +166,8 @@ function ReferralDetails({ customer, canCancel }: { customer: CustomerRecord; ca
               onChange={(event) => setReason(event.target.value)} required minLength={3} maxLength={500} />
             {action === 'cancel' && (
               <p className="text-sm">
-                {referral.complimentaryOnly
+                {referral.rewardRecipient === 'REFERRER' ? 'Cancelling removes the referrer’s remaining credit. The sponsored installation stays recorded.'
+                  : referral.complimentaryOnly
                   ? 'Cancelling ends the complimentary period.'
                   : 'Cancelling ends the complimentary period and moves normal billing forward.'}
               </p>
@@ -179,7 +181,7 @@ function ReferralDetails({ customer, canCancel }: { customer: CustomerRecord; ca
           </form>
         ) : (
           <div className="mt-4 flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => setAction('correct')}>Correct referrer</Button>
+            {!referral.rewardRecipient && <Button variant="secondary" onClick={() => setAction('correct')}>Correct referrer</Button>}
             <Button variant="secondary" onClick={() => setAction('cancel')}>Cancel referral benefit</Button>
           </div>
         ))}
@@ -322,7 +324,7 @@ function CustomerEditor({
   const plans = useQuery({
     queryKey: ['subscription-plans'],
     queryFn: fetchPlans,
-    enabled: isCreate && !referred,
+    enabled: isCreate,
   });
   const selectedPlan = plans.data?.items.find((plan) => plan.id === subscriptionPlanId);
   const isCustomPlan = subscriptionPlanId === 'CUSTOM';
@@ -344,7 +346,7 @@ function CustomerEditor({
     setError('');
     try {
       if (
-        isCreate && !referred &&
+        isCreate &&
         (!Number.isInteger(Number(cameraCount)) ||
           Number(cameraCount) < 1 ||
           Number(cameraCount) > 100000 ||
@@ -352,7 +354,7 @@ function CustomerEditor({
       )
         throw new Error('Choose a plan and enter a positive whole camera count.');
       if (
-        isCreate && !referred &&
+        isCreate &&
         (!legacyDaysPlan || durationMonths !== '') &&
         (!Number.isInteger(Number(durationMonths)) ||
           Number(durationMonths) < 1 ||
@@ -360,7 +362,7 @@ function CustomerEditor({
       )
         throw new Error('Duration must be 1 to 120 whole months.');
       if (isCreate && referred && !referrerId) throw new Error('Select an eligible referring customer.');
-      const selectedPrice = isCreate && !referred
+      const selectedPrice = isCreate
         ? rupeesToPaise(pricePerCamera, 'subscription amount')
         : undefined;
       await onSave(
@@ -373,13 +375,13 @@ function CustomerEditor({
           ...(isCreate && isAdmin ? { password, confirmPassword } : {}),
           subscriptionPlanId,
           ...(isCreate && referred && referrerId ? { referredByCustomerId: referrerId } : {}),
-          ...(isCreate && !referred
+          ...(isCreate
             ? {
                 ...(durationMonths ? { durationMonths: Number(durationMonths) } : {}),
                 ...(!isCustomPlan ? { pricePerCameraPaise: selectedPrice } : {}),
               }
             : {}),
-          ...(!referred && isCustomPlan
+          ...(isCreate && isCustomPlan
             ? {
                 customPlan: {
                   name: customPlanName.trim() || 'Custom Plan',
@@ -390,7 +392,7 @@ function CustomerEditor({
             : {}),
           cameraCount: cameraCount ? Number(cameraCount) : 0,
           subscriptionStartsAt: new Date(`${subscriptionStartsAt}T12:00:00+05:30`).toISOString(),
-          ...(installationChargeEditable && !referred
+          ...(installationChargeEditable
             ? { installationChargePaise: rupeesToPaise(installationCharge) }
             : {}),
           assignedEmployeeIds,
@@ -531,9 +533,9 @@ function CustomerEditor({
               </label>
             </>
           )}
-          {installationChargeEditable && !referred && (
+          {installationChargeEditable && (
             <Field
-              label="Installation charge (₹)"
+              label={referred ? 'Installation cost covered by the company (₹)' : 'Installation charge (₹)'}
               type="number"
               min="0"
               step="0.01"
@@ -576,8 +578,8 @@ function CustomerEditor({
                 </label>
                 {referrers.isError && <p role="alert" className="text-sm text-red-700">Could not load eligible customers.</p>}
                 <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
-                  <p className="font-bold">FIRST MONTH FREE – REFERRAL OFFER</p>
-                  <p>INSTALLATION CHARGES – FREE (Company Sponsored)</p>
+                  <p className="font-bold">One complimentary month for the referring customer</p>
+                  <p>Installation Charges – Company Sponsored</p>
                 </div>
               </div>
             )}
@@ -608,29 +610,10 @@ function CustomerEditor({
             <h3 id="customer-subscription-title" className="text-sm font-semibold text-slate-800">
               Subscription details
             </h3>
-            {!referred && (
-              <p className="mt-1 text-xs text-slate-500">
-                Select an active plan. An unpaid invoice is generated for the plan amount.
-              </p>
-            )}
-            {referred ? (
-              <div className="mt-3 grid min-w-0 gap-4 sm:grid-cols-2">
-                <Field label="Subscription plan" value="First Month Free" readOnly />
-                <Field label="Subscription amount (₹)" value="0.00" readOnly />
-                <Field
-                  label="Subscription start date"
-                  type="date"
-                  value={subscriptionStartsAt}
-                  onChange={(event) => setSubscriptionStartsAt(event.target.value)}
-                  required
-                />
-                <Field
-                  label="Complimentary period end date"
-                  value={calculateMonthsEnd(subscriptionStartsAt, 1)}
-                  readOnly
-                />
-              </div>
-            ) : plans.isLoading ? (
+            <p className="mt-1 text-xs text-slate-500">
+              Select an active plan. An unpaid invoice is generated for the plan amount.
+            </p>
+            {plans.isLoading ? (
               <Skeleton className="mt-3 h-11" />
             ) : plans.isError ? (
               <div className="mt-3 flex items-center justify-between gap-2 text-sm text-danger">
@@ -890,7 +873,7 @@ function CustomerEditor({
           </Button>
           <Button
             type="submit"
-            disabled={saving || (isCreate && (referred ? !referrerId : !subscriptionPlanId || plans.isLoading || plans.isError))}
+            disabled={saving || (isCreate && (!subscriptionPlanId || plans.isLoading || plans.isError || (referred && !referrerId)))}
           >
             {saving ? 'Saving…' : isCreate ? 'Create customer' : 'Save changes'}
           </Button>
@@ -1197,16 +1180,13 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     if (!customer) {
       const created = await createCustomer({
         displayName: values.displayName,
-        ...(values.referredByCustomerId
-          ? { referredByCustomerId: values.referredByCustomerId }
-          : {
-              ...(values.customPlan
-                ? { customPlan: values.customPlan }
-                : { subscriptionPlanId: values.subscriptionPlanId }),
-              durationMonths: values.durationMonths,
-              pricePerCameraPaise: values.pricePerCameraPaise,
-              cameraCount: values.cameraCount,
-            }),
+        ...(values.referredByCustomerId ? { referredByCustomerId: values.referredByCustomerId } : {}),
+        ...(values.customPlan
+          ? { customPlan: values.customPlan }
+          : { subscriptionPlanId: values.subscriptionPlanId }),
+        durationMonths: values.durationMonths,
+        pricePerCameraPaise: values.pricePerCameraPaise,
+        cameraCount: values.cameraCount,
         subscriptionStartsAt: values.subscriptionStartsAt,
         ...(values.password ? { password: values.password } : {}),
         ...(values.email.trim() ? { email: values.email.trim() } : {}),
@@ -1224,7 +1204,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
           : {}),
       });
       show(
-        created.delivery === 'NONE'
+        values.referredByCustomerId
+          ? 'Referral recorded successfully. One complimentary subscription month will be credited to the referring customer after their current subscription period ends.'
+          : created.delivery === 'NONE'
           ? `Customer profile ${created.customerId} created. An Admin can add login access later.`
           : `Customer ${created.customerId} created with login access. Share the password securely.`,
         'success',
@@ -1700,6 +1682,28 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
               {currentCustomer?.referral && (
                 <ReferralDetails customer={currentCustomer} canCancel={role === 'ADMIN'} />
               )}
+              {currentCustomer?.referralRewards?.length ? (
+                <Panel className="mb-5 p-4">
+                  <h2 className="font-semibold">Referral Rewards</h2>
+                  {currentCustomer.currentSubscription && (
+                    <p className="my-2 text-sm">Current subscription ends {formatDate(currentCustomer.currentSubscription.endsAt)}</p>
+                  )}
+                  <ul className="divide-y divide-slate-200">
+                    {currentCustomer.referralRewards.map((reward, index) => (
+                      <li key={reward.customerId ?? `${reward.appliedAt}-${index}`} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                        <div className="min-w-0 break-words">
+                          <p className="font-medium">{reward.customerName
+                            ? `${reward.customerName} ${reward.customerNumber ?? ''}`
+                            : `Referral on ${formatDate(reward.appliedAt)}`}</p>
+                          <p>One month free{reward.startsAt && reward.endsAt
+                            ? ` · ${formatDate(reward.startsAt)} to ${formatDate(new Date(Date.parse(reward.endsAt) - 1).toISOString())}` : ''}</p>
+                        </div>
+                        <Badge tone={reward.status === 'ACTIVE' ? 'green' : 'slate'}>{reward.status}</Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </Panel>
+              ) : null}
               <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {[
                   { label: 'Invoiced', value: detail.data.financialSummary.invoicedPaise },

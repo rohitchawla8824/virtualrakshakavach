@@ -6,6 +6,7 @@ import type { AuthContext } from '../auth/auth.types.js';
 import {
   CustomerCounterModel,
   CustomerModel,
+  referralRewardStatus,
   EmployeeModel,
   AuthSessionModel,
   OneTimeTokenModel,
@@ -16,7 +17,9 @@ import { InvoiceModel, PaymentAllocationModel, PaymentModel } from '../finance/f
 import { SubscriptionEventModel, SubscriptionModel } from '../subscriptions/subscription.model.js';
 import {
   assignInitialSubscription,
-  assignReferralSubscription,
+  lockReferrerSchedule,
+  scheduleReferrerCredits,
+  cancelReferrerCredit,
   calculateMonthPeriod,
   calculatePeriod,
   type SubscriptionPricing,
@@ -314,9 +317,12 @@ export async function listCustomers(
 
 export async function getCustomer(customerId: string, auth: AuthContext) {
   const customer = await findAccessibleCustomer(customerId, auth);
-  const [financialSummary, isInstallationChargeBilled] = await Promise.all([
+  const [financialSummary, isInstallationChargeBilled, rewards] = await Promise.all([
     getFinancialSummary(customer._id.toString()),
     installationChargeBilled(String(customer._id)),
+    auth.role === 'EMPLOYEE' ? [] : CustomerModel.find({
+      'referral.referrerId': customer._id, 'referral.rewardRecipient': 'REFERRER',
+    }).select('customerNumber referral').sort({ 'referral.appliedAt': -1 }).lean(),
   ]);
   const currentSubscription = await SubscriptionModel.findOne({
     customerId: customer._id,
@@ -334,7 +340,9 @@ export async function getCustomer(customerId: string, auth: AuthContext) {
     customer: {
       ...customer,
       referral: customer.referral ? {
-        complimentaryOnly: Boolean(customer.referral.complimentarySubscriptionId),
+        complimentaryOnly: customer.referral.rewardRecipient !== 'REFERRER' && Boolean(customer.referral.complimentarySubscriptionId),
+        rewardRecipient: customer.referral.rewardRecipient,
+        rewardStatus: customer.referral.rewardRecipient === 'REFERRER' ? referralRewardStatus(customer.referral) : undefined,
         referrerNumber: customer.referral.referrerNumber,
         referrerName: customer.referral.referrerName,
         appliedAt: customer.referral.appliedAt,
@@ -349,6 +357,15 @@ export async function getCustomer(customerId: string, auth: AuthContext) {
           ? { sponsoredInstallationPaise: customer.referral.sponsoredInstallationPaise }
           : {}),
       } : undefined,
+      referralRewards: rewards.flatMap(item => item.referral ? [{
+        ...(auth.role === 'ADMIN' ? {
+          customerId: String(item._id), customerNumber: item.customerNumber, customerName: item.referral.customerName,
+        } : {}),
+        appliedAt: item.referral.appliedAt,
+        startsAt: item.referral.startsAt,
+        endsAt: item.referral.endsAt,
+        status: referralRewardStatus(item.referral),
+      }] : []),
       installationChargePaise: customer.installationChargePaise ?? 0,
       installationSponsored: Boolean(customer.referral?.installationWaived),
       installationChargeBilled: isInstallationChargeBilled,
@@ -381,13 +398,11 @@ export async function getOwnCustomer(auth: AuthContext) {
   return getCustomer(auth.customerId, auth);
 }
 
-const referrerMinimumAgeMs = 86_400_000;
-function eligibleReferrerFilter(now: Date) {
+function eligibleReferrerFilter() {
   return {
     status: 'ACTIVE' as const,
     archivedAt: null,
     customerNumber: { $type: 'string' as const },
-    createdAt: { $lte: new Date(now.getTime() - referrerMinimumAgeMs) },
   };
 }
 
@@ -406,7 +421,7 @@ export async function listEligibleReferrers(q: string, auth: AuthContext) {
   requireReferralCreate(auth);
   const pattern = new RegExp(escapeRegex(q), 'i');
   const customers = await CustomerModel.find({
-    ...eligibleReferrerFilter(new Date()),
+    ...eligibleReferrerFilter(),
     $or: [{ customerNumber: pattern }, { displayName: pattern }],
   }).select('customerNumber displayName').sort({ displayName: 1, customerNumber: 1 }).limit(20).lean();
   return customers.map(({ _id, displayName, customerNumber }) => ({
@@ -443,7 +458,7 @@ async function createReferredCustomer(
   try {
     return await mongoose.connection.transaction(async (session) => {
       const referrer = await CustomerModel.findOne({
-        ...eligibleReferrerFilter(now), _id: input.referredByCustomerId,
+        ...eligibleReferrerFilter(), _id: input.referredByCustomerId,
       }).select('customerNumber displayName phone email').session(session).lean();
       if (!referrer?.customerNumber)
         throw new AuthError(400, 'REFERRER_UNAVAILABLE', 'Choose an eligible active customer as the referrer.');
@@ -465,30 +480,36 @@ async function createReferredCustomer(
       const [customer] = await CustomerModel.create([{
         customerNumber, displayName: input.displayName.trim().toUpperCase(),
         shopName: input.shopName, shopAddress: input.shopAddress, email, phone: input.phone,
-        installationChargePaise: 0, userId: user?._id,
+        installationChargePaise: 0, userId: user?._id, cameraCount: input.cameraCount,
         assignedEmployeeIds, primaryEmployeeId,
       }], { session });
-      const { subscription, complimentary } = await assignReferralSubscription({
+      await assignInitialSubscription({
         customerId: String(customer._id),
+        planId: input.subscriptionPlanId,
         startsAt: input.subscriptionStartsAt,
+        cameraCount: input.cameraCount,
+        durationMonths: input.durationMonths,
+        pricePerCameraPaise: input.pricePerCameraPaise,
+        customPlan: input.customPlan,
       }, auth, session);
       const valuePaise = 0;
       const referral = {
         referrerId: referrer._id, referrerNumber: referrer.customerNumber,
         referrerName: referrer.displayName, customerName: customer.displayName,
         phoneKey, ...(email ? { emailKey: email } : {}),
-        appliedBy: auth.userId, appliedAt: now, ...complimentary, valuePaise,
-        complimentarySubscriptionId: subscription._id,
+        appliedBy: auth.userId, appliedAt: now, rewardRecipient: 'REFERRER', valuePaise,
         sponsoredInstallationPaise: input.installationChargePaise ?? 0, installationWaived: true,
       };
       await CustomerModel.updateOne({ _id: customer._id }, { $set: { referral } }, { session });
+      await lockReferrerSchedule(referrer._id, session);
+      await scheduleReferrerCredits(referrer._id, now, session);
       await AuditLogModel.create([
         { actorUserId: auth.userId, action: user ? 'CUSTOMER_ACCOUNT_CREATED' : 'CUSTOMER_PROFILE_CREATED',
           entityType: 'Customer', entityId: customer._id, metadata: { customerNumber } },
         { actorUserId: auth.userId, action: 'CUSTOMER_REFERRAL_APPLIED', entityType: 'Customer',
           entityId: customer._id, metadata: {
             customerNumber, referrerId: referrer._id, referrerNumber: referrer.customerNumber,
-            ...complimentary, valuePaise, sponsoredInstallationPaise: referral.sponsoredInstallationPaise,
+            rewardRecipient: 'REFERRER', valuePaise, sponsoredInstallationPaise: referral.sponsoredInstallationPaise,
           } },
       ], { session });
       return { customerId: customerNumber, email, delivery: user ? 'STAFF_HANDOFF' as const : 'NONE' as const };
@@ -507,8 +528,19 @@ export async function cancelCustomerReferral(customerId: string, reason: string,
     const customer = await CustomerModel.findById(customerId).session(session);
     if (!customer?.referral) throw notFound();
     if (customer.referral.cancelledAt) return;
-    if (customer.referral.endsAt <= now || customer.referral.billedAt)
+    if ((customer.referral.endsAt && customer.referral.endsAt <= now) || customer.referral.billedAt)
       throw new AuthError(409, 'REFERRAL_ALREADY_USED', 'The complimentary period has already finished.');
+    if (customer.referral.rewardRecipient === 'REFERRER') {
+      await cancelReferrerCredit(customer.referral.referrerId, customer.referral.complimentarySubscriptionId, now, session);
+      await CustomerModel.updateOne({ _id: customer._id }, { $set: { 'referral.cancelledAt': now } }, { session });
+      await AuditLogModel.create([{
+        actorUserId: auth.userId, action: 'CUSTOMER_REFERRAL_CANCELLED', entityType: 'Customer',
+        entityId: customer._id, metadata: { reason, referrerId: customer.referral.referrerId },
+      }], { session });
+      return;
+    }
+    const referralStart = customer.referral.startsAt;
+    if (!referralStart) throw notFound();
     let subscriptionId = customer.referral.complimentarySubscriptionId;
     let nextBillingAt: Date | undefined;
     if (!subscriptionId) {
@@ -518,7 +550,7 @@ export async function cancelCustomerReferral(customerId: string, reason: string,
       if (!paid?.previousSubscriptionId)
         throw new AuthError(409, 'REFERRAL_ALREADY_USED', 'The paid period has already been billed.');
       subscriptionId = paid.previousSubscriptionId;
-      nextBillingAt = new Date(Math.max(now.getTime(), customer.referral.startsAt.getTime()));
+      nextBillingAt = new Date(Math.max(now.getTime(), referralStart.getTime()));
       const period = paid.durationMonths
         ? calculateMonthPeriod(nextBillingAt, paid.durationMonths)
         : calculatePeriod(nextBillingAt, 'CUSTOM', paid.durationDaysSnapshot ?? undefined);
@@ -529,10 +561,10 @@ export async function cancelCustomerReferral(customerId: string, reason: string,
     }
     await SubscriptionModel.updateOne(
       { _id: subscriptionId, complimentary: true },
-      { $set: { status: 'CANCELLED', ...(customer.referral.startsAt <= now ? { endsAt: now, nextDueAt: now } : {}) } },
+      { $set: { status: 'CANCELLED', ...(referralStart <= now ? { endsAt: now, nextDueAt: now } : {}) } },
       { session },
     );
-    const installationWaived = customer.referral.startsAt <= now;
+    const installationWaived = referralStart <= now;
     await CustomerModel.updateOne({ _id: customer._id }, { $set: {
       'referral.cancelledAt': now, 'referral.installationWaived': installationWaived,
       ...(nextBillingAt ? { 'referral.nextBillingAt': nextBillingAt } : {}),
@@ -560,11 +592,12 @@ export async function correctCustomerReferrer(
       .select('+referral.phoneKey +referral.emailKey').session(session).lean();
     const referral = customer?.referral;
     if (!customer || !referral) throw notFound();
-    if (referral.cancelledAt || referral.billedAt || referral.endsAt <= new Date())
+    if (referral.rewardRecipient === 'REFERRER' || referral.cancelledAt || referral.billedAt ||
+        (referral.endsAt && referral.endsAt <= new Date()))
       throw new AuthError(409, 'REFERRAL_CLOSED', 'This referral can no longer be corrected.');
     if (String(referral.referrerId) === referrerId) return;
     const referrer = await CustomerModel.findOne({
-      ...eligibleReferrerFilter(new Date()), _id: referrerId,
+      ...eligibleReferrerFilter(), _id: referrerId,
     }).select('customerNumber displayName phone email').session(session).lean();
     if (!referrer?.customerNumber)
       throw new AuthError(400, 'REFERRER_UNAVAILABLE', 'Choose an eligible active customer as the referrer.');
@@ -612,12 +645,6 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
   }
 
   if (input.referredByCustomerId) {
-    if (
-      input.subscriptionPlanId !== undefined || input.customPlan !== undefined ||
-      input.durationMonths !== undefined || input.pricePerCameraPaise !== undefined ||
-      input.cameraCount !== undefined
-    )
-      throw new AuthError(400, 'REFERRAL_PLAN_FIXED', 'For the referral plan, only the subscription start date can be set.');
     return createReferredCustomer(input, auth, email, assignedEmployeeIds, primaryEmployeeId);
   }
 

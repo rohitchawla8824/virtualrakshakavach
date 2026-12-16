@@ -15,12 +15,14 @@ export type CustomerRecord = {
   installationChargeBilled?: boolean;
   installationSponsored?: boolean;
   referral?: {
+    rewardRecipient?: 'REFERRER';
+    rewardStatus?: string;
     complimentaryOnly?: boolean;
     referrerNumber: string;
     referrerName: string;
     appliedAt: string;
-    startsAt: string;
-    endsAt: string;
+    startsAt?: string;
+    endsAt?: string;
     nextBillingAt?: string;
     valuePaise: number;
     sponsoredInstallationPaise?: number;
@@ -28,6 +30,15 @@ export type CustomerRecord = {
     cancelledAt?: string;
     billedAt?: string;
   };
+  referralRewards?: {
+    customerId?: string;
+    customerNumber?: string;
+    customerName?: string;
+    appliedAt: string;
+    startsAt?: string;
+    endsAt?: string;
+    status: string;
+  }[];
   status: 'ACTIVE' | 'INACTIVE';
   archivedAt?: string;
   assignedEmployeeIds?: (EmployeeOption | string)[];
