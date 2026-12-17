@@ -11,6 +11,7 @@ export const invoiceListSchema = page
     status: z.enum(['DRAFT', 'ISSUED', 'PARTIALLY_PAID', 'PAID', 'VOID', 'OVERDUE']).optional(),
     paymentStatus: z.enum(['UNPAID', 'PARTIALLY_PAID', 'PAID']).optional(),
     q: z.string().trim().max(100).optional(),
+    view: z.literal('consolidated').optional(),
     from: z.iso.datetime({ offset: true }).optional(),
     to: z.iso.datetime({ offset: true }).optional(),
   })
@@ -83,6 +84,7 @@ export const invoiceVoidSchema = z.object({ reason: z.string().trim().min(3).max
 export const recordPaymentSchema = z
   .object({
     customerId: id,
+    subscriptionStatementId: id.optional(),
     amountPaise: z.number().int().safe().min(1),
     method: z.enum(['CASH', 'BANK_TRANSFER']),
     status: z.enum(['SUCCEEDED', 'FAILED']).default('SUCCEEDED'),
@@ -102,7 +104,7 @@ const multipartPaise = z
   .pipe(z.number().int().safe().min(1));
 export const paymentSubmissionSchema = z
   .object({
-    invoiceId: id,
+    invoiceId: z.string().regex(/^(?:sub-)?[a-f\d]{24}$/i),
     amountPaise: multipartPaise,
     transactionReference: z
       .string()
@@ -121,6 +123,7 @@ export const paymentSubmissionDecisionSchema = z
   .object({
     approve: z.boolean(),
     verifiedAmountPaise: z.number().int().safe().min(1).optional(),
+    allocations: z.array(z.object({ invoiceId: id, amountPaise: z.number().int().safe().min(1) }).strict()).min(1).max(100).optional(),
     note: z.string().trim().min(3).max(500),
   })
   .strict()
@@ -132,7 +135,7 @@ export const paymentSubmissionDecisionSchema = z
         message: 'Enter the amount verified by staff.',
       });
     }
-    if (!value.approve && value.verifiedAmountPaise !== undefined) {
+    if (!value.approve && (value.verifiedAmountPaise !== undefined || value.allocations !== undefined)) {
       context.addIssue({
         code: 'custom',
         path: ['verifiedAmountPaise'],

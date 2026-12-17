@@ -7,7 +7,7 @@ import { expireMissedPeriods } from './modules/subscriptions/subscription.servic
 import { runOverdueInvoiceJob } from './modules/finance/finance.service.js';
 import { ensureSalaryIndexes } from './modules/salaries/salary.model.js';
 import { ensureEmployeeIdentifiers } from './modules/employees/employee-id.js';
-import { CustomerModel, referralIndexes } from './modules/identity/identity.model.js';
+import { CustomerModel, DeletedCustomerReferralModel, referralIndexes } from './modules/identity/identity.model.js';
 import {
   recoverStaleNotificationDeliveries,
   runNotificationDeliveryJob,
@@ -18,6 +18,7 @@ async function start() {
   if (databaseConnected) {
     await ensureEmployeeIdentifiers();
     await ensureSalaryIndexes();
+    await DeletedCustomerReferralModel.createIndexes();
     for (const [field, name] of referralIndexes) {
       await CustomerModel.collection.createIndex({ [field]: 1 }, { unique: true, sparse: true, name });
     }

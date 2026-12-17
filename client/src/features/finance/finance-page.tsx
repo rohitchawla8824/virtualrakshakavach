@@ -19,6 +19,9 @@ import { fetchProducts } from '@/features/catalogue/catalogue-api';
 import {
   createInvoice,
   fetchFilteredInvoices,
+  fetchInvoice,
+  invoiceRouteId,
+  invoicePdfUrl,
   fetchLedger,
   fetchPayments,
   recordPayment,
@@ -112,6 +115,13 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const [refundReason, setRefundReason] = useState('');
   const [verifiedAmounts, setVerifiedAmounts] = useState<Record<string, string>>({});
   const [verificationNotes, setVerificationNotes] = useState<Record<string, string>>({});
+  const [adjustment, setAdjustment] = useState<{ submissionId: string; statementId: string }>();
+  const [allocationAmounts, setAllocationAmounts] = useState<Record<string, string>>({});
+  const adjustmentStatement = useQuery({
+    queryKey: ['invoice', `sub-${adjustment?.statementId}`],
+    queryFn: () => fetchInvoice(`sub-${adjustment?.statementId}`),
+    enabled: role === 'ADMIN' && Boolean(adjustment),
+  });
   const [verificationErrors, setVerificationErrors] = useState<Record<string, string>>({});
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -157,7 +167,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const invoices = useQuery({
     queryKey: ['invoices', invoiceSearch, invoiceFrom, invoiceTo, invoicePaymentStatus],
     queryFn: () => {
-      const params = new URLSearchParams({ limit: '100' });
+      const params = new URLSearchParams({ limit: '100', view: 'consolidated' });
       if (invoiceSearch.trim()) params.set('q', invoiceSearch.trim());
       if (invoiceFrom) params.set('from', new Date(`${invoiceFrom}T00:00:00+05:30`).toISOString());
       if (invoiceTo) params.set('to', new Date(`${invoiceTo}T23:59:59.999+05:30`).toISOString());
@@ -202,6 +212,9 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
     void qc.invalidateQueries({ queryKey: ['invoices'] });
     void qc.invalidateQueries({ queryKey: ['payments'] });
     void qc.invalidateQueries({ queryKey: ['ledger'] });
+    void qc.invalidateQueries({ queryKey: ['billing-overview'] });
+    void qc.invalidateQueries({ queryKey: ['invoice'] });
+    void qc.invalidateQueries({ queryKey: ['customers'] });
   };
   const invoiceMutation = useMutation({
     mutationFn: (input: unknown) => createInvoice(input),
@@ -263,15 +276,19 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
       approve,
       verifiedAmountPaise,
       note,
+      allocations,
     }: {
       id: string;
       approve: boolean;
       verifiedAmountPaise?: number;
       note: string;
-    }) => decidePaymentSubmission(id, { approve, verifiedAmountPaise, note }),
+      allocations?: Array<{ invoiceId: string; amountPaise: number }>;
+    }) => decidePaymentSubmission(id, { approve, verifiedAmountPaise, note, allocations }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['payment-submissions'] });
       refresh();
+      setAdjustment(undefined);
+      setAllocationAmounts({});
       show('Payment verification decision saved.', 'success');
     },
     onError: (error) => {
@@ -297,6 +314,15 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
     }
     try {
       const verifiedAmountPaise = approve ? rupeesToPaise(verifiedAmounts[id] ?? '') : undefined;
+      let allocations;
+      if (approve && adjustment?.submissionId === id) {
+        if (!adjustmentStatement.data) throw new Error('Load the statement or switch back to oldest first.');
+        allocations = Object.entries(allocationAmounts).flatMap(([invoiceId, value]) =>
+          value.trim() ? [{ invoiceId, amountPaise: rupeesToPaise(value) }] : [],
+        );
+        if (!allocations.length || allocations.reduce((sum, item) => sum + BigInt(item.amountPaise), 0n) !== BigInt(verifiedAmountPaise!))
+          throw new Error('The period allocations must add up to the verified amount.');
+      }
       if (approve && (!verifiedAmountPaise || verifiedAmountPaise < 1)) {
         setVerificationErrors((current) => ({
           ...current,
@@ -315,6 +341,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
         approve,
         verifiedAmountPaise,
         note,
+        allocations,
       });
     } catch (error) {
       setVerificationErrors((current) => ({
@@ -527,9 +554,16 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                       >
                         <td className="col-span-2 min-w-0 px-2 py-1 font-semibold text-navy [overflow-wrap:anywhere] xl:px-4 xl:py-3">
                           {i.invoiceNumber}
+                          {i.subscriptionPeriods && <p className="mt-1 text-xs font-normal text-slate-600">{i.pendingMonths} pending months</p>}
                         </td>
                         <td className="col-span-2 min-w-0 px-2 py-1 [overflow-wrap:anywhere] xl:px-4 xl:py-3">
                           {i.customerSnapshot?.displayName ?? '—'}
+                          {i.customerSnapshot?.customerNumber && <p className="text-xs text-slate-600">{i.customerSnapshot.customerNumber}</p>}
+                          {i.subscriptionPeriods?.at(-1) && (
+                            <p className="mt-1 text-xs text-slate-600">
+                              {i.subscriptionPeriods.at(-1)?.planName} · {i.subscriptionPeriods.at(-1)?.cameraCount ?? '—'} cameras
+                            </p>
+                          )}
                         </td>
                         <td className="px-2 py-1 xl:px-4 xl:py-3">
                           <span className="block text-xs text-slate-500 xl:hidden">Date</span>
@@ -538,6 +572,10 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                         <td className="min-w-0 px-2 py-1 tabular-nums [overflow-wrap:anywhere] xl:px-4 xl:py-3">
                           <span className="block text-xs text-slate-500 xl:hidden">Total</span>
                           {money(i.totalPaise)}
+                          {i.subscriptionPeriods && <>
+                            <p className="mt-1 text-xs">Paid {money(i.paidPaise ?? 0)}</p>
+                            <p className="text-xs font-semibold text-red-700">Due {money(i.outstandingPaise ?? 0)}</p>
+                          </>}
                         </td>
                         <td className="min-w-0 px-2 py-1 xl:px-4 xl:py-3">
                           <Badge
@@ -562,7 +600,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                             <Link
                               className="inline-flex min-h-10 items-center font-semibold text-red-700 underline xl:min-h-0"
-                              to={`${role === 'ADMIN' ? '/admin/invoices' : role === 'EMPLOYEE' ? '/employee/invoices' : '/portal/invoices'}/${i.id}`}
+                              to={`${role === 'ADMIN' ? '/admin/invoices' : role === 'EMPLOYEE' ? '/employee/invoices' : '/portal/payments/dues'}/${invoiceRouteId(i)}`}
                             >
                               View
                             </Link>
@@ -570,19 +608,19 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                               ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'].includes(i.status) && (
                                 <Link
                                   className="inline-flex min-h-10 items-center font-semibold text-red-700 underline xl:min-h-0"
-                                  to={`/portal/invoices/${i.id}#pay-now`}
+                                  to={`/portal/payments/dues/${invoiceRouteId(i)}#pay-now`}
                                 >
                                   Pay Now
                                 </Link>
                               )}
                             {!['DRAFT', 'VOID'].includes(i.status) &&
-                              (role !== 'CUSTOMER' || (i.documentKind !== 'BALANCE' && Boolean(i.paidPaise))) && (
+                              (role !== 'CUSTOMER' || i.subscriptionPeriods || (i.documentKind !== 'BALANCE' && Boolean(i.paidPaise))) && (
                               <a
                                 className="inline-flex min-h-10 items-center font-semibold text-red-700 underline xl:min-h-0"
-                                href={`/api/v1/invoices/${i.id}/pdf`}
+                                href={invoicePdfUrl(invoiceRouteId(i))}
                                 download={`${i.invoiceNumber}.pdf`}
                               >
-                                {i.documentKind === 'BALANCE' ? 'Statement PDF' : 'PDF'}
+                                {i.documentKind === 'BALANCE' || i.subscriptionPeriods ? 'Statement PDF' : 'PDF'}
                               </a>
                             )}
                           </div>
@@ -642,8 +680,36 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                           <p className="font-semibold">{customer?.displayName ?? 'Customer'}</p>
                           <p className="text-xs text-slate-500">
                             {customer?.customerNumber ?? '—'} ·{' '}
-                            {invoice?.invoiceNumber ?? 'Invoice'}
+                            {submission.subscriptionStatementId
+                              ? `SUB-${submission.subscriptionStatementId.toUpperCase()}`
+                              : invoice?.invoiceNumber ?? 'Invoice'}
                           </p>
+                          {role === 'ADMIN' && submission.subscriptionStatementId && (
+                            <Button variant="secondary" className="mt-2" onClick={() => {
+                              setAllocationAmounts({});
+                              setAdjustment(adjustment?.submissionId === submission.id ? undefined : {
+                                submissionId: submission.id, statementId: submission.subscriptionStatementId!,
+                              });
+                            }}>
+                              {adjustment?.submissionId === submission.id ? 'Use oldest first' : 'Adjust allocation'}
+                            </Button>
+                          )}
+                          {adjustment?.submissionId === submission.id && (
+                            <div className="mt-2 grid gap-2">
+                              {adjustmentStatement.isLoading && <p>Loading periods…</p>}
+                              {adjustmentStatement.isError && <p role="alert">Could not load subscription periods.</p>}
+                              {adjustmentStatement.data?.invoice.subscriptionPeriods?.filter((period) => period.outstandingPaise > 0)
+                                .map((period) => (
+                                  <Field key={period.invoiceId}
+                                    label={`${period.startsAt ? day(period.startsAt) : period.invoiceNumber} · ${money(period.outstandingPaise)} due`}
+                                    inputMode="decimal" placeholder="Amount in INR"
+                                    value={allocationAmounts[period.invoiceId] ?? ''}
+                                    onChange={(event) => setAllocationAmounts((current) => ({
+                                      ...current, [period.invoiceId]: event.target.value,
+                                    }))} />
+                                ))}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <p className="font-semibold">{money(submission.amountPaise)}</p>

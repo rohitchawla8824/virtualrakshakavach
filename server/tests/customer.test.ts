@@ -7,16 +7,18 @@ import {
   AuthSessionModel,
   CustomerCounterModel,
   CustomerModel,
+  DeletedCustomerReferralModel,
   EmployeeModel,
   UserModel,
 } from '../src/modules/identity/identity.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
-import { InvoiceModel, PaymentModel } from '../src/modules/finance/finance.model.js';
+import { InvoiceModel, PaymentModel, PaymentSubmissionModel } from '../src/modules/finance/finance.model.js';
 import { SubscriptionModel } from '../src/modules/subscriptions/subscription.model.js';
 import { assignInitialSubscription } from '../src/modules/subscriptions/subscription.service.js';
 import {
   requestCustomerPasswordReset,
   archiveCustomer,
+  permanentlyDeleteCustomer,
   createCustomer,
   getCustomer,
   listCustomers,
@@ -47,6 +49,50 @@ vi.mock('../src/modules/auth/auth.service.js', async (importOriginal) => {
     }),
     requestEmailChange: vi.fn(),
   };
+});
+
+it.each([
+  { archived: false, invoice: false, expected: 'CUSTOMER_NOT_ARCHIVED' },
+  { archived: true, invoice: true, expected: 'CUSTOMER_HAS_INVOICES' },
+  { archived: true, invoice: false, expected: undefined },
+  { archived: true, invoice: false, expected: undefined, hasReferral: true },
+])('permanently deletes only eligible archived profiles (%j)', async ({ archived, invoice, expected, hasReferral }) => {
+  const id = new Types.ObjectId();
+  const auth: AuthContext = { userId: String(new Types.ObjectId()), role: 'ADMIN', sessionId: 'test', permissions: [] };
+  const session = {} as mongoose.ClientSession;
+  vi.spyOn(mongoose.connection, 'transaction').mockImplementation((callback) => callback(session));
+  const referral = hasReferral ? { referrerId: new Types.ObjectId(), phoneKey: '0000000001' } : undefined;
+  vi.spyOn(CustomerModel, 'findById').mockResolvedValue({
+    _id: id, status: archived ? 'INACTIVE' : 'ACTIVE', archivedAt: archived ? new Date() : undefined,
+    referral,
+  } as never);
+  const saveReferral = vi.spyOn(DeletedCustomerReferralModel, 'create').mockResolvedValue([] as never);
+  const invoiceLookup = vi.spyOn(InvoiceModel, 'exists').mockReturnValue({
+    session: vi.fn().mockResolvedValue(invoice ? { _id: new Types.ObjectId() } : null),
+  } as never);
+  for (const model of [PaymentModel, PaymentSubmissionModel, CustomerModel]) {
+    vi.spyOn(model, 'exists').mockReturnValue({ session: vi.fn().mockResolvedValue(null) } as never);
+  }
+  vi.spyOn(SubscriptionModel, 'updateMany').mockResolvedValue({} as never);
+  const deletion = vi.spyOn(CustomerModel, 'deleteOne').mockResolvedValue({ deletedCount: 1 } as never);
+  const audit = vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
+
+  if (expected) {
+    await expect(permanentlyDeleteCustomer(String(id), auth)).rejects.toMatchObject({ code: expected });
+    expect(deletion).not.toHaveBeenCalled();
+  } else {
+    await permanentlyDeleteCustomer(String(id), auth);
+    expect(invoiceLookup).toHaveBeenCalledWith({ customerId: String(id), status: { $ne: 'VOID' } });
+    expect(deletion).toHaveBeenCalledWith({ _id: id }, { session });
+    if (hasReferral) {
+      expect(saveReferral).toHaveBeenCalledWith([
+        expect.objectContaining({ _id: id, referral, deletedAt: expect.any(Date) }),
+      ], { session });
+    } else expect(saveReferral).not.toHaveBeenCalled();
+    expect(audit).toHaveBeenCalledWith([expect.objectContaining({
+      action: 'CUSTOMER_PERMANENTLY_DELETED', entityId: id,
+    })], { session });
+  }
 });
 vi.mock('../src/modules/subscriptions/subscription.service.js', async (importOriginal) => {
   const actual =
@@ -527,6 +573,10 @@ describe('customer management service', () => {
       .set(headers);
     expect(response.status).toBe(403);
     expect(response.body.error.code).toBe('FORBIDDEN');
+    const unarchive = await request(app)
+      .post(`/api/v1/customers/${customerAccount.customerId}/unarchive`)
+      .set(headers);
+    expect(unarchive.status).toBe(403);
     expect(lookup).not.toHaveBeenCalled();
   });
 
@@ -604,6 +654,40 @@ describe('customer management service', () => {
     expect(lookup).toHaveBeenCalledWith({ customerNumber: 'VRK-000008', status: 'ACTIVE' });
     expect(login.status).toBe(401);
     expect(login.body.error.code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('restores an archived customer and existing login through the Admin unarchive endpoint', async () => {
+    const headers = await sessionHeaders(admin);
+    const session = mockTransaction();
+    const customer = new CustomerModel({
+      _id: customerAccount.customerId,
+      customerNumber: 'VRK-000008',
+      displayName: 'Sample customer',
+      userId: customerAccount.userId,
+      status: 'INACTIVE',
+      archivedAt: new Date(),
+    });
+    const save = vi.spyOn(customer, 'save').mockResolvedValue(customer);
+    vi.spyOn(CustomerModel, 'findById').mockResolvedValue(customer);
+    const restoreLogin = vi.spyOn(UserModel, 'updateOne').mockResolvedValue({ modifiedCount: 1 } as never);
+    const audit = vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
+    const url = `/api/v1/customers/${customer.id}/unarchive`;
+
+    expect((await request(app).post(url).set(headers)).status).toBe(204);
+    expect(customer.status).toBe('ACTIVE');
+    expect(customer.archivedAt).toBeUndefined();
+    expect(save).toHaveBeenCalledWith({ session });
+    expect(restoreLogin).toHaveBeenCalledWith(
+      { _id: customer.userId, role: 'CUSTOMER', status: 'SUSPENDED' },
+      { $set: { status: 'ACTIVE' } },
+      { session },
+    );
+    expect(audit).toHaveBeenCalledWith(
+      [expect.objectContaining({ action: 'CUSTOMER_UNARCHIVED', entityId: customer._id })],
+      { session },
+    );
+    expect((await request(app).post(url).set(headers)).status).toBe(204);
+    expect(audit).toHaveBeenCalledTimes(1);
   });
 
   it('blocks the ordinary status endpoint from reactivating a removed customer', async () => {

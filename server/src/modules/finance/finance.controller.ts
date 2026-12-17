@@ -10,7 +10,9 @@ import {
   decideRefund,
   getPaymentSubmissionProof,
   getInvoice,
+  getBillingOverview,
   getInvoiceSettlement,
+  getSubscriptionStatement,
   getPayment,
   getPaymentReceipt,
   issueInvoice,
@@ -61,10 +63,28 @@ async function pdfLogo() {
 }
 export const listInvoicesController: RequestHandler = async (req, res) =>
   res.json(json(await listInvoices(auth(req), req.query as never)));
+export const billingOverviewController: RequestHandler = async (req, res) =>
+  res.json(await getBillingOverview(auth(req)));
 export const createInvoiceController: RequestHandler = async (req, res) =>
   res.status(201).json({ invoice: json(await createInvoice(req.body, auth(req))) });
 export const getInvoiceController: RequestHandler = async (req, res) =>
   res.json({ invoice: json(await getInvoice(String(req.params.invoiceId), auth(req))) });
+export const getSubscriptionStatementController: RequestHandler = async (req, res) =>
+  res.json({ invoice: json(await getSubscriptionStatement(String(req.params.invoiceId), auth(req))) });
+export const subscriptionStatementPdfController: RequestHandler = async (req, res) => {
+  const statement = await getSubscriptionStatement(String(req.params.invoiceId), auth(req));
+  const business = statement.invoiceBusiness ?? invoiceBusiness;
+  const pdf = invoicePdf({
+    ...statement,
+    documentTitle: 'SUBSCRIPTION STATEMENT',
+    businessHeader: `GSTIN ${business.gstin}`,
+    notes: `${statement.pendingPeriods} pending subscription periods. Balance summary of the listed source records.`,
+  }, await pdfLogo());
+  res.type('application/pdf')
+    .set('Cache-Control', 'private, no-store')
+    .set('Content-Disposition', `attachment; filename="${statement.invoiceNumber}.pdf"`)
+    .send(pdf);
+};
 export const issueInvoiceController: RequestHandler = async (req, res) =>
   res.json({ invoice: json(await issueInvoice(String(req.params.invoiceId), auth(req))) });
 export const voidInvoiceController: RequestHandler = async (req, res) =>

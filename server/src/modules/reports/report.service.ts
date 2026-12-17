@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 import { AuthError } from '../auth/auth.errors.js';
 import type { AuthContext } from '../auth/auth.types.js';
-import { CustomerModel, EmployeeModel, referralRewardStatus } from '../identity/identity.model.js';
+import { CustomerModel, DeletedCustomerReferralModel, EmployeeModel, referralRewardStatus } from '../identity/identity.model.js';
 import { NotificationModel } from '../operations/operations.model.js';
 import { SubscriptionModel } from '../subscriptions/subscription.model.js';
 import { InvoiceModel, PaymentModel, RefundModel } from '../finance/finance.model.js';
@@ -531,21 +531,37 @@ async function referralReport(query: ReportQuery, auth: AuthContext) {
     filter.$or = ['customerNumber', 'referral.customerName', 'referral.referrerNumber', 'referral.referrerName']
       .map((field) => ({ [field]: search }));
   }
-  const [customers, total, companyCosts] = await Promise.all([
-    CustomerModel.find(filter)
-      .select('customerNumber referral')
-      .sort({ 'referral.appliedAt': -1, _id: -1 })
-      .skip((query.page - 1) * query.limit).limit(query.limit).lean(),
-    CustomerModel.countDocuments(filter),
-    CustomerModel.aggregate<{ totalPaise: string }>([
-      { $match: { ...filter, 'referral.installationWaived': true } },
-      { $group: { _id: null, total: { $sum: { $toDecimal: '$referral.sponsoredInstallationPaise' } } } },
-      { $project: { _id: 0, totalPaise: { $toString: '$total' } } },
-    ]),
+  const [result] = await CustomerModel.aggregate<{
+    customers: Array<Pick<InstanceType<typeof DeletedCustomerReferralModel>, '_id' | 'customerNumber' | 'referral'>
+      & { deletedAt?: Date }>;
+    count: Array<{ total: number }>;
+    companyCosts: Array<{ totalPaise: string }>;
+  }>([
+    { $match: filter },
+    { $project: { customerNumber: 1, referral: 1 } },
+    { $unionWith: {
+      coll: DeletedCustomerReferralModel.collection.name,
+      pipeline: [{ $match: filter }, { $project: { customerNumber: 1, referral: 1, deletedAt: 1 } }],
+    } },
+    { $facet: {
+      customers: [
+        { $sort: { 'referral.appliedAt': -1, _id: -1 } },
+        { $skip: (query.page - 1) * query.limit },
+        { $limit: query.limit },
+      ],
+      count: [{ $count: 'total' }],
+      companyCosts: [
+        { $match: { 'referral.installationWaived': true } },
+        { $group: { _id: null, total: { $sum: { $toDecimal: '$referral.sponsoredInstallationPaise' } } } },
+        { $project: { _id: 0, totalPaise: { $toString: '$total' } } },
+      ],
+    } },
   ]);
+  const customers = result?.customers ?? [];
+  const total = result?.count[0]?.total ?? 0;
   return {
-    ...paging(customers.flatMap(({ _id, customerNumber, referral }) => referral ? [{
-      id: String(_id),
+    ...paging(customers.flatMap(({ _id, customerNumber, referral, deletedAt }) => referral ? [{
+      ...(!deletedAt ? { id: String(_id) } : {}),
       referralAt: referral.appliedAt,
       referrerName: referral.referrerName,
       referrerId: referral.referrerNumber,
@@ -561,7 +577,7 @@ async function referralReport(query: ReportQuery, auth: AuthContext) {
         : referral.startsAt > new Date() ? 'SCHEDULED' : referral.endsAt <= new Date()
           ? (referral.complimentarySubscriptionId ? 'COMPLETED' : 'BILLING DUE') : 'COMPLIMENTARY',
     }] : []), total, query),
-    summary: { totalReferredCustomers: total, companyBorneInstallationPaise: companyCosts[0]?.totalPaise ?? '0' },
+    summary: { totalReferredCustomers: total, companyBorneInstallationPaise: result?.companyCosts[0]?.totalPaise ?? '0' },
   };
 }
 

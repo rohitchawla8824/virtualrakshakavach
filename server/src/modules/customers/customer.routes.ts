@@ -4,6 +4,8 @@ import { validateRequest } from '../../middleware/validate-request.js';
 import {
   activateExistingCustomerAccountController,
   archiveCustomerController,
+  unarchiveCustomerController,
+  permanentlyDeleteCustomerController,
   setCustomerStatusController,
   resetCustomerPasswordController,
   createCustomerController,
@@ -128,6 +130,20 @@ customerRouter.patch(
   requireCsrf,
   validateRequest({ params: customerIdParamsSchema, body: updateCustomerSchema }),
   updateCustomerController,
+);
+customerRouter.post(
+  '/:customerId/unarchive',
+  requireRole('ADMIN'),
+  requireCsrf,
+  validateRequest({ params: customerIdParamsSchema }),
+  unarchiveCustomerController,
+);
+customerRouter.delete(
+  '/:customerId/permanent',
+  requireRole('ADMIN'),
+  requireCsrf,
+  validateRequest({ params: customerIdParamsSchema }),
+  permanentlyDeleteCustomerController,
 );
 customerRouter.delete(
   '/:customerId',

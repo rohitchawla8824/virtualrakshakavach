@@ -112,6 +112,7 @@ const invoiceSchema = new Schema(
 );
 invoiceSchema.index({ invoiceNumber: 1 }, { unique: true, name: 'invoices_number_unique' });
 invoiceSchema.index({ customerId: 1, issuedAt: -1 }, { name: 'invoices_customer_issued' });
+invoiceSchema.index({ customerId: 1, status: 1, subscriptionId: 1 }, { name: 'invoices_customer_subscription_status' });
 invoiceSchema.index({ status: 1, dueAt: 1 }, { name: 'invoices_status_due' });
 invoiceSchema.index({ issuedAt: -1, status: 1 }, { name: 'invoices_issued_status' });
 invoiceSchema.index(
@@ -130,6 +131,17 @@ const invoiceCounterSchema = new Schema(
   },
   { timestamps: true, versionKey: false },
 );
+
+// A statement references issued charges. It does not post a charge to the ledger.
+const subscriptionStatementSchema = new Schema({
+  _id: { type: Schema.Types.ObjectId, required: true },
+  customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true, immutable: true },
+  invoiceIds: { type: [Schema.Types.ObjectId], required: true, immutable: true },
+  issuedAt: { type: Date, required: true, immutable: true },
+  createdAt: { type: Date, required: true, immutable: true },
+}, { versionKey: false });
+subscriptionStatementSchema.index({ customerId: 1, createdAt: -1, _id: -1 });
+export const SubscriptionStatementModel = model('SubscriptionStatement', subscriptionStatementSchema);
 
 const paymentBalanceSnapshotSchema = new Schema(
   {
@@ -153,6 +165,7 @@ const paymentBalanceSnapshotSchema = new Schema(
 );
 const paymentSchema = new Schema(
   {
+    subscriptionStatementId: { type: Schema.Types.ObjectId, ref: 'SubscriptionStatement', immutable: true },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
     amountPaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
     refundReservedPaise: {
@@ -199,6 +212,7 @@ paymentSchema.index(
 
 const paymentSubmissionSchema = new Schema(
   {
+    subscriptionStatementId: { type: Schema.Types.ObjectId, ref: 'SubscriptionStatement', immutable: true },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
     invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice', required: true },
     submittedByUserId: { type: Schema.Types.ObjectId, ref: 'User', required: true },

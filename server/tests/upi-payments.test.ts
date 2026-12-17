@@ -8,6 +8,7 @@ import {
   PaymentModel,
   PaymentSubmissionModel,
   RefundModel,
+  SubscriptionStatementModel,
 } from '../src/modules/finance/finance.model.js';
 import {
   createPaymentSubmission,
@@ -61,10 +62,12 @@ function aggregateQuery(value: unknown[]) {
 function leanQuery<T>(value: T) {
   const query = {
     select: vi.fn(),
+    sort: vi.fn(),
     session: vi.fn(),
     lean: vi.fn().mockResolvedValue(value),
   };
   query.select.mockReturnValue(query);
+  query.sort.mockReturnValue(query);
   query.session.mockReturnValue(query);
   return query;
 }
@@ -474,6 +477,89 @@ describe('UPI payment submissions', () => {
     );
     expect(createPayment).not.toHaveBeenCalled();
     expect(createAllocation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { amount: 500000, expected: [300000, 200000] },
+    { amount: 900000, expected: [300000, 300000, 300000] },
+  ])('submits and approves a consolidated balance for $amount paise using FIFO', async ({ amount, expected }) => {
+    const session = startTransaction();
+    const owner = new Types.ObjectId(customerId);
+    const statementId = new Types.ObjectId();
+    const sources = Array.from({ length: 3 }, (_, i) => ({
+      _id: new Types.ObjectId(), customerId: owner, invoiceNumber: `DUE-TEST-${i}`, totalPaise: 300000,
+      status: 'ISSUED', dueAt: new Date(2027, i, 1), serviceStartsAt: new Date(2027, i, 1),
+      save: vi.fn().mockResolvedValue(undefined),
+    }));
+    const statement = { _id: statementId, customerId: owner, invoiceIds: sources.map((invoice) => invoice._id),
+      issuedAt: new Date(), createdAt: new Date() };
+    const loadStatement = vi.spyOn(SubscriptionStatementModel, 'findOne').mockImplementation((filter) =>
+      leanQuery(filter && '$or' in filter ? null : statement) as never);
+    vi.spyOn(InvoiceModel, 'find').mockReturnValue(leanQuery([...sources].reverse()) as never);
+    vi.spyOn(InvoiceModel, 'findById').mockImplementation((id) =>
+      sessionQuery(sources.find((invoice) => invoice._id.equals(id as Types.ObjectId))) as never);
+    let allocationRows: Array<{ _id: Types.ObjectId; paise: number }> = [];
+    vi.spyOn(PaymentAllocationModel, 'aggregate').mockImplementation(() => aggregateQuery(allocationRows) as never);
+    vi.spyOn(RefundModel, 'aggregate').mockReturnValue(aggregateQuery([]) as never);
+    vi.spyOn(PaymentSubmissionModel, 'exists').mockReturnValue(sessionQuery(null) as never);
+    vi.spyOn(PaymentModel, 'exists').mockReturnValue(sessionQuery(null) as never);
+    vi.spyOn(UserModel, 'find').mockReturnValue(leanQuery([]) as never);
+    vi.spyOn(CustomerModel, 'findById').mockReturnValue(leanQuery({}) as never);
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
+    const pending = {
+      _id: new Types.ObjectId(submissionId), customerId: owner, invoiceId: sources[0]._id,
+      subscriptionStatementId: statementId, amountPaise: amount, transactionReference: 'UTR-STATEMENT',
+      referenceKey: 'UTR-STATEMENT', receivedAt: new Date(), status: 'PENDING_VERIFICATION',
+    };
+    const submitted = vi.spyOn(PaymentSubmissionModel, 'create')
+      .mockResolvedValue([{ ...pending, toObject: () => ({ ...pending }) }] as never);
+    const payment = vi.spyOn(PaymentModel, 'create').mockResolvedValue([{ _id: new Types.ObjectId() }] as never);
+    const allocate = vi.spyOn(PaymentAllocationModel, 'create').mockImplementation((entries) => {
+      allocationRows = (entries as unknown as { invoiceId: Types.ObjectId; amountPaise: number }[])
+        .map((entry) => ({ _id: entry.invoiceId, paise: entry.amountPaise }));
+      return Promise.resolve([]) as never;
+    });
+    const submission = await createPaymentSubmission({
+      invoiceId: `sub-${statementId}`, amountPaise: amount,
+      transactionReference: pending.transactionReference, receivedAt: pending.receivedAt.toISOString(),
+    }, undefined, customer);
+    expect(submission.status).toBe('PENDING_VERIFICATION');
+    expect(submitted).toHaveBeenCalledWith([expect.objectContaining({ subscriptionStatementId: statementId })], { session });
+    expect(loadStatement).toHaveBeenCalledWith({ _id: String(statementId), customerId });
+    expect(payment).not.toHaveBeenCalled();
+    expect(allocate).not.toHaveBeenCalled();
+
+    vi.spyOn(PaymentSubmissionModel, 'findOne').mockReturnValueOnce(sessionQuery(pending) as never)
+      .mockReturnValueOnce(sessionQuery(null) as never);
+    vi.spyOn(PaymentSubmissionModel, 'findOneAndUpdate').mockResolvedValue({
+      ...pending, status: 'APPROVED', save: vi.fn().mockResolvedValue(undefined), toObject: () => ({ ...pending }),
+    } as never);
+    await decidePaymentSubmission(submissionId, { approve: true, verifiedAmountPaise: amount, note: 'Bank verified' }, admin);
+    expect(allocationRows).toEqual(expected.map((paise, index) => ({ _id: sources[index]._id, paise })));
+    expect(payment).toHaveBeenCalledWith([expect.objectContaining({
+      subscriptionStatementId: statementId,
+      receiptBalanceSnapshots: expected.map((paise, index) => expect.objectContaining({
+        invoiceId: sources[index]._id, remainingOutstandingPaise: 300000 - paise,
+      })),
+    })], { session });
+    expect(sources.map((invoice) => invoice.totalPaise)).toEqual([300000, 300000, 300000]);
+    await expect(decidePaymentSubmission(submissionId, { approve: true, verifiedAmountPaise: amount, note: 'Retry' }, admin))
+      .rejects.toMatchObject({ code: 'PAYMENT_SUBMISSION_ALREADY_REVIEWED' });
+    expect(payment).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks a new submission from a superseded statement without creating a payment', async () => {
+    startTransaction();
+    const statement = { _id: new Types.ObjectId(), customerId: new Types.ObjectId(customerId),
+      invoiceIds: [new Types.ObjectId(invoiceId)], issuedAt: new Date(), createdAt: new Date() };
+    vi.spyOn(SubscriptionStatementModel, 'findOne').mockReturnValueOnce(leanQuery(statement) as never)
+      .mockReturnValueOnce(leanQuery({ _id: new Types.ObjectId() }) as never);
+    const submit = vi.spyOn(PaymentSubmissionModel, 'create');
+    await expect(createPaymentSubmission({
+      invoiceId: `sub-${statement._id}`, amountPaise: 10000, transactionReference: 'UTR-OLD-STMT',
+      receivedAt: new Date().toISOString(),
+    }, undefined, customer)).rejects.toMatchObject({ code: 'STATEMENT_SUPERSEDED' });
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it.each([

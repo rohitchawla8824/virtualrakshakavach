@@ -6,14 +6,16 @@ import type { AuthContext } from '../auth/auth.types.js';
 import {
   CustomerCounterModel,
   CustomerModel,
+  DeletedCustomerReferralModel,
   referralRewardStatus,
   EmployeeModel,
   AuthSessionModel,
   OneTimeTokenModel,
   UserModel,
 } from '../identity/identity.model.js';
-import { AuditLogModel } from '../operations/operations.model.js';
-import { InvoiceModel, PaymentAllocationModel, PaymentModel } from '../finance/finance.model.js';
+import { AuditLogModel, NotificationModel } from '../operations/operations.model.js';
+import { InvoiceModel, PaymentAllocationModel, PaymentModel, PaymentSubmissionModel } from '../finance/finance.model.js';
+import { listConsolidatedInvoices } from '../finance/finance.service.js';
 import { SubscriptionEventModel, SubscriptionModel } from '../subscriptions/subscription.model.js';
 import {
   assignInitialSubscription,
@@ -224,6 +226,7 @@ export async function listCustomers(
   requireEmployeePermission(auth, 'customers:read');
   const filter: Record<string, unknown> = {};
   if (query.status) filter.status = query.status;
+  if (query.status === 'ACTIVE') filter.archivedAt = null;
   if (auth.role === 'EMPLOYEE') {
     if (!auth.employeeId) throw forbidden();
     filter.assignedEmployeeIds = auth.employeeId;
@@ -317,12 +320,14 @@ export async function listCustomers(
 
 export async function getCustomer(customerId: string, auth: AuthContext) {
   const customer = await findAccessibleCustomer(customerId, auth);
-  const [financialSummary, isInstallationChargeBilled, rewards] = await Promise.all([
+  const rewardFilter = {
+    'referral.referrerId': customer._id, 'referral.rewardRecipient': 'REFERRER',
+  } as const;
+  const [financialSummary, isInstallationChargeBilled, rewards, deletedRewards] = await Promise.all([
     getFinancialSummary(customer._id.toString()),
     installationChargeBilled(String(customer._id)),
-    auth.role === 'EMPLOYEE' ? [] : CustomerModel.find({
-      'referral.referrerId': customer._id, 'referral.rewardRecipient': 'REFERRER',
-    }).select('customerNumber referral').sort({ 'referral.appliedAt': -1 }).lean(),
+    auth.role === 'EMPLOYEE' ? [] : CustomerModel.find(rewardFilter).select('customerNumber referral').lean(),
+    auth.role === 'EMPLOYEE' ? [] : DeletedCustomerReferralModel.find(rewardFilter).select('customerNumber referral deletedAt').lean(),
   ]);
   const currentSubscription = await SubscriptionModel.findOne({
     customerId: customer._id,
@@ -357,9 +362,12 @@ export async function getCustomer(customerId: string, auth: AuthContext) {
           ? { sponsoredInstallationPaise: customer.referral.sponsoredInstallationPaise }
           : {}),
       } : undefined,
-      referralRewards: rewards.flatMap(item => item.referral ? [{
+      referralRewards: [...rewards, ...deletedRewards].sort((left, right) =>
+        (right.referral?.appliedAt.getTime() ?? 0) - (left.referral?.appliedAt.getTime() ?? 0),
+      ).flatMap(item => item.referral ? [{
         ...(auth.role === 'ADMIN' ? {
-          customerId: String(item._id), customerNumber: item.customerNumber, customerName: item.referral.customerName,
+          ...(!('deletedAt' in item) ? { customerId: String(item._id) } : {}),
+          customerNumber: item.customerNumber, customerName: item.referral.customerName,
         } : {}),
         appliedAt: item.referral.appliedAt,
         startsAt: item.referral.startsAt,
@@ -471,7 +479,12 @@ async function createReferredCustomer(
           ...(emailPattern ? [{ email: emailPattern }, { 'referral.emailKey': email }] : []),
         ],
       }).session(session);
-      if (existing || (email && await UserModel.exists({ email }).session(session))) throw duplicateReferral();
+      if (existing || await DeletedCustomerReferralModel.exists({
+        $or: [
+          { 'referral.phoneKey': phoneKey },
+          ...(email ? [{ 'referral.emailKey': email }] : []),
+        ],
+      }).session(session) || (email && await UserModel.exists({ email }).session(session))) throw duplicateReferral();
       const user = passwordHash
         ? (await UserModel.create([{
             email, passwordHash, role: 'CUSTOMER', status: 'ACTIVE', mustChangePassword: false,
@@ -511,7 +524,7 @@ async function createReferredCustomer(
             customerNumber, referrerId: referrer._id, referrerNumber: referrer.customerNumber,
             rewardRecipient: 'REFERRER', valuePaise, sponsoredInstallationPaise: referral.sponsoredInstallationPaise,
           } },
-      ], { session });
+      ], { session, ordered: true });
       return { customerId: customerNumber, email, delivery: user ? 'STAFF_HANDOFF' as const : 'NONE' as const };
     });
   } catch (error) {
@@ -1001,6 +1014,79 @@ export async function archiveCustomer(customerId: string, auth: AuthContext) {
   });
 }
 
+export async function unarchiveCustomer(customerId: string, auth: AuthContext) {
+  if (auth.role !== 'ADMIN') throw forbidden();
+  await mongoose.connection.transaction(async (session) => {
+    const customer = await CustomerModel.findById(customerId, null, { session });
+    if (!customer) throw notFound();
+    if (!customer.archivedAt) return;
+
+    customer.archivedAt = undefined;
+    customer.status = 'ACTIVE';
+    await customer.save({ session });
+    if (customer.userId) {
+      await UserModel.updateOne(
+        { _id: customer.userId, role: 'CUSTOMER', status: 'SUSPENDED' },
+        { $set: { status: 'ACTIVE' } },
+        { session },
+      );
+    }
+    await AuditLogModel.create([{
+      actorUserId: auth.userId,
+      action: 'CUSTOMER_UNARCHIVED',
+      entityType: 'Customer',
+      entityId: customer._id,
+      metadata: { customerNumber: customer.customerNumber ?? null },
+    }], { session });
+  });
+}
+
+export async function permanentlyDeleteCustomer(customerId: string, auth: AuthContext) {
+  if (auth.role !== 'ADMIN') throw forbidden();
+  await mongoose.connection.transaction(async (session) => {
+    const customer = await CustomerModel.findById(customerId, '+referral.phoneKey +referral.emailKey +referral.appliedBy', { session });
+    if (!customer) throw notFound();
+    if (!customer.archivedAt || customer.status !== 'INACTIVE')
+      throw new AuthError(409, 'CUSTOMER_NOT_ARCHIVED', 'Archive this customer before permanently deleting the profile.');
+
+    if (await InvoiceModel.exists({ customerId, status: { $ne: 'VOID' } }).session(session))
+      throw new AuthError(409, 'CUSTOMER_HAS_INVOICES', 'Cancel unpaid invoices before permanently deleting this customer. Keep the profile archived if it has invoices with payment history.');
+    if (await PaymentModel.exists({ customerId }).session(session) ||
+        await PaymentSubmissionModel.exists({ customerId }).session(session))
+      throw new AuthError(409, 'CUSTOMER_HAS_PAYMENT_HISTORY', 'This customer has payment history. Keep the profile archived for accounting.');
+    if (customer.referral) {
+      if (customer.referral.rewardRecipient === 'REFERRER')
+        await lockReferrerSchedule(customer.referral.referrerId, session);
+      await DeletedCustomerReferralModel.create([{
+        _id: customer._id, customerNumber: customer.customerNumber,
+        referral: customer.referral, deletedAt: new Date(),
+      }], { session });
+    }
+
+    await SubscriptionModel.updateMany(
+      { customerId, status: { $in: ['ACTIVE', 'UPCOMING'] } },
+      { $set: { status: 'CANCELLED' }, $unset: { referralBillingPending: 1 } },
+      { session },
+    );
+    if (customer.userId) {
+      const user = await UserModel.deleteOne({ _id: customer.userId, role: 'CUSTOMER' }, { session });
+      if (user.deletedCount) {
+        await AuthSessionModel.deleteMany({ userId: customer.userId }, { session });
+        await OneTimeTokenModel.deleteMany({ userId: customer.userId }, { session });
+        await NotificationModel.deleteMany({ userId: customer.userId }, { session });
+      }
+    }
+    await CustomerModel.deleteOne({ _id: customer._id }, { session });
+    await AuditLogModel.create([{
+      actorUserId: auth.userId,
+      action: 'CUSTOMER_PERMANENTLY_DELETED',
+      entityType: 'Customer',
+      entityId: customer._id,
+      metadata: { customerNumber: customer.customerNumber ?? null },
+    }], { session });
+  });
+}
+
 export async function setCustomerStatus(
   customerId: string,
   status: 'ACTIVE' | 'INACTIVE',
@@ -1141,16 +1227,21 @@ export async function listCustomerRecords(
         .lean();
     loadCount = () => SubscriptionModel.countDocuments(filter);
   } else if (kind === 'invoices') {
-    loadItems = () =>
-      InvoiceModel.find(filter)
-        .select(
-          'invoiceNumber issuedAt dueAt lines totalPaise currency status taxConfigurationStatus createdAt updatedAt',
-        )
-        .sort({ createdAt: -1, _id: -1 })
-        .skip((query.page - 1) * query.limit)
-        .limit(query.limit)
-        .lean();
-    loadCount = () => InvoiceModel.countDocuments(filter);
+    const list = await listConsolidatedInvoices({
+      ...filter, ...(auth.role === 'CUSTOMER' ? { status: { $ne: 'DRAFT' } } : {}),
+    }, query, customerId);
+    const items = list.items.map((invoice) => ({
+      _id: invoice._id, invoiceNumber: invoice.invoiceNumber, issuedAt: invoice.issuedAt,
+      dueAt: invoice.dueAt, status: invoice.status, documentKind: invoice.documentKind,
+      totalPaise: invoice.totalPaise, paidPaise: invoice.paidPaise, outstandingPaise: invoice.outstandingPaise,
+      ...(invoice.documentKind === 'SUBSCRIPTION_STATEMENT'
+        ? { pendingMonths: invoice.pendingMonths, pendingPeriods: invoice.pendingPeriods } : {}),
+    }));
+    return { ...list, items, statement: list.statement ? {
+      _id: list.statement._id, invoiceNumber: list.statement.invoiceNumber, pendingMonths: list.statement.pendingMonths,
+      totalPaise: list.statement.totalPaise, paidPaise: list.statement.paidPaise,
+      outstandingPaise: list.statement.outstandingPaise, paymentStatus: list.statement.paymentStatus,
+    } : undefined };
   } else {
     loadItems = () =>
       PaymentModel.find(filter)

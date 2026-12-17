@@ -199,6 +199,16 @@ customerSchema.index({ primaryEmployeeId: 1 }, { name: 'customers_primary_employ
 export const UserModel = model('User', userSchema);
 export const EmployeeModel = model('Employee', employeeSchema);
 export const CustomerModel = model('Customer', customerSchema);
+const deletedCustomerReferralSchema = new Schema({
+  customerNumber: String,
+  referral: { type: referralSchema, required: true },
+  deletedAt: { type: Date, required: true },
+}, { versionKey: false });
+for (const [field, name] of referralIndexes)
+  deletedCustomerReferralSchema.index({ [field]: 1 }, { unique: true, sparse: true, name });
+deletedCustomerReferralSchema.index({ 'referral.appliedAt': -1 });
+deletedCustomerReferralSchema.index({ 'referral.referrerId': 1, 'referral.appliedAt': 1 });
+export const DeletedCustomerReferralModel = model('DeletedCustomerReferral', deletedCustomerReferralSchema);
 export const CustomerCounterModel = model('CustomerCounter', customerCounterSchema);
 export const EmployeeCounterModel = model('EmployeeCounter', employeeCounterSchema);
 export const AuthSessionModel = model('AuthSession', authSessionSchema);

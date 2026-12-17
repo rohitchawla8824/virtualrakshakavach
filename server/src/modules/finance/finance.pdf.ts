@@ -118,6 +118,7 @@ export function textPdf(lines: string[], logo?: Buffer) {
 
 type PaymentReceiptPdfData = {
   receiptNumber: string;
+  subscriptionStatementNumber?: string;
   customer: {
     customerNumber?: string;
     displayName: string;
@@ -346,6 +347,10 @@ export function paymentReceiptPdf(receipt: PaymentReceiptPdfData, logo?: Buffer)
   rightText(`Receipt no: ${receipt.receiptNumber}`, 557, y + 1, 8, true);
   y -= 18;
   text('Payment receipt - not a tax invoice', 38, y, 8, false, '0.38 0.38 0.41');
+  if (receipt.subscriptionStatementNumber) {
+    y -= 13;
+    text(`Subscription statement: ${receipt.subscriptionStatementNumber}`, 38, y, 8);
+  }
   y -= 20;
 
   const cardTop = y;

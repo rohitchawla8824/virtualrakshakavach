@@ -108,6 +108,16 @@ Relationships are initial schema definitions and indexes, not finalized business
 
 ## Financial and subscription invariants
 
+- Consolidated subscription statements reference existing issued balance records. Their stable
+  `SUB-` numbers identify the linked set of periods, and they do not post additional charges.
+  Source dates and tax snapshots are preserved. Balance and payment status follow successful
+  allocations and processed refunds. New unpaid periods produce a new statement reference while
+  existing statement references and receipts stay available. New payments use the latest
+  overlapping statement. Submissions already awaiting review retain their original source scope.
+- Approved statement payments are allocated to source periods in chronological order by default.
+  Administrators can specify the allocation at approval with a recorded reason. Payment, approval,
+  period allocations and receipt balance snapshots are saved in one transaction.
+
 - Referral onboarding transactionally saves the customer, unique referral identity, sponsored
   installation, and usual paid subscription. Each referral queues a separate complimentary month
   for the referrer. The subscription job processes pending rewards and resumes paid billing after

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Download, ExternalLink, Printer } from 'lucide-react';
-import { Badge, Button, ErrorState, Panel, Skeleton } from '@/components/ui/primitives';
+import { Badge, Button, Dialog, ErrorState, Panel, Skeleton } from '@/components/ui/primitives';
 import { BackButton } from '@/components/ui/back-button';
 import { useToasts } from '@/components/ui/use-toasts';
 import { getCurrentUser } from '@/features/auth/auth-api';
 import {
   fetchInvoice,
+  invoicePdfUrl,
   fetchPaymentSubmissions,
   issueInvoice,
   recordPayment,
@@ -73,6 +74,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
   const [hasPaid, setHasPaid] = useState(false);
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [qrAvailable, setQrAvailable] = useState(true);
+  const [cancellationChoice, setCancellationChoice] = useState<{ statementId: string; invoiceId: string }>();
   const user = useQuery({ queryKey: ['current-user'], queryFn: getCurrentUser });
   const invoiceQuery = useQuery({
     queryKey: ['invoice', invoiceId],
@@ -86,6 +88,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     refetchInterval: role === 'CUSTOMER' ? 30_000 : false,
   });
   const invoice = invoiceQuery.data?.invoice;
+  const isStatement = invoice?.documentKind === 'SUBSCRIPTION_STATEMENT';
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentTime(Date.now()), 30_000);
     return () => window.clearInterval(timer);
@@ -105,8 +108,13 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     await Promise.all([
       qc.invalidateQueries({ queryKey: ['invoice', invoiceId] }),
       qc.invalidateQueries({ queryKey: ['invoices'] }),
+      qc.invalidateQueries({ queryKey: ['customer-payment-invoices'] }),
+      qc.invalidateQueries({ queryKey: ['portal-invoices'] }),
       qc.invalidateQueries({ queryKey: ['payments'] }),
       qc.invalidateQueries({ queryKey: ['ledger'] }),
+      qc.invalidateQueries({ queryKey: ['billing-overview'] }),
+      qc.invalidateQueries({ queryKey: ['admin-dashboard'] }),
+      qc.invalidateQueries({ queryKey: ['customers'] }),
     ]);
   };
   const issueMutation = useMutation({
@@ -119,7 +127,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       show(error instanceof Error ? error.message : 'Could not issue invoice.', 'error'),
   });
   const voidMutation = useMutation({
-    mutationFn: (reason: string) => voidInvoice(invoiceId, reason),
+    mutationFn: ({ targetId, reason }: { targetId: string; reason: string }) => voidInvoice(targetId, reason),
     onSuccess: async () => {
       await refresh();
       show('Invoice cancelled and recorded in its audit history.', 'success');
@@ -127,6 +135,11 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     onError: (error) =>
       show(error instanceof Error ? error.message : 'Could not cancel invoice.', 'error'),
   });
+  function confirmCancellation(targetId: string, invoiceNumber: string) {
+    const reason = window.prompt(`Enter the reason for cancelling invoice ${invoiceNumber}:`)?.trim();
+    if (reason && reason.length >= 3) voidMutation.mutate({ targetId, reason });
+    else if (reason) show('Cancellation reason must be at least 3 characters.', 'error');
+  }
   const paymentMutation = useMutation({
     mutationFn: (amountPaise: number) =>
       recordPayment({
@@ -135,7 +148,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
         method: paymentMethod,
         status: 'SUCCEEDED',
         idempotencyKey: crypto.randomUUID(),
-        allocations: [{ invoiceId, amountPaise }],
+        ...(isStatement ? { subscriptionStatementId: invoice!.id } : { allocations: [{ invoiceId, amountPaise }] }),
       }),
     onSuccess: async () => {
       setPaymentAmount('');
@@ -161,6 +174,8 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['payment-submissions'] }),
         qc.invalidateQueries({ queryKey: ['invoice', invoiceId] }),
+        qc.invalidateQueries({ queryKey: ['customer-payment-invoices'] }),
+        qc.invalidateQueries({ queryKey: ['billing-overview'] }),
       ]);
     },
     onError: (error) =>
@@ -189,15 +204,35 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
         <ErrorState retry={() => void invoiceQuery.refetch()} error={invoiceQuery.error} />
       </main>
     );
+  const documentTitle = isStatement ? 'Subscription statement' : 'Invoice';
+  const statementPdf = invoicePdfUrl(invoiceId);
+  const LineItems = isStatement ? 'details' : 'div';
+  const cancellablePeriods = invoice.subscriptionPeriods?.filter(
+    (period) => period.paymentStatus === 'UNPAID' && period.outstandingPaise > 0,
+  ) ?? [];
+  const hasPaymentHistory = Boolean(invoice.paymentHistory?.length) || (invoice.paidPaise ?? 0) > 0;
+  const paymentReviewPending = invoice.paymentStatus === 'PENDING_VERIFICATION';
+  const canCancel = canManage && !paymentReviewPending && (isStatement
+    ? !invoice.supersededBy && cancellablePeriods.length > 0
+    : ['DRAFT', 'ISSUED', 'OVERDUE'].includes(invoice.status) && !hasPaymentHistory);
 
   return (
     <main className="invoice-detail-page space-y-5 p-4 sm:p-7">
       {view}
       <BackButton fallbackTo={backPath} />
+      {invoice.supersededBy && (
+        <Panel className="p-4 text-sm">
+          A newer statement includes these charges.{' '}
+          <Link className="font-semibold text-red-700 underline"
+            to={`${location.pathname.slice(0, location.pathname.lastIndexOf('/'))}/sub-${invoice.supersededBy}`}>
+            Open latest statement
+          </Link>
+        </Panel>
+      )}
       <header className="invoice-actions flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-bold uppercase tracking-[.2em] text-red-700">Invoice</p>
+            <p className="text-xs font-bold uppercase tracking-[.2em] text-red-700">{documentTitle}</p>
             <h1 className="text-xl font-bold [overflow-wrap:anywhere]">{invoice.invoiceNumber}</h1>
           </div>
           <Badge
@@ -215,44 +250,81 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           </Badge>
         </div>
         <div className="flex flex-wrap gap-2">
-          {role !== 'CUSTOMER' && !['DRAFT', 'VOID'].includes(invoice.status) && (
+          {(isStatement || (role !== 'CUSTOMER' && !['DRAFT', 'VOID'].includes(invoice.status))) && (
             <>
               {' '}
               <a
                 className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold"
-                href={`/api/v1/invoices/${invoice.id}/pdf`}
+                href={statementPdf}
                 download={`${invoice.invoiceNumber}.pdf`}
               >
-                <Download size={16} /> {invoice.documentKind === 'BALANCE' ? 'Download statement' : 'Download PDF'}
+                <Download size={16} /> {invoice.documentKind === 'BALANCE' || isStatement ? 'Download statement' : 'Download PDF'}
               </a>
-              <Button variant="secondary" onClick={() => printInvoice(`/api/v1/invoices/${invoice.id}/pdf?inline=1`, document.body)}>
+              {!isStatement && <Button variant="secondary" onClick={() => printInvoice(`${statementPdf}?inline=1`, document.body)}>
                 <Printer size={16} /> {invoice.documentKind === 'BALANCE' ? 'Print statement' : 'Print invoice'}
-              </Button>
+              </Button>}
             </>
           )}
-          {canManage && invoice.status === 'DRAFT' && (
+          {canManage && !isStatement && invoice.status === 'DRAFT' && (
             <Button disabled={issueMutation.isPending} onClick={() => issueMutation.mutate()}>
               {issueMutation.isPending ? 'Issuing…' : 'Issue invoice'}
             </Button>
           )}
-          {canManage && ['DRAFT', 'ISSUED', 'OVERDUE'].includes(invoice.status) && (
+          {canCancel && (
             <Button
               variant="danger"
               disabled={voidMutation.isPending}
               onClick={() => {
-                const reason = window
-                  .prompt('Enter the reason for cancelling this invoice:')
-                  ?.trim();
-                if (reason && reason.length >= 3) voidMutation.mutate(reason);
-                else if (reason)
-                  show('Cancellation reason must be at least 3 characters.', 'error');
+                if (!isStatement) confirmCancellation(invoice.id, invoice.invoiceNumber);
+                else if (cancellablePeriods.length === 1) {
+                  const [period] = cancellablePeriods;
+                  confirmCancellation(period.invoiceId, period.invoiceNumber);
+                } else setCancellationChoice({ statementId: invoiceId, invoiceId: '' });
               }}
             >
               Cancel invoice
             </Button>
           )}
+          {canManage && !isStatement && hasPaymentHistory && (
+            <p className="self-center text-sm text-slate-600">
+              Invoices with payment history cannot be cancelled. Use the refund workflow.
+            </p>
+          )}
+          {canManage && paymentReviewPending && (
+            <p className="self-center text-sm text-slate-600">
+              Resolve the pending payment before cancelling this invoice.
+            </p>
+          )}
         </div>
       </header>
+      <Dialog
+        open={canCancel && cancellationChoice?.statementId === invoiceId}
+        title="Choose an invoice to cancel"
+        confirmLabel="Continue"
+        onClose={() => setCancellationChoice(undefined)}
+        onConfirm={() => {
+          const period = cancellablePeriods.find((item) => item.invoiceId === cancellationChoice?.invoiceId);
+          if (!period) {
+            show('Choose the invoice you want to cancel.', 'error');
+            return;
+          }
+          setCancellationChoice(undefined);
+          confirmCancellation(period.invoiceId, period.invoiceNumber);
+        }}
+      >
+        <label className="block">
+          Period invoice
+          <select className="field mt-1 w-full rounded-lg border p-2" value={cancellationChoice?.invoiceId ?? ''}
+            onChange={(event) => setCancellationChoice({ statementId: invoiceId, invoiceId: event.target.value })}>
+            <option value="">Select an invoice</option>
+            {cancellablePeriods.map((period) => (
+              <option key={period.invoiceId} value={period.invoiceId}>
+                {period.invoiceNumber} · {period.startsAt ? day(period.startsAt) : period.planName}
+              </option>
+            ))}
+          </select>
+        </label>
+      </Dialog>
 
       <article className="invoice-sheet mx-auto max-w-5xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-10">
         <header className="invoice-brand flex flex-col gap-4 border-b-2 border-red-700 pb-5 sm:flex-row sm:items-center sm:justify-between sm:gap-5 print:flex-row print:items-center print:justify-between">
@@ -266,7 +338,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
             </div>
           </div>
           <div className="min-w-0 sm:text-right print:text-right">
-            <p className="text-2xl font-bold tracking-wide text-red-700 sm:text-3xl print:text-3xl">INVOICE</p>
+            <p className="text-2xl font-bold uppercase tracking-wide text-red-700 sm:text-3xl print:text-3xl">{documentTitle}</p>
             <p className="mt-1 text-sm font-semibold [overflow-wrap:anywhere]">{invoice.invoiceNumber}</p>
             {invoice.status === 'DRAFT' && (
               <p className="mt-1 text-xs font-bold uppercase text-red-700">Draft - Not issued</p>
@@ -277,10 +349,10 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
         <section className="invoice-meta grid gap-6 py-7 sm:grid-cols-2">
           <div>
             <p className="mb-2 text-xs font-bold uppercase tracking-widest text-red-700">
-              Invoice details
+              {documentTitle} details
             </p>
             <p className="text-sm">
-              <strong>Invoice date:</strong> {day(invoice.issuedAt)}
+              <strong>Issued:</strong> {day(invoice.issuedAt)}
             </p>
             <p className="mt-1 text-sm">
               <strong>Due date:</strong> {day(invoice.dueAt)}
@@ -313,7 +385,37 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           </div>
         </section>
 
-        <div className="invoice-table-wrap overflow-x-auto">
+        {invoice.subscriptionPeriods && (
+          <section aria-label="Subscription periods" className="mb-6">
+            <h3 className="mb-1 font-semibold">Subscription periods</h3>
+            <p className="mb-3 text-sm text-slate-600">
+              {invoice.pendingPeriods} pending {invoice.pendingPeriods === 1 ? 'period' : 'periods'} · {invoice.pendingMonths} pending {invoice.pendingMonths === 1 ? 'month' : 'months'}
+            </p>
+            <ul className="divide-y rounded-xl border border-slate-200">
+              {invoice.subscriptionPeriods.map((period) => (
+                <li key={period.invoiceId} className="grid gap-2 px-3 py-4 sm:grid-cols-2 sm:px-4">
+                  <div className="min-w-0">
+                    <p className="font-semibold">{period.startsAt && period.endsAt
+                      ? `${day(period.startsAt)} – ${day(period.endsAt)}` : period.invoiceNumber}</p>
+                    <p className="text-sm text-slate-600">{period.planName}{period.cameraCount
+                      ? ` · ${period.cameraCount} ${period.cameraCount === 1 ? 'camera' : 'cameras'}` : ''}</p>
+                    <p className="text-xs text-slate-500 [overflow-wrap:anywhere]">{period.invoiceNumber}</p>
+                  </div>
+                  <div className="text-sm sm:text-right">
+                    <p className="font-semibold">{money(period.totalPaise)}</p>
+                    <p>Paid {money(period.paidPaise)} · Due {money(period.outstandingPaise)}</p>
+                    <p className={period.outstandingPaise ? 'font-semibold text-red-700' : 'text-slate-600'}>
+                      {period.paymentStatus.replaceAll('_', ' ')}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <LineItems className={isStatement ? 'rounded-xl border border-slate-200' : undefined}>
+          {isStatement && <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Charge and tax details</summary>}
+          <div className="invoice-table-wrap overflow-x-auto">
           <table className="invoice-items w-full min-w-[760px] border-collapse text-left text-sm">
             <thead>
               <tr className="bg-[#111111] text-white">
@@ -352,7 +454,8 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
               ))}
             </tbody>
           </table>
-        </div>
+          </div>
+        </LineItems>
 
         <section className="invoice-summary ml-auto mt-7 w-full max-w-sm">
           <div className="flex justify-between border-b border-slate-200 py-2 text-sm">
@@ -436,14 +539,14 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       {role === 'CUSTOMER' &&
         invoice.status !== 'DRAFT' &&
         invoice.status !== 'VOID' &&
-        (invoice.outstandingPaise ?? 0) > 0 && (
+        !invoice.supersededBy && (invoice.outstandingPaise ?? 0) > 0 && (
           <div id="pay-now" className="scroll-mt-4">
             <Panel className="invoice-actions mx-auto max-w-5xl space-y-5 p-5 sm:p-7">
               <div>
                 <p className="text-xs font-bold uppercase tracking-widest text-red-700">
                   Pay by UPI
                 </p>
-                <h2 className="mt-1 text-xl font-bold">Invoice {invoice.invoiceNumber}</h2>
+                <h2 className="mt-1 text-xl font-bold [overflow-wrap:anywhere]">{documentTitle} {invoice.invoiceNumber}</h2>
               </div>
               <dl className="grid gap-3 rounded-xl bg-slate-50 p-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
                 <div>
@@ -647,7 +750,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
               {paymentSubmissions.data?.items.some((entry) => {
                 const entryInvoiceId =
                   typeof entry.invoiceId === 'string' ? entry.invoiceId : entry.invoiceId.id;
-                return entryInvoiceId === invoiceId;
+                return entryInvoiceId === invoiceId || (isStatement && entry.subscriptionStatementId === invoice.id);
               }) && (
                 <div className="space-y-2 border-t border-slate-200 pt-4">
                   <h3 className="font-semibold">UPI submission history</h3>
@@ -655,7 +758,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                     .filter((entry) => {
                       const entryInvoiceId =
                         typeof entry.invoiceId === 'string' ? entry.invoiceId : entry.invoiceId.id;
-                      return entryInvoiceId === invoiceId;
+                      return entryInvoiceId === invoiceId || (isStatement && entry.subscriptionStatementId === invoice.id);
                     })
                     .map((entry) => (
                       <div
@@ -707,7 +810,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       {canRecordPayment &&
         invoice.status !== 'DRAFT' &&
         invoice.status !== 'VOID' &&
-        (invoice.outstandingPaise ?? 0) > 0 && (
+        !invoice.supersededBy && (invoice.outstandingPaise ?? 0) > 0 && (
           <Panel className="invoice-actions mx-auto max-w-5xl space-y-4 p-5">
             <h2 className="font-semibold">Record a payment against this invoice</h2>
             <form
@@ -765,7 +868,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
             <table className="w-full min-w-[560px] text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
-                  {['Date', 'Method', 'Reference', 'Allocated amount', 'Status'].map((heading) => (
+                  {['Date', 'Method', 'Reference', ...(isStatement ? ['Subscription period'] : []), 'Allocated amount', 'Status'].map((heading) => (
                     <th key={heading} className="px-4 py-3">
                       {heading}
                     </th>
@@ -775,6 +878,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
               <tbody>
                 {invoice.paymentHistory.map((entry) => {
                   const payment = typeof entry.paymentId === 'string' ? undefined : entry.paymentId;
+                  const covered = invoice.subscriptionPeriods?.find((period) => period.invoiceId === entry.invoiceId);
                   return (
                     <tr className="border-t" key={entry.id}>
                       <td className="px-4 py-3">
@@ -782,8 +886,15 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                       </td>
                       <td className="px-4 py-3">{payment?.method ?? 'Payment'}</td>
                       <td className="px-4 py-3">{payment?.reference ?? '—'}</td>
+                      {isStatement && <td className="px-4 py-3">{covered?.startsAt && covered.endsAt
+                        ? `${day(covered.startsAt)} – ${day(covered.endsAt)}` : covered?.invoiceNumber ?? '—'}</td>}
                       <td className="px-4 py-3">{money(entry.amountPaise)}</td>
-                      <td className="px-4 py-3">{payment?.status ?? '—'}</td>
+                      <td className="px-4 py-3">
+                        {payment?.status ?? '—'}
+                        {isStatement && payment?.status === 'SUCCEEDED' && (
+                          <a className="block text-red-700 underline" href={`/api/v1/payments/${payment.id}/receipt.pdf`}>Receipt</a>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}

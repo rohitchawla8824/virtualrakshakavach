@@ -43,11 +43,28 @@ export type Invoice = {
   notes?: string;
   taxConfigurationStatus?: string;
   taxLabel?: string;
+  pendingPeriods?: number;
+  pendingMonths?: number;
+  supersededBy?: string;
+  subscriptionPeriods?: Array<{
+    invoiceId: string;
+    invoiceNumber: string;
+    startsAt?: string;
+    endsAt?: string;
+    planName: string;
+    cameraCount?: number;
+    durationMonths?: number;
+    totalPaise: number;
+    paidPaise: number;
+    outstandingPaise: number;
+    paymentStatus: string;
+  }>;
   paymentHistory?: Array<{
     id: string;
     amountPaise: number;
     createdAt: string;
     paymentId: Payment | string;
+    invoiceId?: string;
   }>;
 };
 export type Payment = {
@@ -64,6 +81,8 @@ export type PaymentSubmission = {
   id: string;
   customerId: string | { id: string; customerNumber?: string; displayName?: string };
   invoiceId: string | { id: string; invoiceNumber: string; totalPaise: number };
+  subscriptionStatementId?: string;
+  paymentId?: string;
   amountPaise: number;
   transactionReference: string;
   receivedAt: string;
@@ -77,14 +96,22 @@ export type InvoiceListResponse = {
   items: Invoice[];
   pagination: { page: number; limit: number; total: number; pages: number };
 };
+export const fetchBillingOverview = () => authenticatedApiRequest<{
+  outstandingPaise?: number;
+  pendingMonths?: number;
+  pendingPeriods?: number;
+  approvedPaymentPaise?: number;
+  approvedPaymentCount?: number;
+  pendingVerification?: number;
+}>('/invoices/overview');
 export const fetchInvoices = () =>
-  authenticatedApiRequest<InvoiceListResponse>('/invoices?limit=100');
+  authenticatedApiRequest<InvoiceListResponse>('/invoices?limit=100&view=consolidated');
 export async function fetchAllInvoices() {
-  const first = await authenticatedApiRequest<InvoiceListResponse>('/invoices?page=1&limit=100');
+  const first = await authenticatedApiRequest<InvoiceListResponse>('/invoices?page=1&limit=100&view=consolidated');
   const items = [...first.items];
   for (let page = 2; page <= first.pagination.pages; page += 1) {
     const next = await authenticatedApiRequest<InvoiceListResponse>(
-      `/invoices?page=${page}&limit=100`,
+      `/invoices?page=${page}&limit=100&view=consolidated`,
     );
     items.push(...next.items);
   }
@@ -92,8 +119,12 @@ export async function fetchAllInvoices() {
 }
 export const fetchFilteredInvoices = (params: URLSearchParams) =>
   authenticatedApiRequest<InvoiceListResponse>(`/invoices?${params.toString()}`);
+export const invoiceRouteId = (invoice: Invoice) =>
+  invoice.documentKind === 'SUBSCRIPTION_STATEMENT' ? `sub-${invoice.id}` : invoice.id;
+const invoicePath = (id: string) => id.startsWith('sub-') ? `/invoices/statements/${id.slice(4)}` : `/invoices/${id}`;
+export const invoicePdfUrl = (id: string) => `/api/v1${invoicePath(id)}/pdf`;
 export const fetchInvoice = (id: string) =>
-  authenticatedApiRequest<{ invoice: Invoice }>(`/invoices/${id}`);
+  authenticatedApiRequest<{ invoice: Invoice }>(invoicePath(id));
 export const issueInvoice = (id: string) =>
   authenticatedApiRequest<{ invoice: Invoice }>(`/invoices/${id}/issue`, {
     method: 'POST',
@@ -186,7 +217,8 @@ export const submitUpiPayment = (data: {
 };
 export const decidePaymentSubmission = (
   submissionId: string,
-  data: { approve: boolean; verifiedAmountPaise?: number; note: string },
+  data: { approve: boolean; verifiedAmountPaise?: number; note: string;
+    allocations?: Array<{ invoiceId: string; amountPaise: number }> },
 ) =>
   authenticatedApiRequest(`/payments/submissions/${submissionId}/decision`, {
     method: 'PATCH',

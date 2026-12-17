@@ -18,7 +18,7 @@ import {
   fetchOwnCustomer,
   fetchOwnEmployeeProfile,
 } from '@/features/customers/customer-api';
-import { fetchInvoices, fetchNotifications, fetchPayments } from '@/features/finance/finance-api';
+import { fetchBillingOverview, fetchInvoices, fetchNotifications, fetchPayments, invoiceRouteId } from '@/features/finance/finance-api';
 import { fetchSubscriptions } from '@/features/subscriptions/subscription-api';
 import { PasswordManagementPanel } from '@/features/auth/password-management-panel';
 import type { PortalRole } from './portal-layout';
@@ -80,6 +80,12 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
     role === 'CUSTOMER' || user.data?.permissions?.includes('subscriptions:read') === true;
   const canFinanceRead =
     role === 'CUSTOMER' || user.data?.permissions?.includes('finance:read') === true;
+  const canVerify = user.data?.permissions?.includes('payments:verify') === true;
+  const billing = useQuery({
+    queryKey: ['billing-overview'],
+    queryFn: fetchBillingOverview,
+    enabled: canFinanceRead || canVerify,
+  });
   const customers = useQuery({
     queryKey: ['portal-assigned-customers'],
     queryFn: () => fetchCustomers({ q: '', status: 'ACTIVE', page: 1, limit: 6 }),
@@ -116,12 +122,8 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
     payments.data?.items
       .filter((item) => item.status === 'SUCCEEDED')
       .reduce((sum, item) => sum + item.amountPaise, 0) ?? 0;
-  const unpaidInvoices =
-    invoices.data?.items.filter((item) => !['PAID', 'VOID', 'DRAFT'].includes(item.status)) ?? [];
-  const outstanding =
-    role === 'CUSTOMER'
-      ? (own.data?.financialSummary.outstandingPaise ?? 0)
-      : unpaidInvoices.reduce((sum, item) => sum + item.totalPaise, 0);
+  const statement = invoices.data?.items.find((invoice) => invoice.subscriptionPeriods);
+  const outstanding = billing.data?.outstandingPaise;
   const loading =
     user.isLoading ||
     (role === 'CUSTOMER' && own.isLoading) ||
@@ -141,6 +143,7 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
     void ownEmployee.refetch();
     void subscriptions.refetch();
     void invoices.refetch();
+    if (canFinanceRead || canVerify) void billing.refetch();
     void payments.refetch();
     void customers.refetch();
   };
@@ -286,10 +289,16 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
                 whileHover={{ y: -3 }}
                 transition={{ duration: 0.2 }}
               >
-                <Stat label="Open invoice totals" value={money(outstanding)} icon={CreditCard} />
+                <Stat label="Outstanding balance" value={outstanding === undefined ? '—' : money(outstanding)}
+                  note={`${billing.data?.pendingMonths ?? '—'} pending subscription months`} icon={CreditCard} />
               </motion.div>
             )}
           </motion.div>
+          {canVerify && (
+            <Link to="/employee/payment-verification">
+              <Stat label="Pending payment verifications" value={String(billing.data?.pendingVerification ?? '—')} icon={CreditCard} />
+            </Link>
+          )}
           {canCustomerRead && (
             <Panel className="overflow-hidden">
               <div className="flex items-center justify-between border-b border-slate-100 p-5">
@@ -375,9 +384,9 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Stat
               label="Outstanding balance"
-              value={money(outstanding)}
+              value={outstanding === undefined ? '—' : money(outstanding)}
               icon={Wallet}
-              note="Calculated from your account ledger"
+              note={`${billing.data?.pendingMonths ?? '—'} pending subscription months`}
             />
             <Stat
               label="Active subscriptions"
@@ -387,13 +396,17 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
             />
             <Stat label="Invoices" value={String(issued.data?.items.length ?? 0)} icon={FileText} />
             <Stat
-              label="Successful payments"
-              value={String(
-                payments.data?.items.filter((item) => item.status === 'SUCCEEDED').length ?? 0,
-              )}
+              label="Total approved payments"
+              value={billing.data?.approvedPaymentPaise === undefined ? '—' : money(billing.data.approvedPaymentPaise)}
               icon={CreditCard}
             />
           </div>
+          {statement && (
+            <Link to={`/portal/payments/dues/${invoiceRouteId(statement)}`}>
+              <Stat label="Subscription statement" value={money(statement.outstandingPaise ?? 0)}
+                note={statement.invoiceNumber} icon={FileText} />
+            </Link>
+          )}
           <Panel className="grid gap-4 p-5 sm:grid-cols-2">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">

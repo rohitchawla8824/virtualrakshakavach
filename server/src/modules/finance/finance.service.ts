@@ -10,11 +10,20 @@ import { enqueueForCustomer, enqueueForActiveAdmins } from '../operations/notifi
 import {
   calculateInvoiceLines,
   calculateOutstanding,
+  allocateFifo,
   canReserveAllocationRefund,
   invoicePaymentStatus,
   planPaymentAllocation,
 } from './finance.calculations.js';
 import { customerInvoiceTerms, invoiceBusiness } from './customer-invoice-terms.js';
+import {
+  buildSubscriptionStatement,
+  orderStatementSources,
+  statementId,
+  statementNumber,
+  sumPaise,
+  type StatementSource,
+} from './subscription-statement.js';
 import {
   InvoiceCounterModel,
   InvoiceModel,
@@ -22,6 +31,7 @@ import {
   PaymentModel,
   PaymentSubmissionModel,
   RefundModel,
+  SubscriptionStatementModel,
   TaxConfigurationModel,
 } from './finance.model.js';
 
@@ -179,7 +189,7 @@ async function nextInvoiceNumber(session: mongoose.ClientSession, period: string
   return `VRK-${period}-${String(counter!.value).padStart(6, '0')}`;
 }
 async function amountByInvoice(
-  customerId: string,
+  customerId: string | undefined,
   invoiceIds: Types.ObjectId[],
   session?: mongoose.ClientSession,
 ) {
@@ -190,7 +200,7 @@ async function amountByInvoice(
     { $unwind: '$payment' },
     {
       $match: {
-        'payment.customerId': new Types.ObjectId(customerId),
+        ...(customerId ? { 'payment.customerId': new Types.ObjectId(customerId) } : {}),
         'payment.status': 'SUCCEEDED',
       },
     },
@@ -637,28 +647,34 @@ export async function voidInvoice(invoiceId: string, reason: string, auth: AuthC
   permission(auth, 'invoices:create');
   if (!Types.ObjectId.isValid(invoiceId)) throw notFound();
   return inTransaction(async (session) => {
-    const invoice = await InvoiceModel.findById(invoiceId).session(session);
+    const invoice = await InvoiceModel.findById(invoiceId).select('+onlineReservedPaise').session(session);
     if (!invoice) throw notFound();
-    await accessibleCustomer(String(invoice.customerId), auth, 'invoices:create');
+    if (auth.role !== 'ADMIN')
+      await accessibleCustomer(String(invoice.customerId), auth, 'invoices:create');
     if (!['DRAFT', 'ISSUED', 'OVERDUE'].includes(invoice.status))
       throw new AuthError(409, 'INVOICE_NOT_CANCELLABLE', 'This invoice cannot be cancelled.');
-    if (
-      invoice.status !== 'DRAFT' &&
-      invoice.lines.some(
-        (line) => line.chargeType !== 'INSTALLATION_CHARGE' && !line.catalogueItemIdSnapshot,
-      )
-    )
-      throw new AuthError(
-        409,
-        'INVOICE_ITEMS_NOT_RESTORABLE',
-        'This invoice predates catalogue item references and cannot be cancelled safely.',
-      );
+    const subscriptionInvoice = invoice.subscriptionId && invoice.sourceKey?.startsWith('subscription:') &&
+      invoice.lines.length === 1 && await SubscriptionModel.exists({
+        _id: invoice.subscriptionId, customerId: invoice.customerId, invoiceId: invoice._id,
+      }).session(session);
+    if (invoice.status !== 'DRAFT' && !subscriptionInvoice &&
+      invoice.lines.some((line) => line.chargeType !== 'INSTALLATION_CHARGE' && !line.catalogueItemIdSnapshot))
+      throw new AuthError(409, 'INVOICE_ITEMS_NOT_RESTORABLE',
+        'This invoice predates catalogue item references and cannot be cancelled safely.');
     if (await PaymentAllocationModel.exists({ invoiceId: invoice._id }).session(session))
       throw new AuthError(
         409,
         'INVOICE_HAS_PAYMENTS',
         'An invoice with payment history cannot be cancelled; preserve its issued history and use the approved refund workflow.',
       );
+    const statementIds = subscriptionInvoice
+      ? await SubscriptionStatementModel.distinct('_id', { customerId: invoice.customerId, invoiceIds: invoice._id }).session(session)
+      : [];
+    if (invoice.onlineReservedPaise || await PaymentSubmissionModel.exists({
+      customerId: invoice.customerId, status: 'PENDING_VERIFICATION',
+      $or: [{ invoiceId: invoice._id }, { subscriptionStatementId: { $in: statementIds } }],
+    }).session(session))
+      throw new AuthError(409, 'INVOICE_PAYMENT_PENDING', 'Resolve the pending payment before cancelling this invoice.');
     if (invoice.status !== 'DRAFT') {
       for (const line of invoice.lines) {
         if (!line.catalogueItemIdSnapshot) continue;
@@ -691,9 +707,7 @@ export async function voidInvoice(invoiceId: string, reason: string, auth: AuthC
   });
 }
 
-export async function listInvoices(
-  auth: AuthContext,
-  args: {
+type InvoiceListArgs = {
     page: number;
     limit: number;
     customerId?: string;
@@ -702,10 +716,179 @@ export async function listInvoices(
     q?: string;
     from?: string;
     to?: string;
-  },
+    view?: 'consolidated';
+};
+
+const openInvoiceStatuses = ['ISSUED', 'OVERDUE', 'PARTIALLY_PAID'] as const;
+
+export async function getBillingOverview(auth: AuthContext) {
+  const finance = auth.role !== 'EMPLOYEE' || auth.permissions.includes('finance:read');
+  const verify = auth.role !== 'EMPLOYEE' || auth.permissions.includes('payments:verify');
+  if ((!finance && !verify) || (auth.role === 'CUSTOMER' && !auth.customerId)) throw denied();
+  let scope = {};
+  if (auth.role === 'CUSTOMER') scope = { customerId: new Types.ObjectId(auth.customerId!) };
+  if (auth.role === 'EMPLOYEE') {
+    if (!auth.employeeId) throw denied();
+    const assigned = await CustomerModel.find({ assignedEmployeeIds: auth.employeeId }).distinct('_id');
+    scope = { customerId: { $in: assigned } };
+  }
+  const open = finance
+    ? await InvoiceModel.find({ ...scope, status: { $in: openInvoiceStatuses } }).lean()
+    : [];
+  const [amounts, plans, payments, pendingVerification] = await Promise.all([
+    amountByInvoice(auth.customerId, open.map((invoice) => invoice._id)),
+    open.length ? plansForStatements(open) : new Map(),
+    finance ? PaymentModel.aggregate<{ _id: null; paise: number; count: number }>([
+      { $match: { ...scope, status: 'SUCCEEDED' } },
+      { $group: { _id: null, paise: { $sum: '$amountPaise' }, count: { $sum: 1 } } },
+    ]) : [],
+    verify ? PaymentSubmissionModel.countDocuments({ ...scope, status: 'PENDING_VERIFICATION' }) : undefined,
+  ]);
+  let pendingMonths = 0;
+  let pendingPeriods = 0;
+  const outstandingPaise = sumPaise(open.map((invoice) => {
+    const outstanding = calculateOutstanding(invoice.totalPaise, [amounts.get(String(invoice._id)) ?? 0]);
+    if (outstanding > 0 && invoice.subscriptionId) {
+      pendingMonths += plans.get(String(invoice.subscriptionId))?.durationMonths ?? 0;
+      pendingPeriods++;
+    }
+    return outstanding;
+  }));
+  return {
+    ...(finance ? { outstandingPaise, pendingMonths, pendingPeriods,
+      approvedPaymentPaise: payments[0]?.paise ?? 0, approvedPaymentCount: payments[0]?.count ?? 0 } : {}),
+    pendingVerification,
+  };
+}
+
+async function plansForStatements(sources: StatementSource[]) {
+  const plans = await SubscriptionModel.find({
+    _id: { $in: sources.flatMap((source) => source.subscriptionId ? [source.subscriptionId] : []) },
+  }).select('cameraCount durationMonths').lean();
+  return new Map(plans.map((plan) => [String(plan._id), plan]));
+}
+
+async function statementSources(statement: { customerId: Types.ObjectId; invoiceIds: Types.ObjectId[] }, session?: mongoose.ClientSession) {
+  return InvoiceModel.find({
+    _id: { $in: statement.invoiceIds },
+    customerId: statement.customerId,
+    status: { $ne: 'DRAFT' },
+  }).session(session ?? null).lean();
+}
+
+function newerOverlappingStatement(
+  statement: { _id: Types.ObjectId; customerId: Types.ObjectId; createdAt: Date; issuedAt: Date; invoiceIds: Types.ObjectId[] },
+  session?: mongoose.ClientSession,
 ) {
+  return SubscriptionStatementModel.findOne({
+    customerId: statement.customerId,
+    invoiceIds: { $in: statement.invoiceIds },
+    _id: { $ne: statement._id },
+    $or: [
+      { issuedAt: { $gt: statement.issuedAt } },
+      { issuedAt: statement.issuedAt, createdAt: { $gt: statement.createdAt } },
+    ],
+  }).select('_id').sort({ issuedAt: -1, createdAt: -1 }).session(session ?? null).lean();
+}
+
+async function ensureCurrentStatement(statement: Parameters<typeof newerOverlappingStatement>[0], session: mongoose.ClientSession) {
+  if (await newerOverlappingStatement(statement, session))
+    throw new AuthError(409, 'STATEMENT_SUPERSEDED', 'Open the latest subscription statement before recording a new payment.');
+}
+
+export async function getSubscriptionStatement(id: string, auth: AuthContext) {
+  const statement = await SubscriptionStatementModel.findById(id).lean();
+  if (!statement) throw notFound();
+  await accessibleCustomer(String(statement.customerId), auth,
+    auth.role === 'EMPLOYEE' && !auth.permissions.includes('finance:read') ? 'invoices:create' : false, true);
+  const sources = await statementSources(statement);
+  if (!sources.length) throw notFound();
+  const [amounts, plans, paymentHistory, pending, newer] = await Promise.all([
+    amountByInvoice(String(statement.customerId), statement.invoiceIds),
+    plansForStatements(sources),
+    PaymentAllocationModel.find({ invoiceId: { $in: statement.invoiceIds } })
+      .populate<{ paymentId: { method: string; status: string } | null }>({
+        path: 'paymentId', select: 'amountPaise method status reference receivedAt createdAt',
+      }).sort({ createdAt: 1 }).lean(),
+    PaymentSubmissionModel.exists({
+      customerId: statement.customerId, status: 'PENDING_VERIFICATION',
+      $or: [{ subscriptionStatementId: statement._id }, { invoiceId: { $in: statement.invoiceIds } }],
+    }),
+    newerOverlappingStatement(statement),
+  ]);
+  const summary = buildSubscriptionStatement(statement, sources, amounts, plans);
+  return {
+    ...summary,
+    paymentHistory,
+    ...(newer ? { supersededBy: newer._id } : {}),
+    paymentStatus: summary.status === 'VOID' ? 'VOID' :
+      invoicePaymentStatus(summary.paidPaise, summary.outstandingPaise, Boolean(pending)),
+    ...(auth.role === 'CUSTOMER' && summary.outstandingPaise > 0
+      ? { upiPaymentLink: customerUpiPaymentLink(summary.invoiceNumber, summary.outstandingPaise) }
+      : {}),
+  };
+}
+
+async function listSubscriptionStatements(customerScope: unknown) {
+  const customerId = typeof customerScope === 'string' ? new Types.ObjectId(customerScope) : customerScope;
+  const open = await InvoiceModel.find({
+    ...(customerId ? { customerId } : {}),
+    subscriptionId: { $type: 'objectId' },
+    status: { $in: openInvoiceStatuses },
+  }).lean();
+  if (!open.length) return [];
+  const byCustomer = new Map<string, typeof open>();
+  for (const invoice of open) {
+    const key = String(invoice.customerId);
+    if (!byCustomer.has(key)) byCustomer.set(key, []);
+    byCustomer.get(key)!.push(invoice);
+  }
+  const previous = await SubscriptionStatementModel.aggregate<{
+    _id: Types.ObjectId; invoiceIds: Types.ObjectId[];
+  }>([
+    { $match: { customerId: { $in: [...byCustomer.keys()].map((id) => new Types.ObjectId(id)) },
+      invoiceIds: { $in: open.map((invoice) => invoice._id) } } },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $group: { _id: '$customerId', invoiceIds: { $first: '$invoiceIds' } } },
+  ]);
+  const openIds = new Set(open.map((invoice) => String(invoice._id)));
+  const carry = previous.flatMap(({ invoiceIds }) =>
+    invoiceIds.some((id) => openIds.has(String(id))) ? invoiceIds.filter((id) => !openIds.has(String(id))) : [],
+  );
+  if (carry.length) {
+    const paid = await InvoiceModel.find({ _id: { $in: carry }, status: 'PAID' }).lean();
+    for (const invoice of paid) byCustomer.get(String(invoice.customerId))?.push(invoice);
+  }
+  const sources = [...byCustomer.values()].flat();
+  const [amounts, plans] = await Promise.all([
+    amountByInvoice(undefined, sources.map((invoice) => invoice._id)),
+    plansForStatements(sources),
+  ]);
+  const statements = [...byCustomer.values()].map((invoices) => {
+    const customerId = invoices[0].customerId;
+    const invoiceIds = invoices.map((invoice) => invoice._id);
+    const issuedAt = invoices.reduce((latest, invoice) => invoice.issuedAt > latest ? invoice.issuedAt : latest, invoices[0].issuedAt);
+    const record = { _id: statementId(customerId, invoiceIds), customerId, invoiceIds, issuedAt, createdAt: new Date() };
+    return { record, statement: buildSubscriptionStatement(record, invoices, amounts, plans) };
+  }).filter(({ statement }) => statement.outstandingPaise > 0);
+  if (statements.length) {
+    try {
+      await SubscriptionStatementModel.bulkWrite(statements.map(({ record }) => ({
+        updateOne: { filter: { _id: record._id }, update: { $setOnInsert: record }, upsert: true },
+      })), { ordered: false });
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+      const count = await SubscriptionStatementModel.countDocuments({ _id: { $in: statements.map(({ record }) => record._id) } });
+      if (count !== statements.length) throw error;
+    }
+  }
+  return statements.map(({ statement }) => statement);
+}
+
+export async function listInvoices(auth: AuthContext, args: InvoiceListArgs) {
   const filter: Record<string, unknown> = {};
   if (auth.role === 'CUSTOMER') {
+    if (!auth.customerId) throw denied();
     filter.customerId = auth.customerId;
     if (args.status === 'DRAFT')
       return {
@@ -727,6 +910,7 @@ export async function listInvoices(
       filter.customerId = args.customerId;
     }
     if (auth.role === 'EMPLOYEE') {
+      if (!auth.employeeId) throw denied();
       const customers = await CustomerModel.find({ assignedEmployeeIds: auth.employeeId }).distinct(
         '_id',
       );
@@ -756,6 +940,7 @@ export async function listInvoices(
       { customerId: { $in: customerMatches } },
     ];
   }
+  if (args.view === 'consolidated') return listConsolidatedInvoices(filter, args, auth.customerId);
   const [items, total] = await Promise.all([
     InvoiceModel.find(filter)
       .sort({ issuedAt: -1 })
@@ -787,6 +972,47 @@ export async function listInvoices(
   };
 }
 
+// The caller supplies a filter that has already been limited to authorized customers.
+export async function listConsolidatedInvoices(filter: Record<string, unknown>, args: InvoiceListArgs, owner?: string) {
+  const openStatements = args.paymentStatus === 'PAID' || (args.status && !openInvoiceStatuses.some((status) => status === args.status))
+    ? [] : await listSubscriptionStatements(filter.customerId);
+  const statements = openStatements.filter((statement) => {
+    if (args.status && args.status !== statement.status) return false;
+    if (args.paymentStatus && args.paymentStatus !== statement.paymentStatus) return false;
+    if (args.from && statement.issuedAt < new Date(args.from)) return false;
+    if (args.to && statement.issuedAt > new Date(args.to)) return false;
+    const query = args.q?.toLowerCase();
+    return !query || [
+      statement.invoiceNumber, statement.customerSnapshot?.customerNumber, statement.customerSnapshot?.displayName,
+      ...statement.subscriptionPeriods.map((period) => period.invoiceNumber),
+    ].some((value) => value?.toLowerCase().includes(query));
+  });
+  const ordinaryFilter: Record<string, unknown> = {
+    ...filter, $nor: [{ subscriptionId: { $type: 'objectId' }, status: { $in: openInvoiceStatuses } }],
+  };
+  const end = args.page * args.limit;
+  const [ordinary, count] = await Promise.all([
+    InvoiceModel.find(ordinaryFilter).sort({ issuedAt: -1, _id: -1 }).limit(end).lean(),
+    InvoiceModel.countDocuments(ordinaryFilter),
+  ]);
+  const total = count + statements.length;
+  const items = [...ordinary, ...statements]
+    .sort((a, b) => +b.issuedAt - +a.issuedAt || String(b._id).localeCompare(String(a._id)))
+    .slice(end - args.limit, end);
+  const ordinaryItems = items.filter((invoice) => invoice.documentKind !== 'SUBSCRIPTION_STATEMENT');
+  const amounts = await amountByInvoice(owner, ordinaryItems.map((invoice) => invoice._id));
+  return {
+    ...(owner ? { statement: statements[0] } : {}),
+    items: items.map((invoice) => {
+      if (invoice.documentKind === 'SUBSCRIPTION_STATEMENT') return invoice;
+      const paidPaise = Math.max(0, amounts.get(String(invoice._id)) ?? 0);
+      const outstandingPaise = calculateOutstanding(invoice.totalPaise, [paidPaise]);
+      return { ...invoice, paidPaise, outstandingPaise, paymentStatus: invoicePaymentStatus(paidPaise, outstandingPaise) };
+    }),
+    pagination: { page: args.page, limit: args.limit, total, pages: Math.ceil(total / args.limit) },
+  };
+}
+
 export async function recordPayment(
   input: {
     customerId: string;
@@ -797,12 +1023,14 @@ export async function recordPayment(
     reference?: string;
     receivedAt?: string;
     allocations?: Array<{ invoiceId: string; amountPaise: number }>;
+    subscriptionStatementId?: string;
   },
   auth: AuthContext,
 ) {
   if (auth.role === 'CUSTOMER') throw denied();
   permission(auth, 'payments:record');
   await accessibleCustomer(input.customerId, auth, 'payments:record');
+  if (input.subscriptionStatementId && input.allocations && auth.role !== 'ADMIN') throw denied();
   const print = paymentFingerprint({
     ...input,
     allocations: [...(input.allocations ?? [])].sort((a, b) =>
@@ -823,12 +1051,19 @@ export async function recordPayment(
   }
   try {
     return await inTransaction(async (session) => {
+      const statement = input.subscriptionStatementId
+        ? await SubscriptionStatementModel.findOne({ _id: input.subscriptionStatementId, customerId: input.customerId }).session(session).lean()
+        : null;
+      if (input.subscriptionStatementId && !statement) throw notFound();
+      if (statement) await ensureCurrentStatement(statement, session);
       const invoices = await InvoiceModel.find({
         customerId: input.customerId,
         status: { $nin: ['DRAFT', 'VOID', 'PAID'] },
+        ...(statement ? { _id: { $in: statement.invoiceIds } } : {}),
       })
         .sort({ issuedAt: 1, _id: 1 })
         .session(session);
+      if (statement) orderStatementSources(invoices);
       const map = await amountByInvoice(
         input.customerId,
         invoices.map((i) => i._id),
@@ -844,12 +1079,15 @@ export async function recordPayment(
       const invoiceById = new Map(invoices.map((invoice) => [String(invoice._id), invoice]));
       let allocations: Array<{ invoiceId: string; amountPaise: number }>;
       try {
-        allocations = planPaymentAllocation(
+        const plan = planPaymentAllocation(
           input.status,
           input.amountPaise,
           outstanding,
           input.allocations,
-        ).allocations;
+        );
+        if (statement && input.status === 'SUCCEEDED' && plan.advancePaise > 0)
+          throw new RangeError('Apply the full amount within the remaining statement balance.');
+        allocations = plan.allocations;
       } catch (error) {
         throw new AuthError(
           409,
@@ -900,6 +1138,7 @@ export async function recordPayment(
                 : undefined,
             createdByUserId: auth.userId,
             receiptBalanceSnapshots,
+            ...(statement ? { subscriptionStatementId: statement._id } : {}),
           },
         ],
         { session },
@@ -924,7 +1163,8 @@ export async function recordPayment(
             action: input.status === 'SUCCEEDED' ? 'PAYMENT_RECORDED' : 'PAYMENT_FAILED_RECORDED',
             entityType: 'Payment',
             entityId: created[0]._id,
-            metadata: { amountPaise: input.amountPaise, method: input.method },
+            metadata: { amountPaise: input.amountPaise, method: input.method,
+              ...(statement ? { subscriptionStatementId: statement._id, allocations } : {}) },
           },
         ],
         { session },
@@ -974,7 +1214,9 @@ export async function createPaymentSubmission(
   auth: AuthContext,
 ) {
   if (auth.role !== 'CUSTOMER' || !auth.customerId) throw denied();
-  if (!Types.ObjectId.isValid(input.invoiceId)) throw notFound();
+  const isStatement = input.invoiceId.toLowerCase().startsWith('sub-');
+  const recordId = isStatement ? input.invoiceId.slice(4) : input.invoiceId;
+  if (!Types.ObjectId.isValid(recordId)) throw notFound();
   const receivedAt = new Date(input.receivedAt);
   if (!Number.isFinite(receivedAt.getTime()) || receivedAt.getTime() > Date.now() + 5 * 60_000)
     throw new AuthError(400, 'INVALID_PAYMENT_DATE', 'Enter a valid payment date.');
@@ -989,23 +1231,31 @@ export async function createPaymentSubmission(
   const normalizedReference = referenceKey(transactionReference);
   try {
     return await inTransaction(async (session) => {
-      const invoiceId = new Types.ObjectId(input.invoiceId);
-      const invoice = await InvoiceModel.findOne({
-        _id: invoiceId,
-        customerId: auth.customerId,
-        status: { $nin: ['DRAFT', 'VOID'] },
+      const statement = isStatement
+        ? await SubscriptionStatementModel.findOne({ _id: recordId, customerId: auth.customerId }).session(session).lean()
+        : null;
+      if (isStatement && !statement) throw notFound();
+      if (statement) await ensureCurrentStatement(statement, session);
+      const invoice = statement ? null : await InvoiceModel.findOne({
+        _id: recordId, customerId: auth.customerId, status: { $nin: ['DRAFT', 'VOID'] },
       }).session(session);
-      if (!invoice) throw notFound();
-      const amounts = await amountByInvoice(auth.customerId!, [invoiceId], session);
-      const outstanding = calculateOutstanding(invoice.totalPaise, [
-        amounts.get(String(invoiceId)) ?? 0,
-      ]);
+      const sources = statement
+        ? orderStatementSources((await statementSources(statement, session)).filter((entry) => entry.status !== 'VOID'))
+        : invoice ? [invoice] : [];
+      if (!sources.length) throw notFound();
+      const amounts = await amountByInvoice(auth.customerId!, sources.map((source) => source._id), session);
+      const balances = sources.map((source) => ({
+        id: source._id,
+        due: calculateOutstanding(source.totalPaise, [amounts.get(String(source._id)) ?? 0]),
+      }));
+      const outstanding = sumPaise(balances.map((entry) => entry.due));
       if (outstanding < 1 || input.amountPaise > outstanding)
         throw new AuthError(
           409,
           'PAYMENT_EXCEEDS_BALANCE',
           'Submitted amount cannot exceed the current invoice balance.',
         );
+      const invoiceId = balances.find((entry) => entry.due > 0)!.id;
       const escapedReference = normalizedReference.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const existing = await Promise.all([
         PaymentSubmissionModel.exists({ referenceKey: normalizedReference }).session(session),
@@ -1026,6 +1276,7 @@ export async function createPaymentSubmission(
           {
             customerId: auth.customerId,
             invoiceId,
+            ...(statement ? { subscriptionStatementId: statement._id } : {}),
             submittedByUserId: auth.userId,
             amountPaise: input.amountPaise,
             transactionReference,
@@ -1046,6 +1297,7 @@ export async function createPaymentSubmission(
             entityId: submission._id,
             metadata: {
               invoiceId,
+              ...(statement ? { subscriptionStatementId: statement._id } : {}),
               amountPaise: input.amountPaise,
               proofProvided: Boolean(proof),
             },
@@ -1055,7 +1307,7 @@ export async function createPaymentSubmission(
       );
       await enqueueForActiveAdmins({
         type: 'UPI_PAYMENT_PENDING_VERIFICATION',
-        message: `A UPI payment submission for invoice ${invoice.invoiceNumber} needs verification.`,
+        message: `A UPI payment submission for ${statement ? statementNumber(statement._id) : invoice!.invoiceNumber} needs verification.`,
         entityType: 'PaymentSubmission',
         entityId: submission._id,
         deduplicationKey: `upi-payment-submitted:${submission._id}`,
@@ -1107,11 +1359,13 @@ export async function listPaymentSubmissions(
 
 export async function decidePaymentSubmission(
   submissionId: string,
-  input: { approve: boolean; verifiedAmountPaise?: number; note: string },
+  input: { approve: boolean; verifiedAmountPaise?: number; note: string;
+    allocations?: Array<{ invoiceId: string; amountPaise: number }> },
   auth: AuthContext,
 ) {
   if (auth.role === 'CUSTOMER') throw denied();
   permission(auth, 'payments:verify');
+  if (input.allocations && auth.role !== 'ADMIN') throw denied();
   if (!Types.ObjectId.isValid(submissionId)) throw notFound();
   try {
     return await inTransaction(async (session) => {
@@ -1167,31 +1421,51 @@ export async function decidePaymentSubmission(
             'VERIFIED_AMOUNT_EXCEEDS_SUBMITTED',
             'Verified amount cannot exceed the amount submitted by the customer.',
           );
-        const invoice = await InvoiceModel.findOne({
+        const statement = pending.subscriptionStatementId
+          ? await SubscriptionStatementModel.findOne({
+              _id: pending.subscriptionStatementId, customerId: pending.customerId,
+            }).session(session).lean()
+          : null;
+        if (pending.subscriptionStatementId && !statement) throw notFound();
+        if (input.allocations && !statement)
+          throw new AuthError(400, 'INVALID_ALLOCATION', 'Custom allocation requires a subscription statement.');
+        const invoice = statement ? null : await InvoiceModel.findOne({
           _id: pending.invoiceId,
           customerId: pending.customerId,
           status: { $nin: ['DRAFT', 'VOID'] },
         }).session(session);
-        if (!invoice) throw notFound();
-        const amounts = await amountByInvoice(String(pending.customerId), [invoice._id], session);
-        const outstanding = calculateOutstanding(invoice.totalPaise, [
-          amounts.get(String(invoice._id)) ?? 0,
-        ]);
-        if (verifiedAmountPaise! > outstanding)
+        const sources = statement
+          ? orderStatementSources((await statementSources(statement, session)).filter((entry) => entry.status !== 'VOID'))
+          : invoice ? [invoice] : [];
+        if (!sources.length) throw notFound();
+        const amounts = await amountByInvoice(String(pending.customerId), sources.map((source) => source._id), session);
+        const balances = sources.map((source) => ({
+          invoiceId: String(source._id),
+          outstandingPaise: calculateOutstanding(source.totalPaise, [amounts.get(String(source._id)) ?? 0]),
+        }));
+        if (verifiedAmountPaise! > sumPaise(balances.map((entry) => entry.outstandingPaise)))
           throw new AuthError(
             409,
             'PAYMENT_EXCEEDS_BALANCE',
             'Verified amount cannot exceed the current invoice balance.',
           );
-        receiptBalanceSnapshots = [
-          {
-            invoiceId: invoice._id,
-            invoiceNumber: invoice.invoiceNumber,
-            totalPayablePaise: invoice.totalPaise,
-            previousOutstandingPaise: outstanding,
-            remainingOutstandingPaise: outstanding - verifiedAmountPaise!,
-          },
-        ];
+        let plan;
+        try {
+          plan = input.allocations
+            ? planPaymentAllocation('SUCCEEDED', verifiedAmountPaise!, balances, input.allocations)
+            : allocateFifo(verifiedAmountPaise!, balances);
+          if (plan.advancePaise) throw new RangeError('Allocate the full verified amount.');
+        } catch (error) {
+          throw new AuthError(409, 'INVALID_ALLOCATION', error instanceof Error ? error.message : 'Invalid allocation.');
+        }
+        const byId = new Map(sources.map((source) => [String(source._id), source]));
+        const dueById = new Map(balances.map((entry) => [entry.invoiceId, entry.outstandingPaise]));
+        receiptBalanceSnapshots = plan.allocations.map((allocation) => {
+          const source = byId.get(allocation.invoiceId)!;
+          const due = dueById.get(allocation.invoiceId)!;
+          return { invoiceId: source._id, invoiceNumber: source.invoiceNumber, totalPayablePaise: source.totalPaise,
+            previousOutstandingPaise: due, remainingOutstandingPaise: due - allocation.amountPaise };
+        });
       }
 
       const status = input.approve ? 'APPROVED' : 'REJECTED';
@@ -1230,6 +1504,7 @@ export async function decidePaymentSubmission(
               reference: pending.transactionReference,
               referenceKey: pending.referenceKey,
               submissionId: pending._id,
+              ...(pending.subscriptionStatementId ? { subscriptionStatementId: pending.subscriptionStatementId } : {}),
               receivedAt: pending.receivedAt,
               createdByUserId: auth.userId,
               receiptBalanceSnapshots,
@@ -1239,17 +1514,15 @@ export async function decidePaymentSubmission(
         );
         paymentId = payment._id;
         await PaymentAllocationModel.create(
-          [
-            {
+          receiptBalanceSnapshots.map((snapshot) => ({
               paymentId: payment._id,
-              invoiceId: pending.invoiceId,
-              amountPaise: verifiedAmountPaise,
+              invoiceId: snapshot.invoiceId,
+              amountPaise: snapshot.previousOutstandingPaise - snapshot.remainingOutstandingPaise,
               allocatedByUserId: auth.userId,
-            },
-          ],
-          { session },
+          })),
+          { session, ...(receiptBalanceSnapshots.length > 1 ? { ordered: true } : {}) },
         );
-        await recomputeInvoice(pending.invoiceId, session);
+        for (const snapshot of receiptBalanceSnapshots) await recomputeInvoice(snapshot.invoiceId, session);
         submission.paymentId = payment._id;
         await submission.save({ session });
         await AuditLogModel.create(
@@ -1264,6 +1537,8 @@ export async function decidePaymentSubmission(
                 verifiedAmountPaise,
                 transactionReference: pending.transactionReference,
                 note: input.note.trim(),
+                ...(pending.subscriptionStatementId ? { subscriptionStatementId: pending.subscriptionStatementId,
+                  allocations: receiptBalanceSnapshots } : {}),
               },
             },
             {
@@ -1388,14 +1663,16 @@ export async function getInvoice(invoiceId: string, auth: AuthContext) {
   const invoice = await InvoiceModel.findById(invoiceId).lean();
   if (!invoice) throw notFound();
   if (auth.role === 'CUSTOMER' && invoice.status === 'DRAFT') throw notFound();
-  await accessibleCustomer(
-    String(invoice.customerId),
-    auth,
-    auth.role === 'EMPLOYEE' && !auth.permissions.includes('finance:read')
-      ? 'invoices:create'
-      : false,
-    true,
-  );
+  if (auth.role !== 'ADMIN' || invoice.status !== 'VOID') {
+    await accessibleCustomer(
+      String(invoice.customerId),
+      auth,
+      auth.role === 'EMPLOYEE' && !auth.permissions.includes('finance:read')
+        ? 'invoices:create'
+        : false,
+      true,
+    );
+  }
   const [amounts, allocations, pending] = await Promise.all([
     amountByInvoice(String(invoice.customerId), [invoice._id]),
     PaymentAllocationModel.find({ invoiceId: invoice._id })
@@ -1459,7 +1736,7 @@ export async function getInvoiceSettlement(
     customerId: invoice.customerId,
     status: 'SUCCEEDED',
   })
-    .select('method receivedAt reference createdAt createdByUserId +submissionId')
+    .select('method receivedAt reference createdAt createdByUserId subscriptionStatementId +submissionId')
     .lean();
   // Test transactions are valid in the sandbox ledger and do not certify real payment.
   if (payments.some((payment) => payment.method === 'RAZORPAY_SANDBOX')) return undefined;
@@ -1485,7 +1762,9 @@ export async function getInvoiceSettlement(
     ? await PaymentSubmissionModel.findOne({
         _id: latest.submissionId,
         customerId: invoice.customerId,
-        invoiceId: invoice._id,
+        ...(latest.subscriptionStatementId
+          ? { subscriptionStatementId: latest.subscriptionStatementId }
+          : { invoiceId: invoice._id }),
         paymentId: latest._id,
         status: 'APPROVED',
       }).select('verifiedByUserId verifiedAt').lean()
@@ -1592,6 +1871,7 @@ export async function getPaymentReceipt(paymentId: string, auth: AuthContext) {
   );
   return {
     receiptNumber: `VRK-RCP-${String(payment._id).toUpperCase()}`,
+    ...(payment.subscriptionStatementId ? { subscriptionStatementNumber: statementNumber(payment.subscriptionStatementId) } : {}),
     customer: customerSnapshot,
     payment: {
       amountPaise: payment.amountPaise,

@@ -6,12 +6,15 @@ import { validateRequest } from '../../middleware/validate-request.js';
 import { authenticateUser, requireCsrf } from '../auth/auth.middleware.js';
 import {
   createPaymentSubmissionController,
+  billingOverviewController,
   createInvoiceController,
   createRefundController,
   customerLedgerController,
   decidePaymentSubmissionController,
   decideRefundController,
   getInvoiceController,
+  getSubscriptionStatementController,
+  subscriptionStatementPdfController,
   listPaymentSubmissionsController,
   issueInvoiceController,
   invoicePdfController,
@@ -81,8 +84,11 @@ const parsePaymentProof: RequestHandler = (request, response, next) => {
 };
 export const invoiceRouter = Router();
 invoiceRouter.use(authenticateUser);
+invoiceRouter.get('/overview', billingOverviewController);
 invoiceRouter.get('/received', customerPaymentInvoices);
 invoiceRouter.get('/received/:paymentId/:balanceId/pdf', customerPaymentInvoicePdf);
+invoiceRouter.get('/statements/:invoiceId', validateRequest({ params: id }), getSubscriptionStatementController);
+invoiceRouter.get('/statements/:invoiceId/pdf', validateRequest({ params: id }), subscriptionStatementPdfController);
 invoiceRouter.get('/', validateRequest({ query: invoiceListSchema }), listInvoicesController);
 invoiceRouter.post(
   '/',

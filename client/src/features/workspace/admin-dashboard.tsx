@@ -27,6 +27,7 @@ import { authenticatedApiRequest } from '@/features/auth/auth-api';
 import { hasValidPasswordLength, PASSWORD_LENGTH_ERROR } from '@/features/auth/password-validation';
 import { fetchCustomers } from '@/features/customers/customer-api';
 import { fetchReport, type ReportPayload } from '@/features/reports/report-api';
+import { fetchBillingOverview } from '@/features/finance/finance-api';
 
 const sections = [
   {
@@ -382,8 +383,8 @@ export function AdminDashboardPage() {
     };
   }, [setQuickAction]);
   const customers = useQuery({
-    queryKey: ['admin-dashboard', 'customers'],
-    queryFn: () => fetchCustomers({ q: '', status: 'ALL', page: 1, limit: 1 }),
+    queryKey: ['customers', 'admin-dashboard', 'active-total'],
+    queryFn: () => fetchCustomers({ q: '', status: 'ACTIVE', page: 1, limit: 1 }),
     retry: false,
   });
   const collections = useQuery({
@@ -393,9 +394,8 @@ export function AdminDashboardPage() {
     retry: false,
   });
   const outstanding = useQuery({
-    queryKey: ['admin-dashboard', 'outstanding'],
-    queryFn: () =>
-      fetchReport('outstanding', { from: start, to: today, period: 'daily', page: 1, limit: 1 }),
+    queryKey: ['billing-overview'],
+    queryFn: fetchBillingOverview,
     retry: false,
   });
   const salaryOverview = useQuery({
@@ -483,7 +483,7 @@ export function AdminDashboardPage() {
               ? new Intl.NumberFormat('en-IN').format(customers.data.pagination.total)
               : undefined
           }
-          detail="Registered customer accounts"
+          detail="Active customer accounts"
           icon={Users}
           loading={customers.isLoading}
         />
@@ -497,8 +497,8 @@ export function AdminDashboardPage() {
         />
         <MetricCard
           label="Outstanding"
-          value={outstanding.data ? money(metric(outstanding.data, 'totalPaise')) : undefined}
-          detail={`${metric(outstanding.data, 'invoiceCount') ?? '—'} open invoices`}
+          value={outstanding.data ? money(outstanding.data.outstandingPaise) : undefined}
+          detail={`${outstanding.data?.pendingMonths ?? '—'} pending subscription months`}
           icon={Wallet}
           loading={outstanding.isLoading}
         />
@@ -513,6 +513,14 @@ export function AdminDashboardPage() {
           icon={Clock3}
           loading={renewals.isLoading}
         />
+      </section>
+
+      <section className="mt-5 grid gap-4 sm:grid-cols-2" aria-label="Payment verification summary">
+        <MetricCard label="Approved payments" value={money(outstanding.data?.approvedPaymentPaise)}
+          detail={`${outstanding.data?.approvedPaymentCount ?? '—'} successful payments`}
+          icon={IndianRupee} loading={outstanding.isLoading} />
+        <MetricCard label="Pending payment verifications" value={String(outstanding.data?.pendingVerification ?? '—')}
+          detail="Submitted UPI payments awaiting review" icon={Clock3} loading={outstanding.isLoading} />
       </section>
 
       <section

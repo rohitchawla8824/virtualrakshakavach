@@ -1,7 +1,7 @@
 import { invoicePaymentStatus } from './finance.calculations.js';
 
 type InvoicePdfData = {
-  documentTitle?: 'PAYMENT STATEMENT';
+  documentTitle?: 'PAYMENT STATEMENT' | 'SUBSCRIPTION STATEMENT';
   businessHeader?: string;
   invoiceNumber: string;
   status: string;
@@ -217,7 +217,7 @@ export function invoicePdf(
     text(`${invoice.invoiceNumber}  |  Page ${pageNumber}`, 38, 23, 7, false, '0.38 0.38 0.41');
     if (first) {
       text(invoice.documentTitle ?? 'INVOICE', 38, 744, 20, true, '0.78 0.06 0.18');
-      text(`Invoice date  ${date(invoice.issuedAt)}`, 38, 720, 9);
+      text(`${invoice.documentTitle === 'SUBSCRIPTION STATEMENT' ? 'Statement' : 'Invoice'} date  ${date(invoice.issuedAt)}`, 38, 720, 9);
       text(
         `${invoice.businessHeader ? 'Next due date' : 'Due date'}  ${date(invoice.dueAt)}`,
         38,

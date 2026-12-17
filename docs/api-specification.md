@@ -129,6 +129,8 @@ passwords, session identifiers, or invitation/reset tokens.
 | `PATCH /customers/:customerId/status`                                                 | Admin; assigned Employee with `customers:update`                   | Activates/deactivates the profile and linked account; deactivation revokes sessions and preserves history.                                                                                                                                                                                                                                |
 | `POST /customers/:customerId/password-reset`                                          | Admin only                                                         | Sets a 6–12 character password directly; records an audit event and revokes customer sessions.                                                                                                                                                                                                                                            |
 | `DELETE /customers/:customerId` | Admin | Archives the profile, suspends login, revokes sessions, and records the removal in one transaction. Repeating removal is safe. Historical records remain accessible to authorized staff. |
+| `DELETE /customers/:customerId/permanent` | Admin + CSRF | Permanently removes an archived profile and its customer login. Open invoices and payment history block deletion. Voided invoices, subscription history, audit events and referral records are retained. |
+| `POST /customers/:customerId/unarchive` | Admin + CSRF | Restores the profile to Active, restores its existing customer login and records the action in the audit log. |
 | `GET /customers/:customerId/subscriptions`                                            | Admin; assigned Employee with `customers:read`; owning Customer    | Paginated subscription records for the customer.                                                                                                                                                                                                                                                                                          |
 | `GET /customers/:customerId/invoices`                                                 | Admin; assigned Employee with `customers:read`; owning Customer    | Paginated invoice records.                                                                                                                                                                                                                                                                                                                |
 | `GET /customers/:customerId/payments`                                                 | Admin; assigned Employee with `customers:read`; owning Customer    | Paginated payment records.                                                                                                                                                                                                                                                                                                                |
@@ -216,6 +218,17 @@ are displayed in Asia/Kolkata. A server job reconciles expired/upcoming statuses
 five minutes. Expiry notifications are queued in-app with unique deduplication keys.
 
 ## Financial management endpoints
+
+`GET /invoices?view=consolidated` groups open subscription charges by authorized customer and
+preserves separate installation and other invoices. The resulting rows use
+`documentKind: "SUBSCRIPTION_STATEMENT"`. `GET /invoices/statements/:id` returns the current
+period breakdown, allocations and balance, and `GET /invoices/statements/:id/pdf` downloads the
+corresponding statement. `GET /invoices/overview` provides permission-scoped dashboard totals.
+
+Use `invoiceId: "sub-<statementId>"` in the existing UPI submission form data to pay a statement.
+Staff can use `subscriptionStatementId` with the existing manual payment endpoint. Statement
+payments allocate to the oldest source period first. An Admin can send explicit `allocations`
+with the approval note in the existing verification decision endpoint.
 
 All financial writes require cookie authentication plus CSRF. Admins have full access; Employees need
 `invoices:create`, `payments:record`, `payments:verify`, `refunds:request`, or `finance:read` as

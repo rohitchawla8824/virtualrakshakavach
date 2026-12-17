@@ -7,6 +7,8 @@ import {
   fetchAllInvoices,
   fetchAllPayments,
   fetchPaymentSubmissions,
+  invoiceRouteId,
+  invoicePdfUrl,
   type Invoice,
 } from './finance-api';
 
@@ -52,6 +54,7 @@ function SummaryCard({
 }
 
 function OpenInvoiceRow({ invoice }: { invoice: Invoice }) {
+  const routeId = invoiceRouteId(invoice);
   const due =
     invoice.outstandingPaise ?? Math.max(0, invoice.totalPaise - (invoice.paidPaise ?? 0));
   const paid = invoice.paidPaise ?? Math.max(0, invoice.totalPaise - due);
@@ -65,14 +68,17 @@ function OpenInvoiceRow({ invoice }: { invoice: Invoice }) {
     <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 px-5 py-4">
       <div className="min-w-40 flex-1">
         <Link
-          to={`/portal/payments/dues/${invoice.id}`}
+          to={`/portal/payments/dues/${routeId}`}
           className="font-semibold text-slate-900 hover:text-blue-700"
         >
           {invoice.invoiceNumber}
         </Link>
         <p className="mt-1 text-xs text-slate-500">
-          Due {day(invoice.dueAt)} · Total {money(invoice.totalPaise)}
+          {invoice.subscriptionPeriods
+            ? `${invoice.pendingPeriods} pending periods · Issued ${day(invoice.issuedAt)}`
+            : `Due ${day(invoice.dueAt)}`} · Total {money(invoice.totalPaise)}
         </p>
+        {invoice.subscriptionPeriods && <a href={invoicePdfUrl(routeId)} className="mt-1 inline-block text-sm font-semibold underline">Download statement</a>}
       </div>
       <div className="text-sm">
         <p className="text-slate-500">Paid {money(paid)}</p>
@@ -80,7 +86,7 @@ function OpenInvoiceRow({ invoice }: { invoice: Invoice }) {
       </div>
       <Badge tone={invoice.status === 'PARTIALLY_PAID' ? 'amber' : 'red'}>{status}</Badge>
       <Link
-        to={`/portal/payments/dues/${invoice.id}#pay-now`}
+        to={`/portal/payments/dues/${routeId}#pay-now`}
         className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-action px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
       >
         Pay Now <ArrowRight size={16} />
@@ -125,10 +131,7 @@ export function CustomerPaymentsPage() {
   const openInvoices = invoiceRows
     .filter((invoice) => ['ISSUED', 'OVERDUE', 'PARTIALLY_PAID'].includes(invoice.status))
     .sort((left, right) => new Date(left.dueAt).getTime() - new Date(right.dueAt).getTime());
-  const unpaidInvoices = openInvoices.filter((invoice) => invoice.status !== 'PARTIALLY_PAID');
-  const partiallyPaidInvoices = openInvoices.filter(
-    (invoice) => invoice.status === 'PARTIALLY_PAID',
-  );
+  const statement = openInvoices.find((invoice) => invoice.subscriptionPeriods);
   const paidPaise = own.data?.financialSummary.receivedPaise ?? 0;
   const outstandingPaise = own.data?.financialSummary.outstandingPaise ?? 0;
   const pendingRows = submissionRows.filter((item) => item.status === 'PENDING_VERIFICATION');
@@ -183,14 +186,14 @@ export function CustomerPaymentsPage() {
           tone="violet"
         />
         <SummaryCard
-          label="Unpaid invoices"
-          value={String(unpaidInvoices.length)}
+          label="Pending subscription months"
+          value={String(statement?.pendingMonths ?? 0)}
           icon={FileText}
           tone="blue"
         />
         <SummaryCard
-          label="Partially paid invoices"
-          value={String(partiallyPaidInvoices.length)}
+          label="Subscription balance"
+          value={money(statement?.outstandingPaise ?? 0)}
           icon={FileText}
           tone="violet"
         />
@@ -238,7 +241,9 @@ export function CustomerPaymentsPage() {
                 >
                   <div>
                     <p className="font-semibold text-slate-900">
-                      {typeof item.invoiceId === 'string'
+                      {item.subscriptionStatementId
+                        ? <Link className="text-red-700 underline" to={`/portal/payments/dues/sub-${item.subscriptionStatementId}`}>Subscription statement</Link>
+                        : typeof item.invoiceId === 'string'
                         ? 'Invoice payment'
                         : item.invoiceId.invoiceNumber}
                     </p>
@@ -275,13 +280,16 @@ export function CustomerPaymentsPage() {
                 >
                   <div>
                     <p className="font-semibold text-slate-900">
-                      {typeof item.invoiceId === 'string'
+                      {item.subscriptionStatementId
+                        ? <Link className="text-red-700 underline" to={`/portal/payments/dues/sub-${item.subscriptionStatementId}`}>Subscription statement</Link>
+                        : typeof item.invoiceId === 'string'
                         ? 'Invoice payment'
                         : item.invoiceId.invoiceNumber}
                     </p>
                     <p className="mt-1 text-xs text-slate-500">
                       Approved {day(item.verifiedAt ?? item.createdAt)}
                     </p>
+                    {item.paymentId && <a className="mt-1 inline-block text-xs font-semibold text-red-700 underline" href={`/api/v1/payments/${item.paymentId}/receipt.pdf`}>Download receipt</a>}
                   </div>
                   <p className="font-semibold text-emerald-700">
                     {money(item.verifiedAmountPaise ?? item.amountPaise)}

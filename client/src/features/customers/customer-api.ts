@@ -137,6 +137,10 @@ export function fetchCustomerRecords(
   const path = customerId ? `/customers/${customerId}/${kind}` : `/customers/me/${kind}`;
   return authenticatedApiRequest<{
     items: Record<string, unknown>[];
+    statement?: {
+      _id: string; invoiceNumber: string; pendingMonths: number; totalPaise: number;
+      paidPaise: number; outstandingPaise: number; paymentStatus: string;
+    };
     pagination: { page: number; limit: number; total: number; pages: number };
   }>(`${path}?page=${page}&limit=${limit}`);
 }
@@ -194,6 +198,14 @@ export function updateCustomer(
     method: 'PATCH',
     body: JSON.stringify(input),
   });
+}
+
+export function unarchiveCustomer(customerId: string) {
+  return authenticatedApiRequest<void>(`/customers/${customerId}/unarchive`, { method: 'POST' });
+}
+
+export function permanentlyDeleteCustomer(customerId: string) {
+  return authenticatedApiRequest<void>(`/customers/${customerId}/permanent`, { method: 'DELETE' });
 }
 
 export function archiveCustomer(customerId: string) {

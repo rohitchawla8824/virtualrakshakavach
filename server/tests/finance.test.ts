@@ -9,11 +9,13 @@ import {
   PaymentModel,
   PaymentSubmissionModel,
   RefundModel,
+  SubscriptionStatementModel,
   TaxConfigurationModel,
 } from '../src/modules/finance/finance.model.js';
 import { CustomerModel, UserModel } from '../src/modules/identity/identity.model.js';
 import { ProductModel } from '../src/modules/catalogue/catalogue.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
+import { SubscriptionModel } from '../src/modules/subscriptions/subscription.model.js';
 import {
   allocateFifo,
   calculateInvoiceLines,
@@ -68,6 +70,61 @@ function queryChain(value: unknown) {
   return query;
 }
 describe('financial calculations and safeguards', () => {
+  it.each([
+    { hasPayment: false, pending: false, linked: true, errorCode: undefined },
+    { hasPayment: true, pending: false, linked: true, errorCode: 'INVOICE_HAS_PAYMENTS' },
+    { hasPayment: false, pending: true, linked: true, errorCode: 'INVOICE_PAYMENT_PENDING' },
+    { hasPayment: false, pending: false, linked: false, errorCode: 'INVOICE_ITEMS_NOT_RESTORABLE' },
+  ])('voids only a cancellable source invoice from a subscription statement (%j)', async ({
+    hasPayment, pending, linked, errorCode,
+  }) => {
+    const customerId = new mongoose.Types.ObjectId();
+    const subscriptionId = new mongoose.Types.ObjectId();
+    const statementId = new mongoose.Types.ObjectId();
+    const admin: AuthContext = { ...employeeWithoutFinance, role: 'ADMIN' };
+    const source = new InvoiceModel({
+      customerId, subscriptionId, invoiceNumber: 'DUE-SYNTHETIC',
+      status: 'ISSUED', sourceKey: 'subscription:synthetic:initial',
+      lines: [{ nameSnapshot: 'Monthly Plan', quantity: 1, unitPricePaise: 300000, lineTotalPaise: 300000 }],
+      totalPaise: 300000,
+    });
+    const session = {
+      withTransaction: vi.fn(async (callback: () => Promise<unknown>) => callback()),
+      endSession: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.spyOn(mongoose, 'startSession').mockResolvedValue(session as never);
+    const customerLookup = vi.spyOn(CustomerModel, 'findOne');
+    vi.spyOn(InvoiceModel, 'findById').mockReturnValue({
+      select: vi.fn().mockReturnThis(), session: vi.fn().mockResolvedValue(source),
+    } as never);
+    vi.spyOn(SubscriptionModel, 'exists').mockReturnValue({ session: vi.fn().mockResolvedValue(linked ? { _id: subscriptionId } : null) } as never);
+    vi.spyOn(PaymentAllocationModel, 'exists').mockReturnValue({ session: vi.fn().mockResolvedValue(hasPayment ? {} : null) } as never);
+    vi.spyOn(SubscriptionStatementModel, 'distinct').mockReturnValue({ session: vi.fn().mockResolvedValue([statementId]) } as never);
+    const submission = vi.spyOn(PaymentSubmissionModel, 'exists').mockReturnValue({ session: vi.fn().mockResolvedValue(pending ? {} : null) } as never);
+    const save = vi.spyOn(source, 'save').mockResolvedValue(source);
+    const stock = vi.spyOn(ProductModel, 'updateOne');
+    const audit = vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
+    const cancel = voidInvoice(String(source._id), 'Synthetic cancellation', admin);
+    if (errorCode) {
+      await expect(cancel).rejects.toMatchObject({ code: errorCode });
+      expect(save).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
+    } else {
+      await expect(cancel).resolves.toMatchObject({ status: 'VOID', totalPaise: 300000, subscriptionId });
+      expect(save).toHaveBeenCalledWith({ session });
+      expect(customerLookup).not.toHaveBeenCalled();
+      expect(audit).toHaveBeenCalledWith([expect.objectContaining({
+        action: 'INVOICE_VOIDED', entityId: source._id, metadata: {
+          invoiceNumber: 'DUE-SYNTHETIC', reason: 'Synthetic cancellation',
+        },
+      })], { session });
+    }
+    if (pending) expect(submission).toHaveBeenCalledWith({
+      customerId, status: 'PENDING_VERIFICATION',
+      $or: [{ invoiceId: source._id }, { subscriptionStatementId: { $in: [statementId] } }],
+    });
+    expect(stock).not.toHaveBeenCalled();
+  });
   it.each([
     { approved: true, refund: 0, expected: true },
     { approved: false, refund: 0, expected: false },

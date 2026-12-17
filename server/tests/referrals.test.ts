@@ -10,7 +10,7 @@ import {
   referralPhoneKey,
 } from '../src/modules/customers/customer.service.js';
 import { createCustomerSchema, updateCustomerSchema } from '../src/modules/customers/customer.schemas.js';
-import { CustomerCounterModel, CustomerModel } from '../src/modules/identity/identity.model.js';
+import { CustomerCounterModel, CustomerModel, DeletedCustomerReferralModel } from '../src/modules/identity/identity.model.js';
 import { InvoiceModel, PaymentModel } from '../src/modules/finance/finance.model.js';
 import { AuditLogModel } from '../src/modules/operations/operations.model.js';
 import { getReport } from '../src/modules/reports/report.service.js';
@@ -59,14 +59,22 @@ function initialCustomerMocks(referrerPhone = '0000000002', existing = false) {
     displayName: 'SYNTHETIC REFERRER', phone: referrerPhone,
   }));
   vi.spyOn(CustomerModel, 'exists').mockReturnValue(query(existing ? { _id: customer._id } : null));
+  vi.spyOn(DeletedCustomerReferralModel, 'exists').mockReturnValue(query(null));
   const create = vi.spyOn(CustomerModel, 'create').mockResolvedValue([customer] as never);
   const update = vi.spyOn(CustomerModel, 'updateOne').mockResolvedValue({} as never);
-  const audit = vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
-  return { customer, session, create, update, audit };
+  return { customer, session, create, update };
 }
 
 it('bills the new customer normally and queues two free months for the existing referrer', async () => {
-  const { customer, session, create, update, audit } = initialCustomerMocks();
+  const { customer, session, create, update } = initialCustomerMocks();
+  const audit = vi.spyOn(AuditLogModel, 'create');
+  // Exercise Mongoose's real Model.create session handling without writing to MongoDB.
+  const saveAudit = vi.spyOn(AuditLogModel.prototype, '$save').mockImplementation(async function (
+    this: InstanceType<typeof AuditLogModel>,
+  ) {
+    await this.validate();
+    return this;
+  });
   const planId = new Types.ObjectId();
   const referrerId = new Types.ObjectId(onboarding.referredByCustomerId);
   const existingPeriod = new SubscriptionModel({
@@ -79,7 +87,9 @@ it('bills the new customer normally and queues two free months for the existing 
   vi.spyOn(PlanModel, 'findOne').mockReturnValue(query({ _id: planId, duration: 'MONTHLY', name: 'Bronze', pricePaise: 300000 }));
   vi.spyOn(CustomerModel, 'findById').mockReturnValue(query(customer));
   vi.spyOn(CustomerModel, 'exists').mockReturnValueOnce(query(null)).mockReturnValueOnce(query({ _id: referrerId }));
-  vi.spyOn(CustomerModel, 'find').mockReturnValue(query([{ _id: customer._id }, { _id: anotherRecipient }]));
+  vi.spyOn(CustomerModel, 'find').mockReturnValue(query([{ _id: customer._id }]));
+  vi.spyOn(DeletedCustomerReferralModel, 'find').mockReturnValue(query([{ _id: anotherRecipient, deletedAt: new Date() }]));
+  const updateDeletedReferral = vi.spyOn(DeletedCustomerReferralModel, 'updateOne').mockResolvedValue({} as never);
   vi.spyOn(SubscriptionModel, 'exists').mockReturnValue(query(null));
   vi.spyOn(SubscriptionModel, 'findOne').mockReturnValueOnce(query(existingPeriod))
     .mockReturnValueOnce(query(null)).mockReturnValueOnce(query(null));
@@ -110,6 +120,9 @@ it('bills the new customer normally and queues two free months for the existing 
     startsAt: new Date('2099-02-28T18:30:00Z'), endsAt: new Date('2099-03-31T18:30:00Z'),
     amountPaise: 0,
   })], { session });
+  expect(updateDeletedReferral).toHaveBeenCalledWith({ _id: anotherRecipient }, {
+    $set: expect.objectContaining({ 'referral.complimentarySubscriptionId': expect.any(Types.ObjectId) }),
+  }, { session });
   expect(subscriptions).toHaveBeenNthCalledWith(4, [expect.objectContaining({
     customerId: referrerId, amountPaise: 1200000, referralBillingPending: true,
     startsAt: new Date('2099-03-31T18:30:00Z'), referrerResume: true,
@@ -119,7 +132,8 @@ it('bills the new customer normally and queues two free months for the existing 
   }) } }, { session });
   expect(audit).toHaveBeenCalledWith(expect.arrayContaining([
     expect.objectContaining({ actorUserId: admin.userId, action: 'CUSTOMER_REFERRAL_APPLIED' }),
-  ]), { session });
+  ]), { session, ordered: true });
+  expect(saveAudit).toHaveBeenCalledTimes(2);
   expect(payments).not.toHaveBeenCalled();
   expect(existingPeriod.endsAt).toEqual(new Date('2099-01-31T06:30:00Z'));
 });
@@ -129,6 +143,36 @@ it('requires normal plan and camera pricing inputs for a referred customer', () 
   expect(createCustomerSchema.safeParse({
     ...onboarding, subscriptionPlanId: String(new Types.ObjectId()), cameraCount: 2,
   }).success).toBe(true);
+});
+
+it('blocks a repeat referral after the original customer profile was permanently deleted', async () => {
+  const { create } = initialCustomerMocks();
+  vi.spyOn(DeletedCustomerReferralModel, 'exists').mockReturnValue(query({ _id: new Types.ObjectId() }));
+  await expect(createCustomer(onboarding, admin)).rejects.toMatchObject({ code: 'REFERRAL_IDENTITY_EXISTS' });
+  expect(create).not.toHaveBeenCalled();
+});
+
+it('includes preserved referrals in reports without a link to the deleted profile', async () => {
+  const appliedAt = new Date('2026-12-01T10:00:00Z');
+  const aggregate = vi.spyOn(CustomerModel, 'aggregate').mockResolvedValue([{
+    customers: [{
+      _id: new Types.ObjectId(), customerNumber: 'VRK-000003', deletedAt: new Date(),
+      referral: { customerName: 'Synthetic customer', referrerName: 'Synthetic referrer',
+        referrerNumber: 'VRK-000001', appliedAt, rewardRecipient: 'REFERRER',
+        installationWaived: true, sponsoredInstallationPaise: 50000, valuePaise: 0 },
+    }],
+    count: [{ total: 1 }], companyCosts: [{ totalPaise: '50000' }],
+  }]);
+  const report = await getReport('referrals', { from: '2026-12-01', to: '2026-12-31',
+    period: 'daily', page: 1, limit: 10 }, admin);
+  expect(aggregate).toHaveBeenCalledWith(expect.arrayContaining([
+    expect.objectContaining({ $unionWith: expect.objectContaining({ coll: DeletedCustomerReferralModel.collection.name }) }),
+  ]));
+  expect(report).toMatchObject({
+    items: [{ customerId: 'VRK-000003' }],
+    summary: { totalReferredCustomers: 1, companyBorneInstallationPaise: '50000' },
+  });
+  expect(report.items[0]).not.toHaveProperty('id');
 });
 
 it.each([
@@ -157,6 +201,7 @@ it('enforces employee permissions and blocks adding a referral to an existing pr
 it.each([false, true])('resumes billing at saved camera pricing exactly once (referrer: %s)', async (referrerResume) => {
   const session = stubTransaction();
   vi.spyOn(CustomerModel, 'distinct').mockResolvedValue([] as never);
+  vi.spyOn(DeletedCustomerReferralModel, 'distinct').mockResolvedValue([] as never);
   const freeId = new Types.ObjectId();
   const customerId = new Types.ObjectId();
   const startsAt = new Date('2099-02-28T06:30:00Z');

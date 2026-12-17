@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
@@ -30,6 +30,8 @@ import { PasswordManagementPanel } from '@/features/auth/password-management-pan
 import { getCurrentUser } from '@/features/auth/auth-api';
 import {
   archiveCustomer,
+  unarchiveCustomer,
+  permanentlyDeleteCustomer,
   cancelReferral,
   correctReferrer,
   createCustomer,
@@ -982,6 +984,7 @@ function RemoveCustomerDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const permanent = Boolean(customer.archivedAt);
   useEffect(() => {
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
     cancel.current?.focus();
@@ -1003,11 +1006,15 @@ function RemoveCustomerDialog({
           <Trash2 size={20} aria-hidden="true" />
         </span>
         <h2 id="remove-customer-title" className="text-xl font-bold">
-          Remove Customer
+          {permanent ? 'Permanently Delete Customer' : 'Remove Customer'}
         </h2>
       </div>
       <p id="remove-customer-prompt" className="mt-4 text-sm text-slate-700">
-        {step === 1
+        {permanent
+          ? step === 1
+            ? 'Permanently delete this archived customer’s profile and login?'
+            : 'Confirm permanent deletion. This action cannot be undone.'
+          : step === 1
           ? 'Are you sure you want to remove this customer?'
           : 'Are you absolutely sure? This action will deactivate customer access.'}
       </p>
@@ -1042,7 +1049,8 @@ function RemoveCustomerDialog({
             onConfirm();
           }}
         >
-          {pending ? 'Removing…' : step === 1 ? 'Yes, Continue' : 'Yes, Remove Customer'}
+          {pending ? 'Removing…' : step === 1 ? 'Yes, Continue'
+            : permanent ? 'Yes, Permanently Delete' : 'Yes, Remove Customer'}
         </Button>
       </div>
     </dialog>
@@ -1073,7 +1081,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
     role === 'ADMIN' ||
     (role === 'EMPLOYEE' && session.data?.permissions?.includes('customers:update') === true);
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('ACTIVE');
+  const [status, setStatus] = useState('ALL');
   const [page, setPage] = useState(1);
   const [recordPage, setRecordPage] = useState(1);
   const [tab, setTab] = useState<'overview' | 'subscriptions' | 'invoices' | 'payments'>(
@@ -1089,9 +1097,10 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   const [resetPasswordConfirmation, setResetPasswordConfirmation] = useState('');
   const [removal, setRemoval] = useState<{ customer: CustomerRecord; step: 1 | 2 } | null>(null);
 
+  const listStatus = status === 'ALL' ? 'ACTIVE' : status;
   const list = useQuery({
-    queryKey: ['customers', { search, status, page }],
-    queryFn: () => fetchCustomers({ q: search, status, page, limit: 20 }),
+    queryKey: ['customers', { search, status: listStatus, page }],
+    queryFn: () => fetchCustomers({ q: search, status: listStatus, page, limit: 20 }),
     enabled: !ownPortal && !customerId && canReadCustomers,
   });
   const detail = useQuery({
@@ -1108,6 +1117,11 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         recordPage,
       ),
     enabled: tab !== 'overview' && (ownPortal || Boolean(customerId)),
+  });
+  const billing = useQuery({
+    queryKey: ['customers', ownPortal ? 'me' : customerId, 'subscription-statement'],
+    queryFn: () => fetchCustomerRecords(ownPortal ? undefined : customerId, 'invoices', 1, 1),
+    enabled: ownPortal || Boolean(customerId && canReadCustomers),
   });
   const activateMutation = useMutation({
     mutationFn: ({ id, password }: { id: string; password: string }) =>
@@ -1146,14 +1160,39 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         'error',
       ),
   });
-  const removeMutation = useMutation({
-    mutationFn: archiveCustomer,
+  const unarchiveMutation = useMutation({
+    mutationFn: unarchiveCustomer,
     onSuccess: async () => {
+      setPage(1);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['customers'] }),
+        queryClient.invalidateQueries({ queryKey: ['subscription-customers'] }),
+      ]);
+      show('Customer restored to the Active list.', 'success');
+    },
+    onError: (error) =>
+      show(error instanceof Error ? error.message : 'Customer could not be unarchived.', 'error'),
+  });
+
+  function confirmUnarchive(customer: CustomerRecord) {
+    if (window.confirm(`Unarchive ${customer.displayName} and restore customer access?`)) {
+      unarchiveMutation.mutate(customer.id);
+    }
+  }
+
+  const removeMutation = useMutation({
+    mutationFn: async (customer: CustomerRecord) => {
+      if (customer.archivedAt) await permanentlyDeleteCustomer(customer.id);
+      else await archiveCustomer(customer.id);
+    },
+    onSuccess: async (_, customer) => {
       setRemoval(null);
       setPage(1);
+      if (customer.archivedAt && customerId) navigate('/admin/customers');
       await queryClient.invalidateQueries({ queryKey: ['customers'] });
       void queryClient.invalidateQueries({ queryKey: ['subscription-customers'] });
-      show('Customer removed. Account access has been revoked.', 'success');
+      if (customer.archivedAt) void queryClient.invalidateQueries({ queryKey: ['subscriptions'] });
+      show(customer.archivedAt ? 'Customer permanently deleted.' : 'Customer removed. Account access has been revoked.', 'success');
     },
   });
 
@@ -1319,8 +1358,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                     }}
                     className="field min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm sm:w-auto"
                   >
-                    <option value="ALL">All statuses</option>
-                    <option value="ACTIVE">Active</option>
+                    <option value="ALL">All Customers</option>
                     <option value="INACTIVE">Archived</option>
                   </select>
                 </div>
@@ -1430,7 +1468,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                                 Status
                               </span>
                               <Badge tone={customer.status === 'ACTIVE' ? 'green' : 'slate'}>
-                                {customer.status === 'ACTIVE' ? 'Active' : 'Archived'}
+                                {customer.archivedAt ? 'Archived' : customer.status === 'ACTIVE' ? 'Active' : 'Deactivated'}
                               </Badge>
                             </td>
                             <td className="px-2 py-1 xl:px-4 xl:py-4 xl:text-right">
@@ -1444,13 +1482,23 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                                 >
                                   View details
                                 </Button>
-                                {role === 'ADMIN' && !customer.archivedAt && (
+                                {role === 'ADMIN' && customer.archivedAt && (
+                                  <Button
+                                    variant="secondary"
+                                    disabled={unarchiveMutation.isPending}
+                                    onClick={() => confirmUnarchive(customer)}
+                                  >
+                                    Unarchive
+                                  </Button>
+                                )}
+                                {role === 'ADMIN' && (
                                   <Button
                                     variant="danger"
                                     className="px-2"
                                     onClick={() => startRemoval(customer)}
                                   >
-                                    <Trash2 size={16} aria-hidden="true" /> Remove Customer
+                                    <Trash2 size={16} aria-hidden="true" />
+                                    {customer.archivedAt ? 'Permanently Delete' : 'Remove Customer'}
                                   </Button>
                                 )}
                               </div>
@@ -1650,9 +1698,19 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                         </Button>
                       </>
                     )}
-                  {role === 'ADMIN' && currentCustomer && !currentCustomer.archivedAt && (
+                  {role === 'ADMIN' && currentCustomer?.archivedAt && (
+                    <Button
+                      variant="secondary"
+                      disabled={unarchiveMutation.isPending}
+                      onClick={() => confirmUnarchive(currentCustomer)}
+                    >
+                      Unarchive
+                    </Button>
+                  )}
+                  {role === 'ADMIN' && currentCustomer && (
                     <Button variant="danger" onClick={() => startRemoval(currentCustomer)}>
-                      <Trash2 size={16} aria-hidden="true" /> Remove Customer
+                      <Trash2 size={16} aria-hidden="true" />
+                      {currentCustomer.archivedAt ? 'Permanently Delete' : 'Remove Customer'}
                     </Button>
                   )}
                 </div>
@@ -1677,6 +1735,26 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                       <span className="text-sm text-slate-500">No employees assigned</span>
                     )}
                   </div>
+                </Panel>
+              )}
+              {billing.data?.statement && (
+                <Panel className="mb-5 p-4">
+                  <h2 className="font-semibold">Subscription statement</h2>
+                  <p className="mt-1 text-sm [overflow-wrap:anywhere]">{billing.data.statement.invoiceNumber}</p>
+                  <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+                    <p>Pending months <strong className="block">{billing.data.statement.pendingMonths}</strong></p>
+                    <p>Billed <strong className="block">{formatRupees(billing.data.statement.totalPaise)}</strong></p>
+                    <p>Paid <strong className="block">{formatRupees(billing.data.statement.paidPaise)}</strong></p>
+                    <p>Outstanding <strong className="block text-red-700">{formatRupees(billing.data.statement.outstandingPaise)}</strong></p>
+                  </div>
+                  <p className="mt-2 text-sm">{billing.data.statement.paymentStatus.replaceAll('_', ' ')}</p>
+                  {(ownPortal || role === 'ADMIN' || session.data?.permissions?.includes('finance:read') ||
+                    session.data?.permissions?.includes('invoices:create')) && (
+                    <Link className="mt-2 inline-block text-sm font-semibold text-red-700 underline"
+                      to={`${ownPortal ? '/portal/payments/dues' : `/${role.toLowerCase()}/invoices`}/sub-${billing.data.statement._id}`}>
+                      View statement and payment history
+                    </Link>
+                  )}
                 </Panel>
               )}
               {currentCustomer?.referral && (
@@ -2009,7 +2087,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
           onConfirm={() => {
             if (removeMutation.isPending) return;
             if (removal.step === 1) setRemoval({ ...removal, step: 2 });
-            else removeMutation.mutate(removal.customer.id);
+            else removeMutation.mutate(removal.customer);
           }}
         />
       )}

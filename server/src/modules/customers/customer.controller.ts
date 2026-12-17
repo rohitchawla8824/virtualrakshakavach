@@ -3,6 +3,8 @@ import { AuthError } from '../auth/auth.errors.js';
 import {
   activateExistingCustomerAccount,
   archiveCustomer,
+  unarchiveCustomer,
+  permanentlyDeleteCustomer,
   setCustomerStatus,
   requestCustomerPasswordReset,
   createCustomer,
@@ -117,6 +119,16 @@ export const updateCustomerController: RequestHandler = async (request, response
   response.status(200).json({
     customer: publicCustomer(customer as unknown as Record<string, unknown>),
   });
+};
+
+export const unarchiveCustomerController: RequestHandler = async (request, response) => {
+  await unarchiveCustomer(String(request.params.customerId), customerAuth(request));
+  response.status(204).end();
+};
+
+export const permanentlyDeleteCustomerController: RequestHandler = async (request, response) => {
+  await permanentlyDeleteCustomer(String(request.params.customerId), customerAuth(request));
+  response.status(204).end();
 };
 
 export const archiveCustomerController: RequestHandler = async (request, response) => {

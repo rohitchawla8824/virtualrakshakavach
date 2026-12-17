@@ -1,7 +1,7 @@
 import mongoose, { Types, type ClientSession } from 'mongoose';
 import { AuthError } from '../auth/auth.errors.js';
 import type { AuthContext } from '../auth/auth.types.js';
-import { CustomerModel, EmployeeModel } from '../identity/identity.model.js';
+import { CustomerModel, DeletedCustomerReferralModel, EmployeeModel } from '../identity/identity.model.js';
 import { InvoiceModel } from '../finance/finance.model.js';
 import { customerInvoiceTerms, invoiceBusiness } from '../finance/customer-invoice-terms.js';
 import { PlanModel } from '../catalogue/catalogue.model.js';
@@ -440,6 +440,11 @@ export async function lockReferrerSchedule(customerId: Types.ObjectId | string, 
 }
 
 const kolkataOffsetMs = 330 * 60_000;
+const pendingReferrerReward = {
+  'referral.rewardRecipient': 'REFERRER',
+  'referral.cancelledAt': null,
+  'referral.complimentarySubscriptionId': null,
+} as const;
 
 function nextKolkataDay(date: Date) {
   const local = new Date(date.getTime() + kolkataOffsetMs);
@@ -467,10 +472,14 @@ export async function scheduleReferrerCredits(
   }).sort({ endsAt: -1 }).session(session).lean();
   if (!paid) return;
 
-  const pending = await CustomerModel.find({
-    'referral.referrerId': customerId, 'referral.rewardRecipient': 'REFERRER',
-    'referral.cancelledAt': null, 'referral.complimentarySubscriptionId': null,
-  }).sort({ 'referral.appliedAt': 1, _id: 1 }).select('_id referral').session(session).lean();
+  const filter = { ...pendingReferrerReward, 'referral.referrerId': customerId };
+  const current = await CustomerModel.find(filter).select('_id referral').session(session).lean();
+  const deleted = await DeletedCustomerReferralModel.find(filter)
+    .select('_id referral deletedAt').session(session).lean();
+  const pending = [...current, ...deleted].sort((left, right) =>
+    (left.referral?.appliedAt.getTime() ?? 0) - (right.referral?.appliedAt.getTime() ?? 0) ||
+    String(left._id).localeCompare(String(right._id)),
+  );
   if (!pending.length) return;
 
   const latestCredit = await SubscriptionModel.findOne({
@@ -495,10 +504,13 @@ export async function scheduleReferrerCredits(
       renewalKey: `referrer-credit:${recipient._id}`,
       previousSubscriptionId: previousId, periodNumber: ++periodNumber,
     }], { session });
-    await CustomerModel.updateOne({ _id: recipient._id }, { $set: {
+    const update = { $set: {
       'referral.startsAt': period.startsAt, 'referral.endsAt': period.endsAt,
       'referral.complimentarySubscriptionId': credit._id,
-    } }, { session });
+    } };
+    if ('deletedAt' in recipient)
+      await DeletedCustomerReferralModel.updateOne({ _id: recipient._id }, update, { session });
+    else await CustomerModel.updateOne({ _id: recipient._id }, update, { session });
     await event(credit._id, undefined, 'ASSIGNED', { referralRewardFor: recipient._id, ...period }, session);
     previousId = credit._id;
     start = period.endsAt;
@@ -554,9 +566,12 @@ export async function cancelReferrerCredit(
     const period = calculateReferrerMonthPeriod(start, 1);
     row.set({ ...period, nextDueAt: period.endsAt, previousSubscriptionId: previousId });
     await row.save({ session });
-    await CustomerModel.updateOne({ _id: row.referralRewardFor }, { $set: {
+    const update = { $set: {
       'referral.startsAt': period.startsAt, 'referral.endsAt': period.endsAt,
-    } }, { session });
+    } };
+    const saved = await CustomerModel.updateOne({ _id: row.referralRewardFor }, update, { session });
+    if (saved.matchedCount === 0)
+      await DeletedCustomerReferralModel.updateOne({ _id: row.referralRewardFor }, update, { session });
     start = period.endsAt;
     previousId = row._id;
   }
@@ -909,11 +924,11 @@ export async function runSubscriptionExpiryJob(now = new Date()) {
 }
 
 export async function billDueReferralPeriods(now: Date) {
-  const pendingReferrers = await CustomerModel.distinct('referral.referrerId', {
-    'referral.rewardRecipient': 'REFERRER', 'referral.cancelledAt': null,
-    'referral.complimentarySubscriptionId': null,
-  });
-  for (const referrerId of pendingReferrers) {
+  const [currentReferrers, deletedReferrers] = await Promise.all([
+    CustomerModel.distinct('referral.referrerId', pendingReferrerReward),
+    DeletedCustomerReferralModel.distinct('referral.referrerId', pendingReferrerReward),
+  ]);
+  for (const referrerId of new Set([...currentReferrers, ...deletedReferrers].map(String))) {
     await mongoose.connection.transaction(async session => {
       await lockReferrerSchedule(referrerId, session);
       await scheduleReferrerCredits(referrerId, now, session);
