@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import { PDFDocument } from 'pdf-lib';
+import { finishCustomerInvoice } from '../src/modules/finance/customer-invoice-footer.js';
+import { customerInvoiceTerms, invoiceBusiness } from '../src/modules/finance/customer-invoice-terms.js';
 import mongoose from 'mongoose';
 import { app } from '../src/app.js';
 import {
@@ -22,6 +25,7 @@ import {
   canReserveAllocationRefund,
   calculateInvoiceTotals,
   calculateOutstanding,
+  collectionComponents,
   planPaymentAllocation,
 } from '../src/modules/finance/finance.calculations.js';
 import { paymentFingerprint } from '../src/modules/finance/finance.service.js';
@@ -34,6 +38,7 @@ import {
   listInvoices,
   listPayments,
   recordPayment,
+  reissueSubscriptionInvoice,
   voidInvoice,
 } from '../src/modules/finance/finance.service.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
@@ -71,6 +76,91 @@ function queryChain(value: unknown) {
 }
 describe('financial calculations and safeguards', () => {
   it.each([
+    [0, 700000, 300000, 400000],
+    [0, 300000, 300000, 0],
+    [250000, 150000, 50000, 100000],
+    [300000, 400000, 0, 400000],
+  ])('allocates installation only after the subscription line (%i already paid, %i received)', (prior, amount, subscription, installation) => {
+    const invoice = {
+      subscriptionId: 'synthetic',
+      lines: [{ lineTotalPaise: 300000 }, { lineTotalPaise: 400000, chargeType: 'INSTALLATION_CHARGE' }],
+    };
+    expect(collectionComponents(invoice, prior, amount)).toEqual({
+      subscriptionPaise: subscription, installationPaise: installation,
+    });
+  });
+
+  it.each([
+    ['ALL', { $in: ['ISSUED', 'OVERDUE', 'PARTIALLY_PAID', 'PAID', 'DRAFT'] }],
+    ['PAID', 'PAID'],
+    ['UNPAID', { $in: ['ISSUED', 'OVERDUE', 'PARTIALLY_PAID'] }],
+    ['VOID', 'VOID'],
+  ] as const)('uses the same invoice scope for rows and counts for %s', async (tab, status) => {
+    const admin: AuthContext = { ...employeeWithoutFinance, role: 'ADMIN' };
+    const rows = queryChain([]);
+    const find = vi.spyOn(InvoiceModel, 'find').mockReturnValue(rows as never);
+    const count = vi.spyOn(InvoiceModel, 'countDocuments').mockResolvedValue(21);
+    const result = await listInvoices(admin, { page: 2, limit: 20, tab });
+    expect(find).toHaveBeenCalledWith({ status });
+    expect(count).toHaveBeenCalledWith({ status });
+    expect(rows.skip).toHaveBeenCalledWith(20);
+    expect(result.pagination.pages).toBe(2);
+  });
+
+  it('reissues the original installation amount and returns the same replacement on retry', async () => {
+    const admin: AuthContext = { ...employeeWithoutFinance, role: 'ADMIN' };
+    const customerId = new mongoose.Types.ObjectId();
+    const subscription = new SubscriptionModel({ customerId });
+    const original = new InvoiceModel({
+      customerId,
+      subscriptionId: subscription._id,
+      sourceKey: 'subscription:original:initial',
+      status: 'VOID',
+      totalPaise: 700000,
+      dueAt: new Date('2026-12-21'),
+      cancellationReason: 'Synthetic correction',
+      lines: [
+        { nameSnapshot: 'Monthly Plan', quantity: 1, unitPricePaise: 300000, lineTotalPaise: 300000 },
+        { nameSnapshot: 'Installation Charges', chargeType: 'INSTALLATION_CHARGE', quantity: 1, unitPricePaise: 400000, lineTotalPaise: 400000 },
+      ],
+    });
+    const session = {
+      withTransaction: vi.fn(async (callback: () => Promise<unknown>) => callback()),
+      endSession: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.spyOn(mongoose, 'startSession').mockResolvedValue(session as never);
+    const lean = (value: unknown) => ({ session: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue(value) }) as never;
+    const result = (value: unknown) => ({ session: vi.fn().mockResolvedValue(value) }) as never;
+    vi.spyOn(InvoiceModel, 'findById').mockReturnValue(lean(original.toObject()));
+    const existing = vi.spyOn(InvoiceModel, 'findOne').mockReturnValueOnce(result(null));
+    vi.spyOn(SubscriptionModel, 'findOne').mockReturnValue(result(subscription));
+    vi.spyOn(subscription, 'save').mockResolvedValue(subscription);
+    vi.spyOn(CustomerModel, 'exists').mockReturnValue(result({ _id: customerId }));
+    vi.spyOn(InvoiceModel, 'exists').mockReturnValue(result(null));
+    const create = vi.spyOn(InvoiceModel, 'create')
+      .mockImplementation((async (data: object[]) => [new InvoiceModel(data[0])]) as never);
+    vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
+    const replacement = await reissueSubscriptionInvoice(original.id, admin);
+    expect(replacement).toMatchObject({ status: 'ISSUED', totalPaise: 700000, installationChargeCustomerId: customerId });
+    expect(replacement.lines[1].lineTotalPaise).toBe(400000);
+    expect(replacement.cancellationReason).toBeUndefined();
+    expect(original.status).toBe('VOID');
+    expect(String(subscription.invoiceId)).toBe(replacement.id);
+    existing.mockReturnValueOnce(result(replacement));
+    expect(await reissueSubscriptionInvoice(original.id, admin)).toBe(replacement);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects void requests from employees with invoice creation permission and from customers', async () => {
+    const id = '665f00000000000000000010';
+    await expect(voidInvoice(id, 'Synthetic reason', {
+      ...employeeWithoutFinance, permissions: ['invoices:create'],
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(voidInvoice(id, 'Synthetic reason', customerSession)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(listInvoices(customerSession, { page: 1, limit: 20, tab: 'VOID' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it.each([
     { hasPayment: false, pending: false, linked: true, errorCode: undefined },
     { hasPayment: true, pending: false, linked: true, errorCode: 'INVOICE_HAS_PAYMENTS' },
     { hasPayment: false, pending: true, linked: true, errorCode: 'INVOICE_PAYMENT_PENDING' },
@@ -104,6 +194,7 @@ describe('financial calculations and safeguards', () => {
     const save = vi.spyOn(source, 'save').mockResolvedValue(source);
     const stock = vi.spyOn(ProductModel, 'updateOne');
     const audit = vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
+    vi.spyOn(UserModel, 'findById').mockReturnValue({ select: vi.fn().mockReturnThis(), session: vi.fn().mockReturnThis(), lean: vi.fn().mockResolvedValue({ email: 'admin@example.test' }) } as never);
     const cancel = voidInvoice(String(source._id), 'Synthetic cancellation', admin);
     if (errorCode) {
       await expect(cancel).rejects.toMatchObject({ code: errorCode });
@@ -370,6 +461,30 @@ describe('financial calculations and safeguards', () => {
     expect(canReserveAllocationRefund(5_000, 1_500, 3_500)).toBe(true);
     expect(canReserveAllocationRefund(5_000, 1_500, 3_501)).toBe(false);
     expect(canReserveAllocationRefund(5_000, 0, 5_001)).toBe(false);
+  });
+  it.each(['ISSUED', 'VOID'])('renders a one-page subscription invoice with installation and Hindi terms (%s)', async (status) => {
+    let top = 0;
+    const base = invoicePdf({
+      invoiceNumber: 'DUE-SYNTHETIC',
+      status,
+      paymentStatus: status === 'VOID' ? 'VOID' : 'UNPAID',
+      issuedAt: new Date('2026-12-01'),
+      dueAt: new Date('2026-12-01'),
+      subtotalPaise: 700000,
+      discountPaise: 0,
+      taxPaise: 0,
+      totalPaise: 700000,
+      lines: [
+        { nameSnapshot: 'Monthly Plan', quantity: 1, unitPricePaise: 300000, lineTotalPaise: 300000 },
+        { nameSnapshot: 'Installation Charges', quantity: 1, unitPricePaise: 400000, lineTotalPaise: 400000 },
+      ],
+    }, undefined, (value) => { top = value; });
+    expect(base.toString()).toContain('(Installation Charges)');
+    if (status === 'VOID') expect(base.toString()).toContain('(VOID)');
+    const output = await finishCustomerInvoice(base, top, customerInvoiceTerms, 'DUE-SYNTHETIC', invoiceBusiness, status === 'VOID');
+    const pdf = await PDFDocument.load(output);
+    expect(pdf.getPageCount()).toBe(1);
+    expect(pdf.getPage(0).getSize()).toEqual({ width: 595, height: 842 });
   });
   it('renders a branded A4 invoice with repeated table headers across pages', () => {
     const pdf = invoicePdf({
@@ -684,7 +799,7 @@ describe('financial calculations and safeguards', () => {
     expect(invoiceFind).toHaveBeenCalledWith(
       expect.objectContaining({
         customerId: customerSession.customerId,
-        status: { $ne: 'DRAFT' },
+        status: { $nin: ['DRAFT', 'VOID'] },
       }),
     );
     expect(paymentFind).toHaveBeenCalledWith({ customerId: customerSession.customerId });

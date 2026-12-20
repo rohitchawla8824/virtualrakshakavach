@@ -12,6 +12,7 @@ export type CustomerRecord = {
   phone?: string;
   cameraCount?: number;
   installationChargePaise?: number;
+  installationInvoicedPaise?: number;
   installationChargeBilled?: boolean;
   installationSponsored?: boolean;
   referral?: {

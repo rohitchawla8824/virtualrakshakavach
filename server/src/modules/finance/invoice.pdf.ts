@@ -215,6 +215,7 @@ export function invoicePdf(
     line(38, 774, 557, 774, '0.78 0.06 0.18');
     line(38, 38, 557, 38);
     text(`${invoice.invoiceNumber}  |  Page ${pageNumber}`, 38, 23, 7, false, '0.38 0.38 0.41');
+    if (invoice.status === 'VOID') text('VOID', 478, 802, 20, true, '1 0.8 0.8');
     if (first) {
       text(invoice.documentTitle ?? 'INVOICE', 38, 744, 20, true, '0.78 0.06 0.18');
       text(`${invoice.documentTitle === 'SUBSCRIPTION STATEMENT' ? 'Statement' : 'Invoice'} date  ${date(invoice.issuedAt)}`, 38, 720, 9);

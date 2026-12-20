@@ -126,17 +126,31 @@ function assertPaiseTotal(values: number[]) {
   return Number(total);
 }
 
-async function installationChargeBilled(customerId: string) {
-  return Boolean(
-    await InvoiceModel.exists({
-      customerId,
-      status: { $nin: ['DRAFT', 'VOID'] },
-      $or: [
-        { installationChargeCustomerId: customerId },
-        { 'lines.chargeType': 'INSTALLATION_CHARGE' },
-      ],
-    }),
+const legacyInstallationName = /^\s*Installation Charges?\s*$/i;
+
+async function getInvoicedInstallationCharge(customerId: string) {
+  const invoice = await InvoiceModel.findOne({
+    customerId,
+    status: { $nin: ['DRAFT', 'VOID'] },
+    $or: [
+      { installationChargeCustomerId: customerId },
+      { 'lines.chargeType': 'INSTALLATION_CHARGE' },
+      { 'lines.nameSnapshot': legacyInstallationName },
+      { 'lines.descriptionSnapshot': legacyInstallationName },
+    ],
+  })
+    .select('lines')
+    .sort({ issuedAt: -1, _id: -1 })
+    .lean();
+  const lines = invoice?.lines.filter((line) =>
+    line.chargeType === 'INSTALLATION_CHARGE' ||
+    legacyInstallationName.test(line.nameSnapshot) ||
+    legacyInstallationName.test(line.descriptionSnapshot ?? ''),
   );
+  return {
+    billed: Boolean(invoice),
+    amountPaise: lines?.length ? assertPaiseTotal(lines.map((line) => line.lineTotalPaise)) : undefined,
+  };
 }
 
 async function findAccessibleCustomer(customerId: string, auth: AuthContext) {
@@ -323,9 +337,9 @@ export async function getCustomer(customerId: string, auth: AuthContext) {
   const rewardFilter = {
     'referral.referrerId': customer._id, 'referral.rewardRecipient': 'REFERRER',
   } as const;
-  const [financialSummary, isInstallationChargeBilled, rewards, deletedRewards] = await Promise.all([
+  const [financialSummary, invoicedInstallation, rewards, deletedRewards] = await Promise.all([
     getFinancialSummary(customer._id.toString()),
-    installationChargeBilled(String(customer._id)),
+    getInvoicedInstallationCharge(String(customer._id)),
     auth.role === 'EMPLOYEE' ? [] : CustomerModel.find(rewardFilter).select('customerNumber referral').lean(),
     auth.role === 'EMPLOYEE' ? [] : DeletedCustomerReferralModel.find(rewardFilter).select('customerNumber referral deletedAt').lean(),
   ]);
@@ -375,8 +389,9 @@ export async function getCustomer(customerId: string, auth: AuthContext) {
         status: referralRewardStatus(item.referral),
       }] : []),
       installationChargePaise: customer.installationChargePaise ?? 0,
+      installationInvoicedPaise: invoicedInstallation.amountPaise,
       installationSponsored: Boolean(customer.referral?.installationWaived),
-      installationChargeBilled: isInstallationChargeBilled,
+      installationChargeBilled: invoicedInstallation.billed,
       currentSubscription: currentSubscription
         ? {
             id: String(currentSubscription._id),
@@ -965,7 +980,12 @@ export async function updateCustomer(
     action: 'CUSTOMER_UPDATED',
     entityType: 'Customer',
     entityId: customer._id,
-    metadata: { fields: [...Object.keys(update), ...Object.keys(unset)] },
+    metadata: {
+      fields: [...Object.keys(update), ...Object.keys(unset)],
+      ...(input.installationChargePaise !== undefined && input.installationChargePaise !== current.installationChargePaise
+        ? { installationChargeBeforePaise: current.installationChargePaise ?? 0, installationChargeAfterPaise: input.installationChargePaise }
+        : {}),
+    },
   });
   return customer;
 }

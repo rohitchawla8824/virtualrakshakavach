@@ -170,6 +170,34 @@ describe('customer management service', () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => vi.restoreAllMocks());
 
+  it.each([
+    [480_000, null, undefined],
+    [0, { nameSnapshot: 'Installation Charges', chargeType: 'INSTALLATION_CHARGE', lineTotalPaise: 400_000 }, 400_000],
+    [0, { nameSnapshot: 'Site setup', descriptionSnapshot: 'Installation Charge', lineTotalPaise: 350_000 }, 350_000],
+    [0, { nameSnapshot: 'Installation Charges', chargeType: 'INSTALLATION_CHARGE', lineTotalPaise: 0 }, 0],
+  ] as const)('returns configured and invoiced installation amounts separately (%j)', async (configured, line, invoiced) => {
+    const _id = new Types.ObjectId();
+    vi.spyOn(CustomerModel, 'findOne').mockReturnValue(chain({ _id, installationChargePaise: configured }) as never);
+    vi.spyOn(CustomerModel, 'find').mockReturnValue(chain([]) as never);
+    vi.spyOn(DeletedCustomerReferralModel, 'find').mockReturnValue(chain([]) as never);
+    vi.spyOn(SubscriptionModel, 'findOne').mockReturnValue(chain(null) as never);
+    vi.spyOn(InvoiceModel, 'find').mockReturnValue(chain([]) as never);
+    vi.spyOn(PaymentModel, 'find').mockReturnValue(chain([]) as never);
+    const findInvoice = vi.spyOn(InvoiceModel, 'findOne').mockReturnValue(chain(line ? {
+      lines: [line, { nameSnapshot: 'Monitoring plan', lineTotalPaise: 300_000 }],
+    } : null) as never);
+
+    const { customer } = await getCustomer(String(_id), admin);
+
+    expect(customer.installationChargePaise).toBe(configured);
+    expect(customer.installationInvoicedPaise).toBe(invoiced);
+    expect(customer.installationChargeBilled).toBe(Boolean(line));
+    expect(findInvoice).toHaveBeenCalledWith(expect.objectContaining({
+      customerId: String(_id),
+      status: { $nin: ['DRAFT', 'VOID'] },
+    }));
+  });
+
   it('limits employee customer searches to assigned records and paginates', async () => {
     const query = chain([]);
     vi.spyOn(CustomerModel, 'find').mockReturnValue(query as never);

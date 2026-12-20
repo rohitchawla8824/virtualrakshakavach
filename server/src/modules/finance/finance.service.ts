@@ -9,6 +9,7 @@ import { AuditLogModel } from '../operations/operations.model.js';
 import { enqueueForCustomer, enqueueForActiveAdmins } from '../operations/notification.service.js';
 import {
   calculateInvoiceLines,
+  collectionComponents,
   calculateOutstanding,
   allocateFifo,
   canReserveAllocationRefund,
@@ -643,18 +644,20 @@ export async function issueInvoice(invoiceId: string, auth: AuthContext) {
 }
 
 export async function voidInvoice(invoiceId: string, reason: string, auth: AuthContext) {
-  if (auth.role === 'CUSTOMER') throw denied();
-  permission(auth, 'invoices:create');
+  if (auth.role !== 'ADMIN') throw denied();
+  reason = reason.trim();
+  if (reason.length < 3 || reason.length > 500)
+    throw new AuthError(400, 'INVALID_VOID_REASON', 'Enter a reason of 3 to 500 characters.');
   if (!Types.ObjectId.isValid(invoiceId)) throw notFound();
   return inTransaction(async (session) => {
     const invoice = await InvoiceModel.findById(invoiceId).select('+onlineReservedPaise').session(session);
     if (!invoice) throw notFound();
-    if (auth.role !== 'ADMIN')
-      await accessibleCustomer(String(invoice.customerId), auth, 'invoices:create');
+    if (['PAID', 'PARTIALLY_PAID'].includes(invoice.status))
+      throw new AuthError(409, 'INVOICE_HAS_PAYMENTS', 'Use the approved refund or adjustment workflow for invoices with payments.');
     if (!['DRAFT', 'ISSUED', 'OVERDUE'].includes(invoice.status))
       throw new AuthError(409, 'INVOICE_NOT_CANCELLABLE', 'This invoice cannot be cancelled.');
     const subscriptionInvoice = invoice.subscriptionId && invoice.sourceKey?.startsWith('subscription:') &&
-      invoice.lines.length === 1 && await SubscriptionModel.exists({
+      invoice.lines.filter((line) => line.chargeType !== 'INSTALLATION_CHARGE').length === 1 && await SubscriptionModel.exists({
         _id: invoice.subscriptionId, customerId: invoice.customerId, invoiceId: invoice._id,
       }).session(session);
     if (invoice.status !== 'DRAFT' && !subscriptionInvoice &&
@@ -685,6 +688,8 @@ export async function voidInvoice(invoiceId: string, reason: string, auth: AuthC
         );
       }
     }
+    const actor = await UserModel.findById(auth.userId).select('email').session(session).lean();
+    invoice.cancelledByName = actor?.email ?? undefined;
     invoice.status = 'VOID';
     invoice.set('installationChargeCustomerId', undefined);
     invoice.cancellationReason = reason;
@@ -707,6 +712,79 @@ export async function voidInvoice(invoiceId: string, reason: string, auth: AuthC
   });
 }
 
+export async function reissueSubscriptionInvoice(invoiceId: string, auth: AuthContext) {
+  if (auth.role !== 'ADMIN') throw denied();
+  if (!Types.ObjectId.isValid(invoiceId)) throw notFound();
+  return inTransaction(async (session) => {
+    const original = await InvoiceModel.findById(invoiceId).session(session).lean();
+    if (!original) throw notFound();
+    if (!canReissueSubscriptionInvoice(original))
+      throw new AuthError(409, 'INVOICE_NOT_REISSUABLE', 'Only an issued subscription invoice with a voided installation charge can be reissued here.');
+
+    const sourceKey = `subscription:reissue:${invoiceId}`;
+    const existing = await InvoiceModel.findOne({ sourceKey }).session(session);
+    if (existing) return existing;
+    const subscription = await SubscriptionModel.findOne({
+      _id: original.subscriptionId, customerId: original.customerId, invoiceId: original._id,
+    }).session(session);
+    const activeCustomer = await CustomerModel.exists({
+      _id: original.customerId, status: 'ACTIVE', archivedAt: null,
+    }).session(session);
+    if (!subscription || !activeCustomer)
+      throw new AuthError(409, 'SUBSCRIPTION_NOT_REISSUABLE', 'The original subscription must still be linked to an active customer.');
+    if (await InvoiceModel.exists({
+      customerId: original.customerId, status: { $nin: ['VOID', 'DRAFT'] },
+      $or: [
+        { installationChargeCustomerId: original.customerId },
+        { 'lines.chargeType': 'INSTALLATION_CHARGE' },
+      ],
+    }).session(session)) throw installationChargeAlreadyInvoiced();
+
+    const replacementId = new Types.ObjectId();
+    const now = new Date();
+    const [replacement] = await InvoiceModel.create([{
+      ...original,
+      _id: replacementId,
+      invoiceNumber: `DUE-${replacementId.toString().toUpperCase()}`,
+      status: 'ISSUED',
+      installationChargeCustomerId: original.customerId,
+      sourceKey,
+      issuedAt: now,
+      dueAt: original.dueAt > now ? original.dueAt : now,
+      cancellationReason: undefined,
+      cancelledAt: undefined,
+      cancelledByUserId: undefined,
+      cancelledByName: undefined,
+      createdAt: undefined,
+      updatedAt: undefined,
+    }], { session });
+    subscription.invoiceId = replacementId;
+    await subscription.save({ session });
+    await AuditLogModel.create([{
+      actorUserId: auth.userId,
+      action: 'SUBSCRIPTION_INVOICE_REISSUED',
+      entityType: 'Invoice',
+      entityId: replacementId,
+      metadata: { originalInvoiceId: original._id, originalInvoiceNumber: original.invoiceNumber },
+    }], { session });
+    return replacement;
+  }).catch((error: unknown) => {
+    if (isInstallationChargeDuplicate(error)) throw installationChargeAlreadyInvoiced();
+    throw error;
+  });
+}
+
+function canReissueSubscriptionInvoice(invoice: {
+  status: string;
+  sourceKey?: string | null;
+  subscriptionId?: unknown;
+  lines: readonly { chargeType?: string | null }[];
+}) {
+  return invoice.status === 'VOID' && Boolean(invoice.subscriptionId) &&
+    Boolean(invoice.sourceKey?.startsWith('subscription:')) &&
+    invoice.lines.some((line) => line.chargeType === 'INSTALLATION_CHARGE');
+}
+
 type InvoiceListArgs = {
     page: number;
     limit: number;
@@ -717,6 +795,7 @@ type InvoiceListArgs = {
     from?: string;
     to?: string;
     view?: 'consolidated';
+    tab?: 'ALL' | 'PAID' | 'UNPAID' | 'VOID';
 };
 
 const openInvoiceStatuses = ['ISSUED', 'OVERDUE', 'PARTIALLY_PAID'] as const;
@@ -886,6 +965,8 @@ async function listSubscriptionStatements(customerScope: unknown) {
 }
 
 export async function listInvoices(auth: AuthContext, args: InvoiceListArgs) {
+  const voidView = args.tab === 'VOID' || (!args.tab && args.status === 'VOID');
+  if (voidView && auth.role !== 'ADMIN') throw denied();
   const filter: Record<string, unknown> = {};
   if (auth.role === 'CUSTOMER') {
     if (!auth.customerId) throw denied();
@@ -919,11 +1000,14 @@ export async function listInvoices(auth: AuthContext, args: InvoiceListArgs) {
         : { $in: customers };
     }
   }
-  if (args.status) filter.status = args.status;
-  else if (args.paymentStatus === 'PAID') filter.status = 'PAID';
+  if (voidView) filter.status = 'VOID';
+  else if (args.tab === 'PAID' || (!args.tab && args.paymentStatus === 'PAID')) filter.status = 'PAID';
+  else if (args.tab === 'UNPAID') filter.status = { $in: openInvoiceStatuses };
+  else if (args.tab === 'ALL') filter.status = { $in: [...openInvoiceStatuses, 'PAID', ...(auth.role === 'CUSTOMER' ? [] : ['DRAFT'])] };
+  else if (args.status) filter.status = args.status;
   else if (args.paymentStatus === 'PARTIALLY_PAID') filter.status = 'PARTIALLY_PAID';
   else if (args.paymentStatus === 'UNPAID') filter.status = { $in: ['ISSUED', 'OVERDUE'] };
-  else if (auth.role === 'CUSTOMER') filter.status = { $ne: 'DRAFT' };
+  else filter.status = { $nin: auth.role === 'CUSTOMER' ? ['DRAFT', 'VOID'] : ['VOID'] };
   if (args.from || args.to) {
     filter.issuedAt = {
       ...(args.from ? { $gte: new Date(args.from) } : {}),
@@ -932,15 +1016,21 @@ export async function listInvoices(auth: AuthContext, args: InvoiceListArgs) {
   }
   if (args.q) {
     const escaped = args.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(escaped, 'i');
     const customerMatches = await CustomerModel.find({
-      displayName: new RegExp(escaped, 'i'),
+      $or: [{ displayName: pattern }, { customerNumber: pattern }],
     }).distinct('_id');
     filter.$or = [
-      { invoiceNumber: new RegExp(escaped, 'i') },
+      { invoiceNumber: pattern },
+      { 'customerSnapshot.displayName': pattern },
+      { 'customerSnapshot.customerNumber': pattern },
       { customerId: { $in: customerMatches } },
     ];
   }
-  if (args.view === 'consolidated') return listConsolidatedInvoices(filter, args, auth.customerId);
+  if (args.view === 'consolidated' && !voidView) {
+    const filters = args.tab ? { ...args, status: undefined, paymentStatus: undefined } : args;
+    return listConsolidatedInvoices(filter, filters, auth.customerId);
+  }
   const [items, total] = await Promise.all([
     InvoiceModel.find(filter)
       .sort({ issuedAt: -1 })
@@ -974,7 +1064,7 @@ export async function listInvoices(auth: AuthContext, args: InvoiceListArgs) {
 
 // The caller supplies a filter that has already been limited to authorized customers.
 export async function listConsolidatedInvoices(filter: Record<string, unknown>, args: InvoiceListArgs, owner?: string) {
-  const openStatements = args.paymentStatus === 'PAID' || (args.status && !openInvoiceStatuses.some((status) => status === args.status))
+  const openStatements = args.tab === 'PAID' || args.paymentStatus === 'PAID' || (args.status && !openInvoiceStatuses.some((status) => status === args.status))
     ? [] : await listSubscriptionStatements(filter.customerId);
   const statements = openStatements.filter((statement) => {
     if (args.status && args.status !== statement.status) return false;
@@ -1624,13 +1714,52 @@ export async function getPaymentSubmissionProof(submissionId: string, auth: Auth
   return { data: submission.proofData, contentType: submission.proofContentType };
 }
 
+type CollectionPayment = Pick<InstanceType<typeof PaymentModel>, '_id' | 'receiptBalanceSnapshots'>;
+
+async function paymentCollectionComponents(payments: CollectionPayment[]) {
+  const paymentById = new Map(payments.map((payment) => [String(payment._id), payment]));
+  const relevant = await PaymentAllocationModel.find({ paymentId: { $in: payments.map((payment) => payment._id) } })
+    .select('invoiceId').lean();
+  const ids = [...new Set(relevant.map((allocation) => String(allocation.invoiceId)))];
+  const [invoices, history] = await Promise.all([
+    InvoiceModel.find({ _id: { $in: ids }, status: { $nin: ['DRAFT', 'VOID'] } })
+      .select('subscriptionId lines totalPaise').lean(),
+    PaymentAllocationModel.find({ invoiceId: { $in: ids } })
+      .populate<{ paymentId: { _id: Types.ObjectId; status: string; receiptBalanceSnapshots?: CollectionPayment['receiptBalanceSnapshots'] } | null }>('paymentId', 'status receiptBalanceSnapshots')
+      .sort({ createdAt: 1, _id: 1 }).lean(),
+  ]);
+  const invoiceById = new Map(invoices.map((invoice) => [String(invoice._id), invoice]));
+  const priorByInvoice = new Map<string, number>();
+  const components = new Map<string, { subscriptionPaise: number; installationPaise: number }>();
+  for (const allocation of history) {
+    const invoiceId = String(allocation.invoiceId);
+    const invoice = invoiceById.get(invoiceId);
+    if (!invoice || allocation.paymentId?.status !== 'SUCCEEDED') continue;
+    const paymentId = String(allocation.paymentId._id);
+    const snapshot = allocation.paymentId.receiptBalanceSnapshots?.find((entry) => String(entry.invoiceId) === invoiceId);
+    const prior = snapshot
+      ? Math.max(0, (snapshot.totalPayablePaise ?? invoice.totalPaise) - snapshot.previousOutstandingPaise)
+      : priorByInvoice.get(invoiceId) ?? 0;
+    priorByInvoice.set(invoiceId, prior + allocation.amountPaise);
+    if (!paymentById.has(paymentId)) continue;
+    const split = collectionComponents(invoice, prior, allocation.amountPaise);
+    const running = components.get(paymentId) ?? { subscriptionPaise: 0, installationPaise: 0 };
+    running.subscriptionPaise += split.subscriptionPaise;
+    running.installationPaise += split.installationPaise;
+    components.set(paymentId, running);
+  }
+  return components;
+}
+
 export async function listPayments(
   auth: AuthContext,
-  args: { page: number; limit: number; customerId?: string; status?: string },
+  args: { page: number; limit: number; customerId?: string; status?: string; view?: 'collections' },
 ) {
   const filter: Record<string, unknown> = {};
-  if (auth.role === 'CUSTOMER') filter.customerId = auth.customerId;
-  else {
+  if (auth.role === 'CUSTOMER') {
+    if (!auth.customerId) throw denied();
+    filter.customerId = auth.customerId;
+  } else {
     permission(auth, 'finance:read');
     if (args.customerId) {
       await accessibleCustomer(args.customerId, auth);
@@ -1643,7 +1772,11 @@ export async function listPayments(
       filter.customerId = args.customerId ? new Types.ObjectId(args.customerId) : { $in: assigned };
     }
   }
-  if (args.status) filter.status = args.status;
+  if (args.view === 'collections') {
+    filter.status = 'SUCCEEDED';
+    filter.method = { $ne: 'RAZORPAY_SANDBOX' };
+  }
+  else if (args.status) filter.status = args.status;
   const [items, total] = await Promise.all([
     PaymentModel.find(filter)
       .sort({ createdAt: -1 })
@@ -1652,8 +1785,18 @@ export async function listPayments(
       .lean(),
     PaymentModel.countDocuments(filter),
   ]);
+  const components = args.view === 'collections' && items.length ? await paymentCollectionComponents(items) : undefined;
   return {
-    items,
+    items: components ? items.map((payment) => {
+      const split = components.get(String(payment._id)) ?? { subscriptionPaise: 0, installationPaise: 0 };
+      return {
+        ...payment,
+        collectionBreakdown: {
+          ...split,
+          otherPaise: payment.amountPaise - split.subscriptionPaise - split.installationPaise,
+        },
+      };
+    }) : items,
     pagination: { page: args.page, limit: args.limit, total, pages: Math.ceil(total / args.limit) },
   };
 }
@@ -1662,7 +1805,8 @@ export async function getInvoice(invoiceId: string, auth: AuthContext) {
   if (!Types.ObjectId.isValid(invoiceId)) throw notFound();
   const invoice = await InvoiceModel.findById(invoiceId).lean();
   if (!invoice) throw notFound();
-  if (auth.role === 'CUSTOMER' && invoice.status === 'DRAFT') throw notFound();
+  if ((auth.role === 'CUSTOMER' && invoice.status === 'DRAFT') ||
+    (auth.role !== 'ADMIN' && invoice.status === 'VOID')) throw notFound();
   if (auth.role !== 'ADMIN' || invoice.status !== 'VOID') {
     await accessibleCustomer(
       String(invoice.customerId),
@@ -1709,10 +1853,11 @@ export async function getInvoice(invoiceId: string, auth: AuthContext) {
         }
       : {}),
     taxablePaise: invoice.taxablePaise ?? invoice.subtotalPaise - invoice.discountPaise,
+    canReissue: auth.role === 'ADMIN' && canReissueSubscriptionInvoice(invoice),
     paidPaise,
-    outstandingPaise,
+    outstandingPaise: invoice.status === 'VOID' ? 0 : outstandingPaise,
     ...(upiPaymentLink ? { upiPaymentLink } : {}),
-    paymentStatus: invoicePaymentStatus(paidPaise, outstandingPaise, Boolean(pending)),
+    paymentStatus: invoice.status === 'VOID' ? 'VOID' : invoicePaymentStatus(paidPaise, outstandingPaise, Boolean(pending)),
     paymentHistory: allocations,
   };
 }
@@ -2174,6 +2319,14 @@ export async function ledger(auth: AuthContext, customerId: string) {
       invoicedPaise: Number(invoiced),
       receivedPaise: Number(received),
       refundedPaise: Number(refunded),
+      ...invoices.reduce((summary, invoice) => {
+        const collected = collectionComponents(invoice, 0, Math.max(0, amounts.get(String(invoice._id)) ?? 0)).installationPaise;
+        const billed = invoice.lines.reduce((sum, line) => sum + (line.chargeType === 'INSTALLATION_CHARGE' ? line.lineTotalPaise : 0), 0);
+        return {
+          installationCollectedPaise: summary.installationCollectedPaise + collected,
+          installationOutstandingPaise: summary.installationOutstandingPaise + billed - collected,
+        };
+      }, { installationCollectedPaise: 0, installationOutstandingPaise: 0 }),
       allocatedPaise: Number(allocated),
       outstandingPaise: Math.max(0, Number(invoiced - allocated)),
       advancePaise: Math.max(0, Number(received - refunded - allocated)),

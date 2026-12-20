@@ -102,6 +102,7 @@ it('bills the new customer normally and queues two free months for the existing 
   );
   vi.spyOn(SubscriptionEventModel, 'create').mockResolvedValue([] as never);
   const invoices = vi.spyOn(InvoiceModel, 'create').mockResolvedValue([] as never);
+  vi.spyOn(InvoiceModel, 'exists').mockReturnValue(query(null));
   const payments = vi.spyOn(PaymentModel, 'create');
 
   await expect(createCustomer({ ...onboarding, subscriptionPlanId: String(planId), cameraCount: 2 }, admin))
@@ -217,19 +218,22 @@ it.each([false, true])('resumes billing at saved camera pricing exactly once (re
     query(paid.referralBillingPending ? paid : null),
   );
   vi.spyOn(CustomerModel, 'findOne').mockReturnValue(query({
-    _id: customerId, displayName: 'SYNTHETIC SHOP', ...(referrerResume ? {} : { referral: { startsAt } }),
+    _id: customerId, displayName: 'SYNTHETIC SHOP', ...(referrerResume ? {} : { referral: { startsAt, installationWaived: true } }),
   }));
   const updateCustomer = vi.spyOn(CustomerModel, 'updateOne').mockResolvedValue({} as never);
   vi.spyOn(SubscriptionModel, 'updateOne').mockResolvedValue({} as never);
   vi.spyOn(AuditLogModel, 'create').mockResolvedValue([] as never);
   const invoice = vi.spyOn(InvoiceModel, 'create').mockResolvedValue([] as never);
+  vi.spyOn(InvoiceModel, 'exists').mockReturnValue(query(null));
 
   await billDueReferralPeriods(startsAt);
   await billDueReferralPeriods(startsAt);
   expect(dueQuery).toHaveBeenCalledWith({ referralBillingPending: true, startsAt: { $lte: startsAt } });
   expect(invoice).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({
     customerId, totalPaise: 600000, status: 'ISSUED', serviceStartsAt: startsAt,
-    lines: [expect.objectContaining({ quantity: 2, unitPricePaise: 300000 })],
+    lines: [expect.objectContaining({ quantity: 2, unitPricePaise: 300000 }), ...(referrerResume ? [] : [
+      expect.objectContaining({ nameSnapshot: 'Installation Charges', chargeType: 'INSTALLATION_CHARGE', lineTotalPaise: 0 }),
+    ])],
   })], { session });
   expect(paid.referralBillingPending).toBe(false);
   if (referrerResume) {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import mongoose from 'mongoose';
 import { app } from '../src/app.js';
 import type { AuthContext } from '../src/modules/auth/auth.types.js';
 import {
@@ -161,19 +162,24 @@ describe('subscription rules', () => {
   });
 
   it('uses camera quantity for a standard plan and bills a fixed custom amount once', async () => {
+    const session = {};
+    vi.spyOn(mongoose.connection, 'transaction').mockImplementation(async (work) => work(session as never));
     const plan = new PlanModel(template);
     vi.spyOn(PlanModel, 'findOne').mockReturnValue(chain(plan) as never);
     vi.spyOn(CustomerModel, 'findOne').mockReturnValue(chain({ _id: customerProfileId }) as never);
-    vi.spyOn(CustomerModel, 'findById').mockReturnValue(chain({ cameraCount: 2 }) as never);
+    vi.spyOn(CustomerModel, 'findById').mockReturnValue(chain({ cameraCount: 2, installationChargePaise: 400000 }) as never);
     vi.spyOn(SubscriptionModel, 'exists').mockResolvedValue(null);
-    vi.spyOn(SubscriptionModel, 'create').mockImplementation((async (data: object) => {
-      const subscription = new SubscriptionModel(data);
+    vi.spyOn(InvoiceModel, 'exists')
+      .mockReturnValueOnce({ session: vi.fn().mockResolvedValue(null) } as never)
+      .mockReturnValueOnce({ session: vi.fn().mockResolvedValue({ _id: 'prior' }) } as never);
+    vi.spyOn(SubscriptionModel, 'create').mockImplementation((async (data: object[]) => {
+      const subscription = new SubscriptionModel(data[0]);
       vi.spyOn(subscription, 'save').mockResolvedValue(subscription as never);
-      return subscription;
+      return [subscription];
     }) as never);
     const createInvoice = vi
       .spyOn(InvoiceModel, 'create')
-      .mockImplementation((async (data: object) => new InvoiceModel(data)) as never);
+      .mockImplementation((async (data: object[]) => [new InvoiceModel(data[0])]) as never);
     vi.spyOn(SubscriptionEventModel, 'create').mockResolvedValue({} as never);
     const base = { customerId: customerProfileId, startsAt: '2026-12-10T00:00:00Z' };
     const standard = await assignSubscription({ ...base, planId: plan.id }, admin);
@@ -182,6 +188,13 @@ describe('subscription rules', () => {
       cameraCount: 2,
       paymentStatus: 'UNPAID',
     });
+    expect(createInvoice).toHaveBeenLastCalledWith([expect.objectContaining({
+      totalPaise: 1000000,
+      lines: [
+        expect.objectContaining({ lineTotalPaise: 600000 }),
+        expect.objectContaining({ nameSnapshot: 'Installation Charges', lineTotalPaise: 400000 }),
+      ],
+    })], { session });
     const custom = await assignSubscription(
       {
         ...base,
@@ -197,12 +210,12 @@ describe('subscription rules', () => {
       fixedAmount: true,
     });
     expect(createInvoice).toHaveBeenLastCalledWith(
-      expect.objectContaining({
+      [expect.objectContaining({
         totalPaise: 600001,
         lines: [
           expect.objectContaining({ quantity: 1, unitPricePaise: 600001, lineTotalPaise: 600001 }),
         ],
-      }),
+      })], { session },
     );
     expect(standard.amountPaise).toBe(600000);
   });

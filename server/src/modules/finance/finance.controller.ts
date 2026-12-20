@@ -23,6 +23,7 @@ import {
   listRefunds,
   listTaxConfigurations,
   recordPayment,
+  reissueSubscriptionInvoice,
   setTaxConfiguration,
   voidInvoice,
 } from './finance.service.js';
@@ -93,10 +94,12 @@ export const voidInvoiceController: RequestHandler = async (req, res) =>
       await voidInvoice(String(req.params.invoiceId), String(req.body.reason), auth(req)),
     ),
   });
+export const reissueSubscriptionInvoiceController: RequestHandler = async (req, res) =>
+  res.json({ invoice: json(await reissueSubscriptionInvoice(String(req.params.invoiceId), auth(req))) });
 export const invoicePdfController: RequestHandler = async (req, res) => {
   const actor = auth(req);
   const i = await getInvoice(String(req.params.invoiceId), actor);
-  if (['DRAFT', 'VOID'].includes(i.status) || (actor.role === 'CUSTOMER' && (i.documentKind === 'BALANCE' || !i.paidPaise)))
+  if (i.status === 'DRAFT' || (actor.role === 'CUSTOMER' && (i.documentKind === 'BALANCE' || !i.paidPaise)))
     throw new AuthError(
       404,
       'INVOICE_NOT_ISSUED',
@@ -125,7 +128,7 @@ export const invoicePdfController: RequestHandler = async (req, res) => {
     .type('application/pdf')
     .set('Cache-Control', 'private, no-store')
     .set('Content-Disposition', `${req.query.inline === '1' ? 'inline' : 'attachment'}; filename="${i.invoiceNumber}.pdf"`)
-    .send(await finishCustomerInvoice(pdf, footerTop, i.invoiceTerms ?? customerInvoiceTerms, i.invoiceNumber, business));
+    .send(await finishCustomerInvoice(pdf, footerTop, i.invoiceTerms ?? customerInvoiceTerms, i.invoiceNumber, business, i.status === 'VOID'));
 };
 export const listPaymentsController: RequestHandler = async (req, res) =>
   res.json(json(await listPayments(auth(req), req.query as never)));

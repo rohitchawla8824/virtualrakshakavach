@@ -113,6 +113,26 @@ export function calculateInvoiceLines(lines: InvoiceLineInput[]) {
     totalPaise: sum('totalPaise'),
   };
 }
+/** Split a verified allocation using the invoice snapshot's line order. */
+export function collectionComponents(
+  invoice: { subscriptionId?: unknown; lines: readonly { lineTotalPaise: number; chargeType?: string | null }[] },
+  previousPaidPaise: number,
+  amountPaise: number,
+) {
+  let offset = previousPaidPaise;
+  let remaining = amountPaise;
+  let subscriptionPaise = 0;
+  let installationPaise = 0;
+  for (const line of invoice.lines) {
+    const applied = Math.min(remaining, Math.max(0, line.lineTotalPaise - offset));
+    if (line.chargeType === 'INSTALLATION_CHARGE') installationPaise += applied;
+    else if (invoice.subscriptionId) subscriptionPaise += applied;
+    remaining -= applied;
+    offset = Math.max(0, offset - line.lineTotalPaise);
+  }
+  return { subscriptionPaise, installationPaise };
+}
+
 export function calculateOutstanding(
   totalPaise: number,
   allocationsPaise: number[],

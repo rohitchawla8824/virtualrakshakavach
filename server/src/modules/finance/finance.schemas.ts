@@ -12,6 +12,7 @@ export const invoiceListSchema = page
     paymentStatus: z.enum(['UNPAID', 'PARTIALLY_PAID', 'PAID']).optional(),
     q: z.string().trim().max(100).optional(),
     view: z.literal('consolidated').optional(),
+    tab: z.enum(['ALL', 'PAID', 'UNPAID', 'VOID']).optional(),
     from: z.iso.datetime({ offset: true }).optional(),
     to: z.iso.datetime({ offset: true }).optional(),
   })
@@ -20,6 +21,7 @@ export const invoiceListSchema = page
     path: ['to'],
   });
 export const paymentListSchema = page.extend({
+  view: z.literal('collections').optional(),
   customerId: id.optional(),
   status: z.enum(['PENDING', 'SUCCEEDED', 'FAILED', 'REVERSED']).optional(),
 });

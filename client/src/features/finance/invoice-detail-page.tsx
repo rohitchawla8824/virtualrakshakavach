@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Download, ExternalLink, Printer } from 'lucide-react';
 import { Badge, Button, Dialog, ErrorState, Panel, Skeleton } from '@/components/ui/primitives';
@@ -14,6 +14,7 @@ import {
   recordPayment,
   submitUpiPayment,
   voidInvoice,
+  reissueSubscriptionInvoice,
   type Invoice,
 } from './finance-api';
 import { printInvoice } from './print-invoice';
@@ -63,6 +64,7 @@ const statusLabel = (invoice: Invoice) =>
 export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' }) {
   const { invoiceId = '' } = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const { show, view } = useToasts();
   const [paymentAmount, setPaymentAmount] = useState('');
@@ -126,6 +128,15 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     onError: (error) =>
       show(error instanceof Error ? error.message : 'Could not issue invoice.', 'error'),
   });
+  const reissueMutation = useMutation({
+    mutationFn: () => reissueSubscriptionInvoice(invoiceId),
+    onSuccess: async ({ invoice }) => {
+      await refresh();
+      show('Replacement invoice issued.', 'success');
+      navigate(`/admin/invoices/${invoice.id}`);
+    },
+    onError: (error) => show(error instanceof Error ? error.message : 'Could not reissue invoice.', 'error'),
+  });
   const voidMutation = useMutation({
     mutationFn: ({ targetId, reason }: { targetId: string; reason: string }) => voidInvoice(targetId, reason),
     onSuccess: async () => {
@@ -136,6 +147,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       show(error instanceof Error ? error.message : 'Could not cancel invoice.', 'error'),
   });
   function confirmCancellation(targetId: string, invoiceNumber: string) {
+    if (!window.confirm('Are you sure you want to void this invoice?')) return;
     const reason = window.prompt(`Enter the reason for cancelling invoice ${invoiceNumber}:`)?.trim();
     if (reason && reason.length >= 3) voidMutation.mutate({ targetId, reason });
     else if (reason) show('Cancellation reason must be at least 3 characters.', 'error');
@@ -212,7 +224,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
   ) ?? [];
   const hasPaymentHistory = Boolean(invoice.paymentHistory?.length) || (invoice.paidPaise ?? 0) > 0;
   const paymentReviewPending = invoice.paymentStatus === 'PENDING_VERIFICATION';
-  const canCancel = canManage && !paymentReviewPending && (isStatement
+  const canCancel = role === 'ADMIN' && !paymentReviewPending && (isStatement
     ? !invoice.supersededBy && cancellablePeriods.length > 0
     : ['DRAFT', 'ISSUED', 'OVERDUE'].includes(invoice.status) && !hasPaymentHistory);
 
@@ -220,6 +232,12 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     <main className="invoice-detail-page space-y-5 p-4 sm:p-7">
       {view}
       <BackButton fallbackTo={backPath} />
+      {invoice.status === 'VOID' && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 [overflow-wrap:anywhere]">
+          <strong>VOID</strong> {invoice.cancelledAt && new Date(invoice.cancelledAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} {invoice.cancelledByName ?? invoice.cancelledByUserId}
+          {invoice.cancellationReason && <p>{invoice.cancellationReason}</p>}
+        </div>
+      )}
       {invoice.supersededBy && (
         <Panel className="p-4 text-sm">
           A newer statement includes these charges.{' '}
@@ -250,7 +268,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           </Badge>
         </div>
         <div className="flex flex-wrap gap-2">
-          {(isStatement || (role !== 'CUSTOMER' && !['DRAFT', 'VOID'].includes(invoice.status))) && (
+          {(isStatement || (role !== 'CUSTOMER' && invoice.status !== 'DRAFT')) && (
             <>
               {' '}
               <a
@@ -258,7 +276,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                 href={statementPdf}
                 download={`${invoice.invoiceNumber}.pdf`}
               >
-                <Download size={16} /> {invoice.documentKind === 'BALANCE' || isStatement ? 'Download statement' : 'Download PDF'}
+                <Download size={16} /> {invoice.status === 'VOID' ? 'Download Original PDF' : invoice.documentKind === 'BALANCE' || isStatement ? 'Download statement' : 'Download PDF'}
               </a>
               {!isStatement && <Button variant="secondary" onClick={() => printInvoice(`${statementPdf}?inline=1`, document.body)}>
                 <Printer size={16} /> {invoice.documentKind === 'BALANCE' ? 'Print statement' : 'Print invoice'}
@@ -268,6 +286,14 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
           {canManage && !isStatement && invoice.status === 'DRAFT' && (
             <Button disabled={issueMutation.isPending} onClick={() => issueMutation.mutate()}>
               {issueMutation.isPending ? 'Issuing…' : 'Issue invoice'}
+            </Button>
+          )}
+          {role === 'ADMIN' && invoice.canReissue && (
+            <Button disabled={reissueMutation.isPending} onClick={() => {
+              if (window.confirm('Reissue this subscription invoice with its original installation charge?'))
+                reissueMutation.mutate();
+            }}>
+              Reissue invoice
             </Button>
           )}
           {canCancel && (
@@ -282,7 +308,7 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                 } else setCancellationChoice({ statementId: invoiceId, invoiceId: '' });
               }}
             >
-              Cancel invoice
+              Void invoice
             </Button>
           )}
           {canManage && !isStatement && hasPaymentHistory && (

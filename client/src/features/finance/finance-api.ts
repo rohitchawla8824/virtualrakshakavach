@@ -33,6 +33,11 @@ export type Invoice = {
   totalPaise: number;
   status: string;
   issuedAt: string;
+  canReissue?: boolean;
+  cancelledAt?: string;
+  cancelledByName?: string;
+  cancelledByUserId?: string;
+  cancellationReason?: string;
   dueAt: string;
   paidPaise?: number;
   outstandingPaise?: number;
@@ -74,6 +79,7 @@ export type Payment = {
   method: string;
   status: string;
   reference?: string;
+  collectionBreakdown?: { subscriptionPaise: number; installationPaise: number; otherPaise: number };
   receivedAt?: string;
   createdAt: string;
 };
@@ -130,11 +136,15 @@ export const issueInvoice = (id: string) =>
     method: 'POST',
     body: JSON.stringify({}),
   });
+export const reissueSubscriptionInvoice = (id: string) =>
+  authenticatedApiRequest<{ invoice: Invoice }>(`/invoices/${id}/reissue`, { method: 'POST', body: '{}' });
 export const voidInvoice = (id: string, reason: string) =>
   authenticatedApiRequest<{ invoice: Invoice }>(`/invoices/${id}/void`, {
     method: 'POST',
     body: JSON.stringify({ reason }),
   });
+export const fetchCollections = (page: number) =>
+  authenticatedApiRequest<{ items: Payment[]; pagination: InvoiceListResponse['pagination'] }>(`/payments?view=collections&page=${page}`);
 export const fetchPayments = () =>
   authenticatedApiRequest<{ items: Payment[] }>('/payments?limit=100');
 export async function fetchAllPayments() {

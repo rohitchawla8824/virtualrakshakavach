@@ -28,6 +28,7 @@ import {
   recordPaymentController,
   taxConfigurationController,
   voidInvoiceController,
+  reissueSubscriptionInvoiceController,
 } from './finance.controller.js';
 import {
   createInvoiceSchema,
@@ -109,6 +110,7 @@ invoiceRouter.post(
   validateRequest({ params: id, body: invoiceVoidSchema }),
   voidInvoiceController,
 );
+invoiceRouter.post('/:invoiceId/reissue', requireCsrf, validateRequest({ params: id }), reissueSubscriptionInvoiceController);
 invoiceRouter.get('/:invoiceId/pdf', validateRequest({ params: id }), invoicePdfController);
 export const paymentRouter = Router();
 paymentRouter.use(authenticateUser);

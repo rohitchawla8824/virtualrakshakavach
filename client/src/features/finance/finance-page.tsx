@@ -33,7 +33,7 @@ import {
   fetchPaymentDetails,
   fetchPaymentSubmissions,
   decidePaymentSubmission,
-  fetchNotifications,
+  fetchCollections,
 } from './finance-api';
 
 const money = (paise: number) => {
@@ -100,7 +100,10 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [invoiceFrom, setInvoiceFrom] = useState('');
   const [invoiceTo, setInvoiceTo] = useState('');
-  const [invoicePaymentStatus, setInvoicePaymentStatus] = useState('');
+  const [invoiceTab, setInvoiceTab] = useState('ALL');
+  const [invoicePage, setInvoicePage] = useState(1);
+  const [collectionPage, setCollectionPage] = useState(1);
+  const [showCollections, setShowCollections] = useState(true);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('CASH');
   const [paymentStatus, setPaymentStatus] = useState<'SUCCEEDED' | 'FAILED'>('SUCCEEDED');
@@ -165,13 +168,12 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
     enabled: invoiceOpen,
   });
   const invoices = useQuery({
-    queryKey: ['invoices', invoiceSearch, invoiceFrom, invoiceTo, invoicePaymentStatus],
+    queryKey: ['invoices', invoiceSearch, invoiceFrom, invoiceTo, invoiceTab, invoicePage],
     queryFn: () => {
-      const params = new URLSearchParams({ limit: '100', view: 'consolidated' });
+      const params = new URLSearchParams({ page: String(invoicePage), view: 'consolidated', tab: invoiceTab });
       if (invoiceSearch.trim()) params.set('q', invoiceSearch.trim());
       if (invoiceFrom) params.set('from', new Date(`${invoiceFrom}T00:00:00+05:30`).toISOString());
       if (invoiceTo) params.set('to', new Date(`${invoiceTo}T23:59:59.999+05:30`).toISOString());
-      if (invoicePaymentStatus) params.set('paymentStatus', invoicePaymentStatus);
       return fetchFilteredInvoices(params);
     },
     enabled: canReadFinance || canInvoice,
@@ -191,11 +193,17 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
     queryFn: fetchRefunds,
     enabled: role === 'ADMIN',
   });
-  const notifications = useQuery({
-    queryKey: ['notifications'],
-    queryFn: fetchNotifications,
-    enabled: role !== 'EMPLOYEE',
+  const voidCount = useQuery({
+    queryKey: ['invoices', 'void-count'],
+    queryFn: () => fetchFilteredInvoices(new URLSearchParams({ tab: 'VOID', limit: '1' })),
+    enabled: role === 'ADMIN',
   });
+  const collections = useQuery({
+    queryKey: ['payments', 'collections', collectionPage],
+    queryFn: () => fetchCollections(collectionPage),
+    enabled: canReadFinance && showCollections,
+  });
+  const shownPayments = showCollections ? collections : payments;
   const paymentSubmissions = useQuery({
     queryKey: ['payment-submissions', 'PENDING_VERIFICATION'],
     queryFn: () => fetchPaymentSubmissions('PENDING_VERIFICATION'),
@@ -426,6 +434,8 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
             ['Received', ledger.data.summary.receivedPaise],
             ['Outstanding', ledger.data.summary.outstandingPaise],
             ['Advance', ledger.data.summary.advancePaise],
+            ['Installation collected', ledger.data.summary.installationCollectedPaise],
+            ['Installation outstanding', ledger.data.summary.installationOutstandingPaise],
           ].map(([label, value]) => (
             <Panel key={String(label)} className="min-w-0 border-t-2 border-t-[#B91C1C] p-4">
               <p className="text-sm text-slate-500">{label}</p>
@@ -436,16 +446,6 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
           ))}
         </section>
       )}
-      {notifications.data?.items.length ? (
-        <Panel className="space-y-2 border-l-4 border-l-[#B91C1C] p-4">
-          <h2 className="font-semibold">Payment notifications</h2>
-          {notifications.data.items.slice(0, 5).map((notification) => (
-            <p key={notification.id} className="text-sm text-slate-600 [overflow-wrap:anywhere]">
-              {notification.message ?? notification.type}
-            </p>
-          ))}
-        </Panel>
-      ) : null}
       {role === 'ADMIN' && (
         <Panel className="space-y-3 p-5">
           <h2 className="font-semibold">Configurable tax rates</h2>
@@ -489,38 +489,38 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
       {(canReadFinance || canInvoice) && (
         <Panel className="overflow-hidden">
           <h2 className="border-b p-5 font-semibold">Invoices</h2>
+          <nav aria-label="Invoice status" className="flex flex-wrap gap-2 border-b p-4">
+            {[
+              ['ALL', 'All Invoices'], ['PAID', 'Paid'], ['UNPAID', 'Unpaid'],
+              ...(role === 'ADMIN' ? [['VOID', 'Voided Invoices']] : []),
+            ].map(([tab, label]) => (
+              <Button key={tab} type="button" aria-pressed={invoiceTab === tab}
+                className={tab === 'VOID' ? 'border-red-700' : undefined}
+                variant={invoiceTab === tab ? undefined : 'secondary'}
+                onClick={() => { setInvoiceTab(tab); setInvoicePage(1); }}>
+                {label}{tab === 'VOID' && voidCount.data ? ' (' + voidCount.data.pagination.total + ')' : ''}
+              </Button>
+            ))}
+          </nav>
           <div className="grid gap-3 border-b p-4 sm:grid-cols-2 xl:grid-cols-4">
             <Field
               label="Search invoice or customer"
               value={invoiceSearch}
-              onChange={(event) => setInvoiceSearch(event.target.value)}
+              onChange={(event) => { setInvoiceSearch(event.target.value); setInvoicePage(1); }}
               placeholder="Invoice number or customer"
             />
             <Field
               label="From date"
               type="date"
               value={invoiceFrom}
-              onChange={(event) => setInvoiceFrom(event.target.value)}
+              onChange={(event) => { setInvoiceFrom(event.target.value); setInvoicePage(1); }}
             />
             <Field
               label="To date"
               type="date"
               value={invoiceTo}
-              onChange={(event) => setInvoiceTo(event.target.value)}
+              onChange={(event) => { setInvoiceTo(event.target.value); setInvoicePage(1); }}
             />
-            <label className="block text-sm">
-              Payment status
-              <select
-                className="field mt-1 w-full rounded-xl border p-2.5"
-                value={invoicePaymentStatus}
-                onChange={(event) => setInvoicePaymentStatus(event.target.value)}
-              >
-                <option value="">All statuses</option>
-                <option value="UNPAID">Unpaid</option>
-                <option value="PARTIALLY_PAID">Partially paid</option>
-                <option value="PAID">Paid</option>
-              </select>
-            </label>
           </div>
           {invoices.isLoading ? (
             <Skeleton className="m-5 h-12" />
@@ -595,6 +595,13 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                                   ? 'Overdue · unpaid'
                                   : i.status}
                           </Badge>
+                          {i.status === 'VOID' && (
+                            <div className="mt-2 space-y-1 text-xs [overflow-wrap:anywhere]">
+                              {i.cancelledAt && <p>Voided {day(i.cancelledAt)}</p>}
+                              <p>By {i.cancelledByName ?? i.cancelledByUserId ?? 'Unknown'}</p>
+                              {i.cancellationReason && <p>{i.cancellationReason}</p>}
+                            </div>
+                          )}
                         </td>
                         <td className="min-w-0 px-2 py-1 xl:px-4 xl:py-3">
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -613,14 +620,14 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                                   Pay Now
                                 </Link>
                               )}
-                            {!['DRAFT', 'VOID'].includes(i.status) &&
+                            {i.status !== 'DRAFT' && (i.status !== 'VOID' || role === 'ADMIN') &&
                               (role !== 'CUSTOMER' || i.subscriptionPeriods || (i.documentKind !== 'BALANCE' && Boolean(i.paidPaise))) && (
                               <a
                                 className="inline-flex min-h-10 items-center font-semibold text-red-700 underline xl:min-h-0"
                                 href={invoicePdfUrl(invoiceRouteId(i))}
                                 download={`${i.invoiceNumber}.pdf`}
                               >
-                                {i.documentKind === 'BALANCE' || i.subscriptionPeriods ? 'Statement PDF' : 'PDF'}
+                                {i.status === 'VOID' ? 'Download Original PDF' : i.documentKind === 'BALANCE' || i.subscriptionPeriods ? 'Statement PDF' : 'PDF'}
                               </a>
                             )}
                           </div>
@@ -631,9 +638,16 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
               </table>
             </div>
           )}
+          {invoices.data && (invoicePage > 1 || invoices.data.pagination.pages > 1) && (
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t p-4 text-sm">
+              <Button variant="secondary" disabled={invoicePage === 1} onClick={() => setInvoicePage(invoicePage - 1)}>Previous</Button>
+              <span>Page {invoicePage} of {Math.max(1, invoices.data.pagination.pages)}</span>
+              <Button variant="secondary" disabled={invoicePage >= invoices.data.pagination.pages} onClick={() => setInvoicePage(invoicePage + 1)}>Next</Button>
+            </div>
+          )}
         </Panel>
       )}
-      {role === 'ADMIN' && <PaidInvoicesPage admin />}
+      {role === 'ADMIN' && invoiceTab !== 'VOID' && <PaidInvoicesPage admin />}
       {canVerifyPayments && (
         <Panel className="overflow-hidden">
           <h2 className="border-b p-5 font-semibold">UPI payment verification</h2>
@@ -902,14 +916,24 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
       )}
       {canReadFinance && (
         <Panel className="overflow-hidden">
-          <h2 className="border-b p-5 font-semibold">Payment history</h2>
-          {payments.isLoading ? (
-            <Skeleton className="m-5 h-12" />
-          ) : payments.error ? (
-            <div className="p-5">
-              <ErrorState retry={() => void payments.refetch()} />
+          <div className="flex flex-wrap items-center gap-2 border-b p-4" aria-label="Payment records">
+            <Button aria-pressed={showCollections} variant={showCollections ? undefined : 'secondary'} onClick={() => setShowCollections(true)}>All Collections</Button>
+            <Button aria-pressed={!showCollections} variant={showCollections ? 'secondary' : undefined} onClick={() => setShowCollections(false)}>Payment history</Button>
+          </div>
+          {showCollections && collections.data && (collectionPage > 1 || collections.data.pagination.pages > 1) && (
+            <div className="flex flex-wrap items-center justify-end gap-2 border-b p-4 text-sm">
+              <Button variant="secondary" disabled={collectionPage === 1} onClick={() => setCollectionPage(collectionPage - 1)}>Previous</Button>
+              <span>Page {collectionPage} of {Math.max(1, collections.data.pagination.pages)}</span>
+              <Button variant="secondary" disabled={collectionPage >= collections.data.pagination.pages} onClick={() => setCollectionPage(collectionPage + 1)}>Next</Button>
             </div>
-          ) : !payments.data?.items.length ? (
+          )}
+          {shownPayments.isLoading ? (
+            <Skeleton className="m-5 h-12" />
+          ) : shownPayments.error ? (
+            <div className="p-5">
+              <ErrorState retry={() => void shownPayments.refetch()} />
+            </div>
+          ) : !shownPayments.data?.items.length ? (
             <EmptyState
               title="No payments"
               description="Manual payment records will appear here."
@@ -927,7 +951,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                   </tr>
                 </thead>
                 <tbody className="block xl:table-row-group">
-                  {payments.data.items
+                  {shownPayments.data.items
                     .filter(
                       (p) => role !== 'CUSTOMER' || p.customerId === ownCustomer.data?.customer.id,
                     )
@@ -943,6 +967,13 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
                         <td className="min-w-0 px-2 py-1 font-semibold tabular-nums [overflow-wrap:anywhere] xl:px-4 xl:py-3">
                           <span className="block text-xs text-slate-500 xl:hidden">Amount</span>
                           {money(p.amountPaise)}
+                          {p.collectionBreakdown && (
+                            <div className="mt-1 text-xs font-normal">
+                              <p>Subscription {money(p.collectionBreakdown.subscriptionPaise)}</p>
+                              <p>Installation {money(p.collectionBreakdown.installationPaise)}</p>
+                              {p.collectionBreakdown.otherPaise > 0 && <p>Other or advance {money(p.collectionBreakdown.otherPaise)}</p>}
+                            </div>
+                          )}
                         </td>
                         <td className="min-w-0 px-2 py-1 [overflow-wrap:anywhere] xl:px-4 xl:py-3">
                           <span className="block text-xs text-slate-500 xl:hidden">Method</span>

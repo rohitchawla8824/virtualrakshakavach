@@ -1299,6 +1299,17 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
         ? 'Customers'
         : 'Assigned customers';
   const currentCustomer = detail.data?.customer;
+  const configuredInstallation = currentCustomer?.installationChargePaise ?? 0;
+  const invoicedInstallation = currentCustomer?.installationInvoicedPaise;
+  const sponsoredInstallation = currentCustomer?.installationSponsored
+    ? currentCustomer.referral?.sponsoredInstallationPaise
+    : undefined;
+  const showInvoicedInstallation =
+    !currentCustomer?.installationSponsored && configuredInstallation === 0 && (invoicedInstallation ?? 0) > 0;
+  const installationAmount = sponsoredInstallation ?? (showInvoicedInstallation ? invoicedInstallation : configuredInstallation);
+  const installationLabel = sponsoredInstallation !== undefined
+    ? 'Company installation cost'
+    : showInvoicedInstallation ? 'Invoiced installation charge' : 'Installation charge';
   const backPath = ownPortal ? '/portal' : `/${role.toLowerCase()}`;
 
   return (
@@ -1616,8 +1627,8 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                     </p>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       <p className="text-sm font-medium text-slate-700">
-                        Installation charge:{' '}
-                        {formatRupees(currentCustomer?.installationChargePaise ?? 0)}
+                        {installationLabel} {formatRupees(installationAmount)}
+                        {sponsoredInstallation !== undefined && <> · Customer payable {formatRupees(0)}</>}
                       </p>
                       <Badge tone={currentCustomer?.installationChargeBilled || currentCustomer?.installationSponsored ? 'green' : 'slate'}>
                         {currentCustomer?.installationSponsored ? 'Company Sponsored' : currentCustomer?.installationChargeBilled ? 'Billed' : 'Not invoiced'}

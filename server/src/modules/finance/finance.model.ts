@@ -68,6 +68,7 @@ const invoiceSchema = new Schema(
     notes: { type: String, trim: true, maxlength: 2_000 },
     paymentTerms: { type: String, trim: true, maxlength: 1_000 },
     paymentInstructions: { type: String, trim: true, maxlength: 1_000 },
+    cancelledByName: String,
     cancellationReason: { type: String, trim: true, maxlength: 500 },
     cancelledAt: { type: Date },
     cancelledByUserId: { type: Schema.Types.ObjectId, ref: 'User' },

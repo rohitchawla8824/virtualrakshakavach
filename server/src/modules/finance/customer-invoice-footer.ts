@@ -20,6 +20,7 @@ export async function finishCustomerInvoice(
     account?: string | null;
     ifsc?: string | null;
   } | null,
+  isVoid = false,
 ) {
   const output = await PDFDocument.load(base);
   const sealPage = output.getPages().at(-1)!;
@@ -54,6 +55,7 @@ export async function finishCustomerInvoice(
       .fontSize(13)
       .text('VIRTUAL RAKSHA KAVACH', 38, 18);
     overlay.fontSize(8).text(invoiceNumber, 365, 21);
+    if (isVoid) overlay.fillColor('#fca5a5').fontSize(13).text('VOID', 510, 18);
     overlay.rect(0, 53, 595, 3).fill('#c7102e');
     overlay
       .fillColor('#61636a')
@@ -80,9 +82,11 @@ export async function finishCustomerInvoice(
       38,
       y + 32,
     );
-  overlay.image(resolve('client/public/images/virtual-raksha-kavach-upi-qr.png'), 476, y, {
-    fit: [78, 78],
-  });
+  if (isVoid) {
+    overlay.fillColor('#b91c1c').font('Helvetica-Bold').fontSize(11).text('DO NOT PAY', 476, y + 18);
+  } else {
+    overlay.image(resolve('client/public/images/virtual-raksha-kavach-upi-qr.png'), 476, y, { fit: [78, 78] });
+  }
   y += 80;
   if (y > 744) startPage();
   overlay.font(hindiFont).fontSize(11).fillColor('#c7102e').text('नियम एवं शर्तें', 38, y);

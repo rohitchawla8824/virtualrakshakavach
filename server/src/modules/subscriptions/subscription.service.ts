@@ -252,17 +252,34 @@ export async function archivePlan(planId: string, auth: AuthContext) {
 }
 
 type SubscriptionDocument = InstanceType<typeof SubscriptionModel>;
-type SubscriptionCustomer = { customerNumber?: string | null; shopName?: string | null; shopAddress?: string | null; displayName: string };
+type SubscriptionCustomer = { installationChargePaise?: number | null; referral?: { installationWaived?: boolean | null } | null; customerNumber?: string | null; shopName?: string | null; shopAddress?: string | null; displayName: string };
 
 async function issueSubscriptionBalance(
   subscription: SubscriptionDocument,
   customer: SubscriptionCustomer,
   dueAt: Date,
-  session?: ClientSession,
+  session: ClientSession,
 ) {
   const invoiceId = new Types.ObjectId();
   const amountPaise = subscription.amountPaise!;
   const planName = subscription.planNameSnapshot!;
+  const installationEligible = !subscription.previousSubscriptionId ||
+    (Boolean(customer.referral) && !subscription.referrerResume);
+  const priorBilling = installationEligible && await InvoiceModel.exists({
+    customerId: subscription.customerId,
+    status: { $ne: 'DRAFT' },
+    $or: [
+      { subscriptionId: { $type: 'objectId' } },
+      { installationChargeCustomerId: subscription.customerId },
+      { 'lines.chargeType': 'INSTALLATION_CHARGE' },
+    ],
+  }).session(session);
+  const installationPaise = installationEligible && !priorBilling
+    ? (customer.referral?.installationWaived ? 0 : customer.installationChargePaise ?? 0)
+    : undefined;
+  const totalPaise = amountPaise + (installationPaise ?? 0);
+  if (!Number.isSafeInteger(totalPaise))
+    throw new AuthError(400, 'INVALID_AMOUNT', 'Subscription and installation total is too large.');
   const cameraCount = subscription.cameraCount!;
   const duration = subscription.durationMonths
     ? `${subscription.durationMonths} months`
@@ -284,6 +301,7 @@ async function issueSubscriptionBalance(
     serviceStartsAt: subscription.startsAt,
     serviceEndsAt: subscription.endsAt,
     documentKind: 'BALANCE' as const,
+    ...(installationPaise !== undefined ? { installationChargeCustomerId: subscription.customerId } : {}),
     invoiceBusiness,
     invoiceTerms: customerInvoiceTerms,
     issuedAt: new Date(),
@@ -294,20 +312,26 @@ async function issueSubscriptionBalance(
       quantity: subscription.fixedAmount ? 1 : cameraCount,
       unitPricePaise: subscription.fixedAmount ? amountPaise : subscription.pricePerCameraPaise,
       lineTotalPaise: amountPaise,
-    }],
-    subtotalPaise: amountPaise,
+    }, ...(installationPaise !== undefined ? [{
+      chargeType: 'INSTALLATION_CHARGE' as const,
+      nameSnapshot: 'Installation Charges',
+      descriptionSnapshot: customer.referral?.installationWaived
+        ? 'Installation Charges (Company Sponsored)' : 'Installation Charges',
+      quantity: 1,
+      unitPricePaise: installationPaise,
+      lineTotalPaise: installationPaise,
+    }] : [])],
+    subtotalPaise: totalPaise,
     discountPaise: 0,
     taxPaise: 0,
-    totalPaise: amountPaise,
+    totalPaise,
     currency: 'INR' as const,
     status: 'ISSUED' as const,
     taxConfigurationStatus: 'PENDING_APPROVAL' as const,
   };
-  if (session) await InvoiceModel.create([invoice], { session });
-  else await InvoiceModel.create(invoice);
+  await InvoiceModel.create([invoice], { session });
   subscription.invoiceId = invoiceId;
-  if (session) await subscription.save({ session });
-  else await subscription.save();
+  await subscription.save({ session });
   return invoiceId;
 }
 
@@ -332,7 +356,7 @@ async function createPeriod(
   if (planId && !plan)
     throw new AuthError(400, 'PLAN_UNAVAILABLE', 'Choose an active subscription plan.');
   const customerQuery = CustomerModel.findById(customerId)
-    .select('cameraCount customerNumber displayName shopName shopAddress');
+    .select('cameraCount customerNumber displayName shopName shopAddress installationChargePaise referral.installationWaived');
   if (session) customerQuery.session(session);
   const customer = await customerQuery.lean();
   if (!customer) throw missing();
@@ -396,16 +420,14 @@ async function createPeriod(
     previousSubscriptionId: opts.previousId,
     periodNumber: opts.periodNumber ?? 1,
   };
-  const subscription = session
-    ? (await SubscriptionModel.create([record], { session }))[0]
-    : await SubscriptionModel.create(record);
-  let invoiceId: Types.ObjectId;
-  try {
-    invoiceId = await issueSubscriptionBalance(subscription, customer, opts.invoiceDueAt ?? now, session);
-  } catch (error) {
-    if (!session) await SubscriptionModel.deleteOne({ _id: subscription._id });
-    throw error;
-  }
+  const persistPeriod = async (writeSession: ClientSession) => {
+    const [subscription] = await SubscriptionModel.create([record], { session: writeSession });
+    const invoiceId = await issueSubscriptionBalance(subscription, customer, opts.invoiceDueAt ?? now, writeSession);
+    return { subscription, invoiceId };
+  };
+  const { subscription, invoiceId } = session
+    ? await persistPeriod(session)
+    : await mongoose.connection.transaction(persistPeriod);
   const actor = await changedBy(auth);
   await event(subscription._id, auth.userId, opts.previousId ? 'RENEWED' : 'ASSIGNED', {
     invoiceId: invoiceId.toString(),
