@@ -20,7 +20,7 @@ import {
   FirstLoginPasswordPage,
   InvitationAcceptPage,
   LoginPage,
-  LiveCamPage,
+  CameraWorkspace,
   PortalDashboard,
   PortalLayout,
   ReportsPage,
@@ -49,6 +49,7 @@ const routes = [
     ),
     children: [
       { path: 'notifications', element: <NotificationsPage role="EMPLOYEE" /> },
+      { path: 'cameras', element: <CameraWorkspace role="EMPLOYEE" /> },
       {
         index: true,
         element: (
@@ -130,7 +131,7 @@ const routes = [
     children: [
       { path: 'notifications', element: <NotificationsPage role="CUSTOMER" /> },
       { index: true, element: <PortalDashboard role="CUSTOMER" /> },
-      { path: 'live-cam', element: <LiveCamPage /> },
+      { path: 'live-cam', element: <CameraWorkspace role="CUSTOMER" /> },
       { path: 'profile', element: <CustomerManagementPage role="CUSTOMER" /> },
       { path: 'subscriptions', element: <SubscriptionsPage role="CUSTOMER" /> },
       { path: 'invoices', element: <PaidInvoicesPage /> },
@@ -159,6 +160,7 @@ const routes = [
       { path: 'customers', element: <CustomerManagementPage role="ADMIN" /> },
       { path: 'customers/:customerId', element: <CustomerManagementPage role="ADMIN" /> },
       { path: 'employees', element: <EmployeeManagementPage /> },
+      { path: 'cameras', element: <CameraWorkspace role="ADMIN" /> },
       { path: 'security', element: <AdminSecurityPage /> },
     ],
   },

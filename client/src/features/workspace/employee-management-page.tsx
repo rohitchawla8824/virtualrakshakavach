@@ -20,6 +20,14 @@ import { formatSalaryDate, type SalaryCompensation } from '@/features/salaries/s
 
 const permissions = [
   ['dashboard:read', 'View dashboard'],
+  ['cameras:view', 'View assigned cameras'],
+  ['cameras:monitor', 'Live camera monitoring'],
+  ['cameras:status', 'View camera connection status'],
+  ['cameras:report-issue', 'Report camera issues'],
+  ['cameras:incidents', 'Create and view camera incidents'],
+  ['cameras:history', 'View own camera access history'],
+  ['cameras:reports', 'Export assigned camera reports'],
+  ['cameras:notify', 'Send assigned camera customer updates'],
   ['customers:read', 'View assigned customers'],
   ['customers:create', 'Add customers'],
   ['customers:update', 'Edit customer details'],

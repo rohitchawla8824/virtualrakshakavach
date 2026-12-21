@@ -417,3 +417,7 @@ All three GET routes run under the existing authenticated reports router with an
 - `/api/v1/reports/insights/records` accepts the same dates, source, filter, search, customer, employee, method, status, plan, sort, order and page. Sources include billing, payments, pending, rejected, refunds, outstanding, customers, subscriptions, activity and salaries. JSON pages contain 20 rows with matching totals. CSV, XLSX and PDF exports use the same validated filters, capped at 5,000 matches. Dates use inclusive India calendar days. Range-independent lists always describe current state.
 
 See [dashboard delivery notes](admin-insights.md) for definitions and test coverage.
+
+## Camera management
+
+See [Camera management](camera-management.md) for role scopes, storage, report filters and streaming rollout.

@@ -8,6 +8,14 @@ import { nextEmployeeCode } from './employee-id.js';
 
 export const employeePermissionCatalog = [
   'dashboard:read',
+  'cameras:view',
+  'cameras:monitor',
+  'cameras:status',
+  'cameras:report-issue',
+  'cameras:incidents',
+  'cameras:history',
+  'cameras:reports',
+  'cameras:notify',
   'customers:read',
   'customers:create',
   'customers:update',

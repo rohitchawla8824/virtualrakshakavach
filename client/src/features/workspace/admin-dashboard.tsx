@@ -11,6 +11,14 @@ import { authenticatedApiRequest } from '@/features/auth/auth-api';
 import { hasValidPasswordLength, PASSWORD_LENGTH_ERROR } from '@/features/auth/password-validation';
 const employeePermissions = [
   ['dashboard:read', 'View employee dashboard'],
+  ['cameras:view', 'View assigned cameras'],
+  ['cameras:monitor', 'Live camera monitoring'],
+  ['cameras:status', 'View camera connection status'],
+  ['cameras:report-issue', 'Report camera issues'],
+  ['cameras:incidents', 'Create and view camera incidents'],
+  ['cameras:history', 'View own camera access history'],
+  ['cameras:reports', 'Export assigned camera reports'],
+  ['cameras:notify', 'Send assigned camera customer updates'],
   ['customers:read', 'View assigned customers'],
   ['customers:create', 'Create customer records and login accounts'],
   ['customers:update', 'Update customer details'],

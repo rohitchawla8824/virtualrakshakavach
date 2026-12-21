@@ -1,6 +1,7 @@
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import express from 'express';
+import { cameraRouter } from './modules/cameras/camera.routes.js';
 import { existsSync } from 'node:fs';
 import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,6 +91,7 @@ app.use(
 );
 
 const apiRouter = express.Router();
+apiRouter.use('/cameras', cameraRouter);
 apiRouter.use('/health', healthRouter);
 apiRouter.use('/auth', authRouter);
 apiRouter.use('/customers', customerRouter);

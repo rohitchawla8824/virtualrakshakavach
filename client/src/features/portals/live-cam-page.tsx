@@ -1,18 +1,12 @@
 import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowLeft, Cctv } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { BackButton } from '@/components/ui/back-button';
 
-export function LiveCamPage() {
+export function LiveCamComingSoon() {
   const reduceMotion = useReducedMotion();
 
   return (
-    <section
-      aria-labelledby="live-cam-title"
-      className="relative grid min-h-[52vh] place-items-center pt-14 sm:min-h-[65vh] sm:pt-0"
-    >
-      <BackButton fallbackTo="/portal" className="absolute left-0 top-0" />
-
+    <section aria-labelledby="live-cam-title" className="grid justify-items-center">
       <div className="panel w-full max-w-lg rounded-3xl border border-[#e5e5e5] bg-white px-5 py-10 text-center text-[#171717] shadow-[0_12px_32px_rgba(23,23,23,0.08)] sm:px-10 sm:py-14">
         <motion.div
           className="customer-live-cam-icon mx-auto grid size-24 place-items-center rounded-3xl bg-[#B91C1C]/10 text-[#B91C1C]"
@@ -21,9 +15,9 @@ export function LiveCamPage() {
         >
           <Cctv size={52} strokeWidth={1.6} aria-hidden="true" />
         </motion.div>
-        <h1 id="live-cam-title" className="mt-6 text-3xl font-extrabold tracking-tight sm:text-5xl">
+        <h2 id="live-cam-title" className="mt-6 text-3xl font-extrabold tracking-tight sm:text-5xl">
           COMING SOON
-        </h1>
+        </h2>
         <p className="mt-3 text-base">This service has not started yet.</p>
         <Link
           to="/portal"

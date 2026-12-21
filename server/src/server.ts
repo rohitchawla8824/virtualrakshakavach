@@ -5,6 +5,7 @@ import { logger } from './config/logger.js';
 import './modules/models.js';
 import { expireMissedPeriods } from './modules/subscriptions/subscription.service.js';
 import { runOverdueInvoiceJob } from './modules/finance/finance.service.js';
+import { ensureCameraIndexes } from './modules/cameras/camera.model.js';
 import { ensureSalaryIndexes } from './modules/salaries/salary.model.js';
 import { ensureEmployeeIdentifiers } from './modules/employees/employee-id.js';
 import { CustomerModel, DeletedCustomerReferralModel, referralIndexes } from './modules/identity/identity.model.js';
@@ -18,6 +19,7 @@ async function start() {
   if (databaseConnected) {
     await ensureEmployeeIdentifiers();
     await ensureSalaryIndexes();
+    await ensureCameraIndexes();
     await DeletedCustomerReferralModel.createIndexes();
     for (const [field, name] of referralIndexes) {
       await CustomerModel.collection.createIndex({ [field]: 1 }, { unique: true, sparse: true, name });

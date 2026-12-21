@@ -51,6 +51,7 @@ const links: Record<PortalRole, PortalNavItem[]> = {
     { to: '/admin/payments', label: 'Payments', icon: CreditCard },
     { to: '/admin/reports', label: 'Reports', icon: Activity },
     { to: '/admin/employees', label: 'Employee Management', icon: Users },
+    { to: '/admin/cameras', label: 'Camera Management', icon: Cctv },
     { to: '/admin/security', label: 'Account security', icon: KeyRound },
   ],
   EMPLOYEE: [
@@ -64,6 +65,7 @@ const links: Record<PortalRole, PortalNavItem[]> = {
     { to: '/employee/salary', label: 'My Salary', icon: Banknote },
     { to: '/employee/bank-details', label: 'My Bank Details', icon: Landmark },
     { to: '/employee/profile', label: 'Profile & security', icon: KeyRound },
+    { to: '/employee/cameras', label: 'Live Monitoring', icon: Cctv },
   ],
   CUSTOMER: [
     { to: '/portal/notifications', label: 'Notifications', icon: Bell },
@@ -81,6 +83,7 @@ function employeeLinks(permissions: string[] | undefined) {
     if (to === '/employee/notifications') return true;
     if (to === '/employee/profile' || to === '/employee/salary' || to === '/employee/bank-details')
       return true;
+    if (to === '/employee/cameras') return permissions?.some((grant) => grant.startsWith('cameras:')) === true;
     if (to === '/employee') return permissions?.includes('dashboard:read') === true;
     if (to === '/employee/customers') return permissions?.includes('customers:read') === true;
     if (to === '/employee/subscriptions')
