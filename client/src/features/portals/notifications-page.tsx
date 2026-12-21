@@ -246,7 +246,7 @@ export function NotificationsPage({ role }: { role: Role }) {
         history.data.items.map((i) => (
           <Panel key={i.id} className="space-y-2 break-words p-4">
             <button
-              className="text-left font-semibold text-cyan-600"
+              className={`text-left font-semibold ${role === 'CUSTOMER' ? 'customer-notification-title' : 'text-cyan-600'}`}
               aria-expanded={open === i.id}
               onClick={() => {
                 setOpen(open === i.id ? '' : i.id);

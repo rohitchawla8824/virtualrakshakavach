@@ -146,25 +146,34 @@
 @media (min-width: 1024px) {
   .portal-sidebar--customer {
     width: 18rem;
+  }
+  :root:not(.dark) .portal-sidebar--customer {
     border-color: #e2e8f0;
-    background: #ffffff;
+    background: #fff;
     color: #111111;
   }
-  .portal-sidebar--customer > div:first-child {
+  :root:not(.dark) .portal-sidebar--customer > div:first-child,
+  :root:not(.dark) .portal-sidebar--customer > div:last-child .border-t {
     border-color: #f1f5f9;
   }
-  .portal-sidebar--customer > div:last-child {
-    color: #111111;
-  }
-  .portal-sidebar--customer > div:last-child .border-t {
-    border-color: #f1f5f9;
-  }
-  .portal-sidebar--customer > div:last-child .bg-white\/10 {
+  :root:not(.dark) .portal-sidebar--customer > div:last-child .bg-white\/10 {
     background: #fff1f2;
   }
-  .portal-sidebar--customer > div:last-child .text-slate-300 {
-    color: #64748b;
+  :root:not(.dark) .portal-sidebar--customer .text-slate-400,
+  :root:not(.dark) .portal-sidebar--customer .text-slate-300 {
+    color: #475569;
   }
+  :root:not(.dark) .portal-sidebar--customer nav a:not([aria-current]):hover {
+    background: #f1f5f9;
+    color: #b91c1c;
+  }
+}
+.authenticated-layout--customer .customer-notification-title {
+  color: #b91c1c;
+}
+.dark .authenticated-layout--customer .customer-notification-title,
+.dark .authenticated-layout--customer .customer-live-cam-icon {
+  color: #fca5a5;
 }
 @media (max-width: 639px) {
   .portal-quick-action {

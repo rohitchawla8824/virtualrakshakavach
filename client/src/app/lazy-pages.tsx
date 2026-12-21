@@ -46,6 +46,9 @@ export const PortalLayout = lazy(() =>
 export const EmployeeProfilePage = lazy(() =>
   import('@/features/portals/portal-pages').then((page) => ({ default: page.EmployeeProfilePage })),
 );
+export const LiveCamPage = lazy(() =>
+  import('@/features/portals/live-cam-page').then((page) => ({ default: page.LiveCamPage })),
+);
 export const PortalDashboard = lazy(() =>
   import('@/features/portals/portal-pages').then((page) => ({ default: page.PortalDashboard })),
 );

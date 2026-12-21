@@ -5,6 +5,7 @@ import {
   Activity,
   Bell,
   Banknote,
+  Cctv,
   CreditCard,
   FileText,
   KeyRound,
@@ -30,6 +31,7 @@ import { getCurrentUser } from '@/features/auth/auth-api';
 import { useSessionLogout } from '@/features/auth/session-logout';
 import { fetchNotifications } from '@/features/finance/finance-api';
 
+import { CustomerLiveCamMenu } from './customer-live-cam-menu';
 import { notificationHistory } from './notifications-page';
 
 export type PortalRole = PortalSidebarRole;
@@ -69,6 +71,7 @@ const links: Record<PortalRole, PortalNavItem[]> = {
     { to: '/portal/subscriptions', label: 'My subscriptions', icon: ShieldCheck },
     { to: '/portal/invoices', label: 'My invoices', icon: FileText },
     { to: '/portal/payments', label: 'Payments', icon: Wallet },
+    { to: '/portal/live-cam', label: 'Live Cam', icon: Cctv },
     { to: '/portal/profile', label: 'Personal profile', icon: UserRound },
   ],
 };
@@ -154,6 +157,7 @@ export function PortalLayout({ role }: { role: PortalRole }) {
           </span>
         )}
       </Link>
+      {role === 'CUSTOMER' && <CustomerLiveCamMenu />}
       {headerActions}
     </>
   );

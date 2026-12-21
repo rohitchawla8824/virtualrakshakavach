@@ -25,7 +25,7 @@ export function PortalNavbar({
           to={to}
           onClick={onNavigate}
           className={({ isActive }) =>
-            `flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition duration-200 ${role === 'CUSTOMER' ? (isActive ? 'bg-[#111111] font-semibold text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white lg:text-slate-600 lg:hover:bg-slate-100 lg:hover:text-[#C8102E]') : isActive ? 'bg-[#C8102E] font-semibold text-white shadow-[0_8px_20px_rgba(200,16,46,.22)]' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`
+            `flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition duration-200 ${role === 'CUSTOMER' ? (isActive ? 'bg-[#111111] font-semibold text-white' : 'text-slate-300 hover:bg-white/10 hover:text-white') : isActive ? 'bg-[#C8102E] font-semibold text-white shadow-[0_8px_20px_rgba(200,16,46,.22)]' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`
           }
         >
           <Icon size={18} aria-hidden="true" />

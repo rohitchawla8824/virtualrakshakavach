@@ -20,6 +20,7 @@ import {
   FirstLoginPasswordPage,
   InvitationAcceptPage,
   LoginPage,
+  LiveCamPage,
   PortalDashboard,
   PortalLayout,
   ReportsPage,
@@ -129,6 +130,7 @@ const routes = [
     children: [
       { path: 'notifications', element: <NotificationsPage role="CUSTOMER" /> },
       { index: true, element: <PortalDashboard role="CUSTOMER" /> },
+      { path: 'live-cam', element: <LiveCamPage /> },
       { path: 'profile', element: <CustomerManagementPage role="CUSTOMER" /> },
       { path: 'subscriptions', element: <SubscriptionsPage role="CUSTOMER" /> },
       { path: 'invoices', element: <PaidInvoicesPage /> },

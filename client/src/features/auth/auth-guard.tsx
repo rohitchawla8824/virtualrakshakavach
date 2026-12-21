@@ -70,5 +70,8 @@ export function PermissionGuard({
       allOf.every((permission) => session.data.permissions?.includes(permission)))
   )
     return children;
-  return <Navigate to="/employee" replace />;
+  const fallback = session.data.permissions?.includes('dashboard:read')
+    ? '/employee'
+    : '/employee/notifications';
+  return <Navigate to={fallback} replace />;
 }

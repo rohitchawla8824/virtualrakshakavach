@@ -82,8 +82,12 @@ export function LoginPage() {
       const user = customerLogin
         ? await signInCustomer(customerNumber, password)
         : await signIn(email, password);
-      queryClient.setQueryData(['auth', 'session'], user);
-      navigate(user.mustChangePassword ? '/first-login-password' : '/welcome', {
+      // Employee permissions come from /auth/me, not the login response.
+      const sessionUser =
+        user.role === 'EMPLOYEE' && !user.mustChangePassword ? await getCurrentUser() : user;
+      queryClient.setQueryData(['auth', 'session'], sessionUser);
+      queryClient.setQueryData(['current-user'], sessionUser);
+      navigate(sessionUser.mustChangePassword ? '/first-login-password' : '/welcome', {
         replace: true,
       });
     } catch (error) {
