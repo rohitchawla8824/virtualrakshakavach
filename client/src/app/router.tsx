@@ -1,6 +1,6 @@
 import { NotificationsPage } from '@/features/portals/notifications-page';
 import { PaidInvoicesPage } from '@/features/finance/paid-invoices-page';
-import { Suspense } from 'react';
+import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { StaffSessionMonitor } from '@/features/auth/staff-session-monitor';
 import { AuthGuard, PermissionGuard } from '@/features/auth/auth-guard';
@@ -30,6 +30,8 @@ import {
   EmployeeBankDetailsPage,
 } from './lazy-pages';
 
+const EnquiriesPage = lazy(() => import('@/features/enquiries/enquiries-page').then(({ EnquiriesPage }) => ({ default: EnquiriesPage })));
+
 const routes = [
   { path: '/', element: <Navigate to="/admin" replace /> },
   { path: '/login', element: <LoginPage /> },
@@ -49,6 +51,7 @@ const routes = [
     ),
     children: [
       { path: 'notifications', element: <NotificationsPage role="EMPLOYEE" /> },
+      { path: 'enquiries/:id?', element: <EnquiriesPage role="EMPLOYEE" /> },
       { path: 'cameras', element: <CameraWorkspace role="EMPLOYEE" /> },
       {
         index: true,
@@ -150,6 +153,7 @@ const routes = [
     ),
     children: [
       { path: 'notifications', element: <NotificationsPage role="ADMIN" /> },
+      { path: 'enquiries/:id?', element: <EnquiriesPage role="ADMIN" /> },
       { index: true, element: <AdminDashboardPage /> },
       { path: 'reports', element: <ReportsPage /> },
 { path: 'reports/records', element: <InsightRecords /> },

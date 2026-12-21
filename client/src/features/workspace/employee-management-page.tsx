@@ -18,6 +18,8 @@ import { authenticatedApiDownload } from '@/features/auth/auth-api';
 import { SalaryChangeHistory } from '@/features/salaries/salary-change-history';
 import { formatSalaryDate, type SalaryCompensation } from '@/features/salaries/salary-compensation';
 
+import { enquiryGrants } from '@/features/enquiries/enquiries-api';
+
 const permissions = [
   ['dashboard:read', 'View dashboard'],
   ['cameras:view', 'View assigned cameras'],
@@ -1249,6 +1251,19 @@ function EmployeeEditor({
                     checked={grants.includes(key)}
                     onChange={() => setGrants((current) => permissionOptions(current, key))}
                   />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="rounded-2xl border border-slate-200 p-4">
+            <legend className="px-1 text-sm font-semibold">ENQUIRY MANAGEMENT PERMISSIONS</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {enquiryGrants.map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 rounded-lg bg-slate-50 p-2 text-sm">
+                  <input type="checkbox" checked={grants.includes(key)} disabled={key !== 'enquiries:view' && !grants.includes('enquiries:view')}
+                    onChange={() => setGrants((current) => key === 'enquiries:view' && current.includes(key)
+                      ? current.filter((grant) => !grant.startsWith('enquiries:')) : permissionOptions(current, key))} />
                   {label}
                 </label>
               ))}

@@ -4,7 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import { LogOut, ShieldCheck, X } from 'lucide-react';
 import { BrandLogo } from '@/components/brand/brand-logo';
 
-export type PortalNavItem = { to: string; label: string; icon: LucideIcon };
+export type PortalNavItem = { to: string; label: string; icon: LucideIcon; badge?: number };
 export type PortalSidebarRole = 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER';
 
 export function PortalNavbar({
@@ -18,7 +18,7 @@ export function PortalNavbar({
 }) {
   return (
     <nav aria-label="Workspace navigation" className="space-y-1 px-4">
-      {items.map(({ to, label, icon: Icon }) => (
+      {items.map(({ to, label, icon: Icon, badge }) => (
         <NavLink
           key={to}
           end={['/admin', '/employee', '/portal'].includes(to)}
@@ -30,6 +30,7 @@ export function PortalNavbar({
         >
           <Icon size={18} aria-hidden="true" />
           <span>{label}</span>
+          {Boolean(badge) && <span className="ml-auto rounded-full bg-red-700 px-2 py-0.5 text-xs text-white" aria-label={`${badge} unread`}>{badge! > 99 ? '99+' : badge}</span>}
         </NavLink>
       ))}
     </nav>

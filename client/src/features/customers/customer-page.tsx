@@ -53,7 +53,7 @@ import {
 import { fetchPlans, type Plan } from '@/features/subscriptions/subscription-api';
 
 type WorkspaceRole = 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER';
-type CustomerFormValues = {
+export type CustomerFormValues = {
   displayName: string;
   shopName: string;
   shopAddress: string;
@@ -75,6 +75,7 @@ type CustomerFormValues = {
 type CustomerEditorProps = {
   role: WorkspaceRole;
   customer?: CustomerRecord;
+  prefill?: Partial<Pick<CustomerFormValues, 'displayName' | 'shopName' | 'shopAddress' | 'email' | 'phone' | 'cameraCount'>>;
   installationChargeEditable: boolean;
   cameraEditable: boolean;
   onClose: () => void;
@@ -273,9 +274,10 @@ function requestDiagnostic(error: unknown) {
     .join(' · ');
 }
 
-function CustomerEditor({
+export function CustomerEditor({
   role,
   customer,
+  prefill,
   installationChargeEditable,
   cameraEditable,
   onClose,
@@ -291,18 +293,18 @@ function CustomerEditor({
     queryFn: () => fetchReferrers(referrerSearch),
     enabled: isCreate && referred,
   });
-  const [displayName, setDisplayName] = useState(customer?.displayName ?? '');
-  const [shopName, setShopName] = useState(customer?.shopName ?? '');
-  const [shopAddress, setShopAddress] = useState(customer?.shopAddress ?? '');
-  const [email, setEmail] = useState(customer?.email ?? '');
-  const [phone, setPhone] = useState(customer?.phone ?? '');
+  const [displayName, setDisplayName] = useState(customer?.displayName ?? prefill?.displayName ?? '');
+  const [shopName, setShopName] = useState(customer?.shopName ?? prefill?.shopName ?? '');
+  const [shopAddress, setShopAddress] = useState(customer?.shopAddress ?? prefill?.shopAddress ?? '');
+  const [email, setEmail] = useState(customer?.email ?? prefill?.email ?? '');
+  const [phone, setPhone] = useState(customer?.phone ?? prefill?.phone ?? '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [subscriptionPlanId, setSubscriptionPlanId] = useState('');
   const [customPlanName, setCustomPlanName] = useState('');
   const [durationMonths, setDurationMonths] = useState('');
   const [pricePerCamera, setPricePerCamera] = useState('');
-  const [cameraCount, setCameraCount] = useState(customer?.cameraCount?.toString() ?? '');
+  const [cameraCount, setCameraCount] = useState((customer?.cameraCount ?? prefill?.cameraCount)?.toString() ?? '');
   const [subscriptionStartsAt, setSubscriptionStartsAt] = useState(
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
   );

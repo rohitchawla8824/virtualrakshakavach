@@ -26,6 +26,7 @@ import {
 import { notificationRouter } from './modules/operations/notification.routes.js';
 import { reportRouter } from './modules/reports/report.routes.js';
 import { salaryRouter } from './modules/salaries/salary.routes.js';
+import { adminEnquiryRouter, publicEnquiryRouter } from './modules/enquiries/enquiry.routes.js';
 
 export const app = express();
 const allowedOrigins = new Set(
@@ -91,6 +92,8 @@ app.use(
 );
 
 const apiRouter = express.Router();
+app.use('/api/enquiries', publicEnquiryRouter);
+apiRouter.use('/enquiries', adminEnquiryRouter);
 apiRouter.use('/cameras', cameraRouter);
 apiRouter.use('/health', healthRouter);
 apiRouter.use('/auth', authRouter);

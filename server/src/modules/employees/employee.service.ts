@@ -5,6 +5,7 @@ import type { AuthContext } from '../auth/auth.types.js';
 import { AuthSessionModel, EmployeeModel, UserModel } from '../identity/identity.model.js';
 import { AuditLogModel } from '../operations/operations.model.js';
 import { nextEmployeeCode } from './employee-id.js';
+import { enquiryPermissions } from '../enquiries/enquiry.permissions.js';
 
 export const employeePermissionCatalog = [
   'dashboard:read',
@@ -30,6 +31,7 @@ export const employeePermissionCatalog = [
   'notifications:bulk',
   'refunds:request',
   'products:read',
+  ...enquiryPermissions,
 ] as const;
 const validEmployeePermissions = new Set<string>(employeePermissionCatalog);
 

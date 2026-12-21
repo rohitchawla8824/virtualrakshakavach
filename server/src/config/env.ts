@@ -24,6 +24,8 @@ const environmentSchema = z
     AUTH_SESSION_MAX_DAYS: z.coerce.number().int().min(1).max(90).default(30),
     BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
     FRONTEND_URL: z.string().url().default('http://127.0.0.1:5173'),
+    PORTAL_URL: optionalEnvString(z.url({ protocol: /^https?$/ })),
+    ADMIN_NOTIFICATION_EMAIL: optionalEnvString(z.email()),
     SMTP_HOST: optionalEnvString(z.string().trim().min(1)),
     SMTP_PORT: z.coerce.number().int().min(1).max(65_535).default(587),
     SMTP_SECURE: z.enum(['true', 'false']).default('false'),

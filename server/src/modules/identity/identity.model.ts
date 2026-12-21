@@ -82,6 +82,9 @@ const customerSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', unique: true, sparse: true },
     customerNumber: { type: String, trim: true, immutable: true, match: /^VRK-?\d{6,}$/ },
+    sourceEnquiryId: { type: String, select: false },
+    enquiryConversionPhone: { type: String, select: false },
+    enquiryConversionEmail: { type: String, select: false },
     displayName: {
       type: String,
       required: true,
@@ -186,6 +189,8 @@ oneTimeTokenSchema.index(
   { name: 'one_time_tokens_user_purpose' },
 );
 customerSchema.index({ email: 1 }, { name: 'customers_email' });
+export const enquiryCustomerIndexes = ['sourceEnquiryId', 'enquiryConversionPhone', 'enquiryConversionEmail'] as const;
+for (const field of enquiryCustomerIndexes) customerSchema.index({ [field]: 1 }, { unique: true, sparse: true });
 customerSchema.index(
   { customerNumber: 1 },
   { unique: true, sparse: true, name: 'customers_number_unique' },

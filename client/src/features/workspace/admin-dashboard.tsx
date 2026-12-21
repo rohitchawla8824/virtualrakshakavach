@@ -302,6 +302,7 @@ export function AdminDashboardPage() {
   return (
     <div className="min-w-0">
       <BusinessOverview />
+      <EnquiryDashboardCards role="ADMIN" />
       <section
         className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
         aria-label="Salary overview"
@@ -359,3 +360,4 @@ export function AdminDashboardPage() {
     </div>
   );
 }
+import { EnquiryDashboardCards } from '@/features/enquiries/enquiry-dashboard-cards';

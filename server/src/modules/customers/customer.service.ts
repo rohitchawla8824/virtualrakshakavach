@@ -471,6 +471,7 @@ async function createReferredCustomer(
   email: string | undefined,
   assignedEmployeeIds: string[],
   primaryEmployeeId: string | undefined,
+  enquirySource?: EnquiryCustomerSource,
 ) {
   const phoneKey = referralPhoneKey(input.phone);
   const legacyPhone = matchingReferralPhone(phoneKey);
@@ -506,6 +507,7 @@ async function createReferredCustomer(
           }], { session }))[0]
         : undefined;
       const [customer] = await CustomerModel.create([{
+        ...enquirySource,
         customerNumber, displayName: input.displayName.trim().toUpperCase(),
         shopName: input.shopName, shopAddress: input.shopAddress, email, phone: input.phone,
         installationChargePaise: 0, userId: user?._id, cameraCount: input.cameraCount,
@@ -651,7 +653,9 @@ export async function correctCustomerReferrer(
   });
 }
 
-export async function createCustomer(input: CustomerCreateInput, auth: AuthContext) {
+type EnquiryCustomerSource = { sourceEnquiryId: string; enquiryConversionPhone: string; enquiryConversionEmail?: string };
+
+export async function createCustomer(input: CustomerCreateInput, auth: AuthContext, enquirySource?: EnquiryCustomerSource) {
   if (auth.role === 'CUSTOMER') throw forbidden();
   if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'customers:create');
   if (auth.role === 'EMPLOYEE') requireEmployeePermission(auth, 'subscriptions:assign');
@@ -673,7 +677,7 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
   }
 
   if (input.referredByCustomerId) {
-    return createReferredCustomer(input, auth, email, assignedEmployeeIds, primaryEmployeeId);
+    return createReferredCustomer(input, auth, email, assignedEmployeeIds, primaryEmployeeId, enquirySource);
   }
 
   let customerId: Types.ObjectId | undefined;
@@ -695,6 +699,7 @@ export async function createCustomer(input: CustomerCreateInput, auth: AuthConte
       const customerNumber = await nextCustomerNumber();
       try {
         const customer = await CustomerModel.create({
+          ...enquirySource,
           customerNumber,
           displayName: input.displayName.trim().toUpperCase(),
           shopName: input.shopName,

@@ -27,6 +27,9 @@ const notificationSchema = new Schema(
     lastErrorCode: { type: String, trim: true, maxlength: 80 },
     lockedAt: { type: Date },
     deduplicationKey: { type: String, trim: true, maxlength: 160 },
+    emailRecipient: { type: String, select: false },
+    emailSubject: { type: String, select: false },
+    emailBody: { type: String, select: false },
   },
   { timestamps: true, versionKey: false },
 );

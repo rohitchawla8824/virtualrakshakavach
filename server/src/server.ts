@@ -8,7 +8,9 @@ import { runOverdueInvoiceJob } from './modules/finance/finance.service.js';
 import { ensureCameraIndexes } from './modules/cameras/camera.model.js';
 import { ensureSalaryIndexes } from './modules/salaries/salary.model.js';
 import { ensureEmployeeIdentifiers } from './modules/employees/employee-id.js';
-import { CustomerModel, DeletedCustomerReferralModel, referralIndexes } from './modules/identity/identity.model.js';
+import { backfillEnquiryDefaults, Enquiry } from './modules/enquiries/enquiry.service.js';
+import { EnquiryNotice } from './modules/enquiries/enquiry.notifications.js';
+import { CustomerModel, DeletedCustomerReferralModel, enquiryCustomerIndexes, referralIndexes } from './modules/identity/identity.model.js';
 import {
   recoverStaleNotificationDeliveries,
   runNotificationDeliveryJob,
@@ -17,6 +19,12 @@ import {
 async function start() {
   const databaseConnected = await connectDatabase();
   if (databaseConnected) {
+    await Enquiry.createIndexes();
+    await EnquiryNotice.createIndexes();
+    for (const field of enquiryCustomerIndexes) {
+      await CustomerModel.collection.createIndex({ [field]: 1 }, { unique: true, sparse: true });
+    }
+    await backfillEnquiryDefaults();
     await ensureEmployeeIdentifiers();
     await ensureSalaryIndexes();
     await ensureCameraIndexes();

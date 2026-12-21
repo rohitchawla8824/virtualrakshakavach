@@ -102,19 +102,30 @@ export async function runNotificationDeliveryJob(now = new Date(), batchSize = 1
         $inc: { attemptCount: 1 },
       },
       { returnDocument: 'after' },
-    ).lean();
+    )
+      .select('+emailRecipient +emailSubject +emailBody')
+      .lean();
     if (!notification) break;
     try {
       if (notification.channel === 'EMAIL') {
-        const recipient = await UserModel.findOne({ _id: notification.userId, status: 'ACTIVE' })
-          .select('email')
-          .lean();
-        if (!recipient?.email) throw new Error('RECIPIENT_EMAIL_NOT_CONFIGURED');
-        await sendOperationalNotification(
-          recipient.email,
-          notification.type.replaceAll('_', ' '),
-          notification.message ?? notification.type.replaceAll('_', ' '),
-        );
+        if (
+          notification.type === 'PUBLIC_ENQUIRY_RECEIVED' &&
+          notification.emailRecipient && notification.emailSubject && notification.emailBody
+        ) {
+          await sendOperationalNotification(
+            notification.emailRecipient, notification.emailSubject, notification.emailBody, true,
+          );
+        } else {
+          const recipient = await UserModel.findOne({ _id: notification.userId, status: 'ACTIVE' })
+            .select('email')
+            .lean();
+          if (!recipient?.email) throw new Error('RECIPIENT_EMAIL_NOT_CONFIGURED');
+          await sendOperationalNotification(
+            recipient.email,
+            notification.type.replaceAll('_', ' '),
+            notification.message ?? notification.type.replaceAll('_', ' '),
+          );
+        }
       }
       await NotificationModel.updateOne(
         { _id: notification._id, status: 'PROCESSING' },

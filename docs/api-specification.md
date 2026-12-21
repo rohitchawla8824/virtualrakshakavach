@@ -1,5 +1,52 @@
 # API Specification
 
+## Public website enquiries
+
+`POST /api/enquiries` accepts JSON from configured public website origins. It requires
+`fullName`, an Indian `mobileNumber` (normalized to `+91XXXXXXXXXX`), `propertyType`, `location`,
+`serviceInterest` and `consent: true`. Optional fields are `email`, `companyName`,
+`numberOfCameras` (null or 1–10,000), `selectedPlan` (public plan ID), and `message`.
+It returns HTTP 201 with `{ "success": true, "enquiryId": "VRK-ENQ-2026-000001" }`
+after the enquiry and active-admin in-app notifications are committed to portal Atlas.
+A UUID in the optional `Idempotency-Key` header can be reused with identical data after
+an uncertain response. The route is rate limited and requires no portal credentials.
+
+### Enquiry workspace
+
+Routes below use `/api/v1/enquiries`. All require an active staff session. Mutations
+require the portal CSRF token. The employee's current database grants are checked each request.
+
+| Method and path | Action |
+| --- | --- |
+| `GET /` | Search and paginate 25 records using `q`, `from`, `to`, `employee`, `status`, `priority`, `property`, `view`, `page`, and `sort` |
+| `GET /stats` | Counts using the current user's enquiry scope |
+| `GET /:id` | Details and activity history for an authorized reference |
+| `PATCH /:id` | One explicit action: `assign`, `status`, `priority`, `note`, `follow-up`, `site-visit`, or `archive` |
+| `POST /:id/convert` | Validate the existing customer form, check duplicates, create and link a customer |
+| `GET /employees` | Admin-only eligible assignees |
+| `GET /export` | Admin-only CSV for current filters, up to 10,000 records |
+| `GET /notifications` | Authorized, due notifications and unread count for the current user |
+| `POST /:id/read` | Mark due notifications for the reference read for the signed-in user |
+| `GET /events` | Authenticated change stream with no enquiry data in event payloads |
+
+Employee Management exposes seven enquiry grants. `enquiries:view` is required for all
+employee access and limits records to the employee's assignments unless
+`enquiries:view-all` is also granted. Conversion also requires the existing customer
+creation and subscription assignment grants. Assignment, priority, archive and CSV export
+are admin-only. Customer sessions cannot access this workspace.
+
+The portal stores enquiries, yearly counters and per-user notices in `publicenquiries`,
+`enquirysequences` and `enquirynotices` in its existing MongoDB database. Startup creates
+the indexes and fills CRM defaults on earlier website enquiries. Scheduled notifications
+are persisted with UTC due times and deterministic recipient keys. The portal displays
+dates in Asia/Kolkata. Company email is queued transactionally through the existing
+notification delivery job and retried independently of submission.
+
+Set `ADMIN_NOTIFICATION_EMAIL` and `PORTAL_URL` on the portal server alongside the existing
+SMTP settings. Keep this configuration server-side. Set `VITE_PORTAL_API_URL` in the public
+website build and add its browser origin to the portal server's `CORS_ORIGINS`. The Pages
+proxy forwards the unversioned public creation route to the portal backend.
+
 ## Base and current behavior
 
 The REST API will use `/api/v1`. The only implemented business-independent endpoint in the current

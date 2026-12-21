@@ -9,6 +9,7 @@ import {
   CreditCard,
   FileText,
   KeyRound,
+  Inbox,
   Landmark,
   LayoutDashboard,
   Plus,
@@ -33,18 +34,21 @@ import { fetchNotifications } from '@/features/finance/finance-api';
 
 import { CustomerLiveCamMenu } from './customer-live-cam-menu';
 import { notificationHistory } from './notifications-page';
+import { useEnquiryNotices } from '@/features/enquiries/use-enquiry-notices';
 
 export type PortalRole = PortalSidebarRole;
 export type PortalQuickAction = { label: string; onClick: () => void };
 export type PortalLayoutOutletContext = {
   setQuickAction: (action: PortalQuickAction | null) => void;
   setHeaderActions: (actions: ReactNode | null) => void;
+  enquiryNotices: ReturnType<typeof useEnquiryNotices>;
 };
 
 const links: Record<PortalRole, PortalNavItem[]> = {
   ADMIN: [
     { to: '/admin/notifications', label: 'Notifications', icon: Bell },
     { to: '/admin', label: 'Overview', icon: LayoutDashboard },
+    { to: '/admin/enquiries', label: 'Enquiries', icon: Inbox },
     { to: '/admin/customers', label: 'Customers', icon: Users },
     { to: '/admin/subscriptions', label: 'Subscriptions', icon: ShieldCheck },
     { to: '/admin/invoices', label: 'Invoices', icon: ReceiptText },
@@ -57,6 +61,7 @@ const links: Record<PortalRole, PortalNavItem[]> = {
   EMPLOYEE: [
     { to: '/employee/notifications', label: 'Notifications', icon: Bell },
     { to: '/employee', label: 'Dashboard', icon: LayoutDashboard },
+    { to: '/employee/enquiries', label: 'Enquiries', icon: Inbox },
     { to: '/employee/customers', label: 'Assigned customers', icon: Users },
     { to: '/employee/subscriptions', label: 'Subscriptions', icon: ShieldCheck },
     { to: '/employee/invoices', label: 'Invoices', icon: FileText },
@@ -81,6 +86,7 @@ const links: Record<PortalRole, PortalNavItem[]> = {
 function employeeLinks(permissions: string[] | undefined) {
   return links.EMPLOYEE.filter(({ to }) => {
     if (to === '/employee/notifications') return true;
+    if (to === '/employee/enquiries') return permissions?.includes('enquiries:view') === true;
     if (to === '/employee/profile' || to === '/employee/salary' || to === '/employee/bank-details')
       return true;
     if (to === '/employee/cameras') return permissions?.some((grant) => grant.startsWith('cameras:')) === true;
@@ -110,11 +116,15 @@ export function PortalLayout({ role }: { role: PortalRole }) {
   const navigate = useNavigate();
   const endSession = useSessionLogout();
   const { show } = useToasts();
-  const user = useQuery({ queryKey: ['current-user'], queryFn: getCurrentUser });
+  const user = useQuery({ queryKey: ['current-user'], queryFn: getCurrentUser, refetchInterval: role === 'EMPLOYEE' ? 5000 : false });
   const notifications = useQuery({ queryKey: ['notifications'], queryFn: fetchNotifications });
   const employee = role === 'EMPLOYEE';
   const displayName = user.data?.displayName ?? user.data?.email ?? 'Account';
-  const visibleLinks = employee ? employeeLinks(user.data?.permissions) : links[role];
+  const shouldSeeEnquiries = role === 'ADMIN' || (employee && user.isSuccess && user.data.permissions?.includes('enquiries:view') === true);
+  const enquiryNotices = useEnquiryNotices(shouldSeeEnquiries);
+  const enquiryNav = (employee ? employeeLinks(user.data?.permissions) : links[role]);
+  const visibleLinks = enquiryNav.flatMap((item) => item.label !== 'Enquiries' ? [item]
+    : shouldSeeEnquiries && !enquiryNotices.forbidden ? [{ ...item, badge: enquiryNotices.feed.isSuccess ? enquiryNotices.feed.data.unread : 0 }] : []);
   const activeItem = [...links[role]]
     .sort((left, right) => right.to.length - left.to.length)
     .find(({ to }) => location.pathname === to || location.pathname.startsWith(`${to}/`));
@@ -221,7 +231,7 @@ export function PortalLayout({ role }: { role: PortalRole }) {
               className="min-w-0"
             >
               <Outlet
-                context={{ setQuickAction, setHeaderActions } satisfies PortalLayoutOutletContext}
+                context={{ setQuickAction, setHeaderActions, enquiryNotices } satisfies PortalLayoutOutletContext}
               />
             </motion.div>
           </AnimatePresence>

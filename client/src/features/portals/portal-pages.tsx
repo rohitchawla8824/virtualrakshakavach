@@ -163,6 +163,7 @@ export function PortalDashboard({ role }: { role: PortalRole }) {
 
   return (
     <main className="space-y-6">
+      {role === 'EMPLOYEE' && <EnquiryDashboardCards role="EMPLOYEE" />}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-bold uppercase tracking-[.18em] text-[#C8102E]">
@@ -565,3 +566,4 @@ export function EmployeeProfilePage() {
     </main>
   );
 }
+import { EnquiryDashboardCards } from '@/features/enquiries/enquiry-dashboard-cards';

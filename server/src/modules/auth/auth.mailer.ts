@@ -15,9 +15,22 @@ export function emailDeliveryConfigured() {
   return Boolean(transporter && env.SMTP_FROM);
 }
 
-export async function sendOperationalNotification(email: string, subject: string, message: string) {
+export async function sendOperationalNotification(email: string, subject: string, message: string, branded = false) {
   if (!transporter || !env.SMTP_FROM) throw new Error('EMAIL_NOT_CONFIGURED');
-  await transporter.sendMail({ from: env.SMTP_FROM, to: email, subject, text: message });
+  const html = branded ? enquiryEmailHtml(message) : undefined;
+  await transporter.sendMail({ from: env.SMTP_FROM, to: email, subject, text: message, html });
+}
+
+function enquiryEmailHtml(message: string) {
+  const escaped = message.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+  const lines = escaped.split('\n');
+  const link = lines.at(-1);
+  const hasLink = /^https?:\/\//.test(link ?? '');
+  const content = (hasLink ? lines.slice(0, -1) : lines).join('<br>');
+  return `<div style="font-family:Arial,sans-serif;color:#17171b;max-width:600px;margin:auto;border:1px solid #e4e4e7">
+    <div style="background:#101114;color:#fff;padding:18px 24px;border-bottom:4px solid #c8102e"><strong>VIRTUAL RAKSHA KAVACH</strong></div>
+    <div style="padding:24px;line-height:1.6">${content}${hasLink ? `<a style="color:#a10d25;font-weight:700" href="${link}">Open enquiry in the Admin Portal</a>` : ''}</div>
+  </div>`;
 }
 
 export async function sendAccountLink(
