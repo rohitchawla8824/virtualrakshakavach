@@ -10,6 +10,7 @@ import { enqueueForCustomer, enqueueForActiveAdmins } from '../operations/notifi
 import {
   calculateInvoiceLines,
   collectionComponents,
+  allocationBreakdown,
   calculateOutstanding,
   allocateFifo,
   canReserveAllocationRefund,
@@ -1237,6 +1238,7 @@ export async function recordPayment(
         await PaymentAllocationModel.insertMany(
           allocations.map((a) => ({
             paymentId: created[0]._id,
+            breakdownPaise: allocationBreakdown(invoiceById.get(a.invoiceId)!, invoiceById.get(a.invoiceId)!.totalPaise-outstandingById.get(a.invoiceId)!, a.amountPaise),
             invoiceId: a.invoiceId,
             amountPaise: a.amountPaise,
             allocatedByUserId: auth.userId,
@@ -1478,6 +1480,7 @@ export async function decidePaymentSubmission(
         }).session(session))
       )
         throw notFound();
+      const splits = new Map<string, ReturnType<typeof allocationBreakdown>>();
       let receiptBalanceSnapshots: Array<{
         invoiceId: Types.ObjectId;
         invoiceNumber: string;
@@ -1553,7 +1556,8 @@ export async function decidePaymentSubmission(
         receiptBalanceSnapshots = plan.allocations.map((allocation) => {
           const source = byId.get(allocation.invoiceId)!;
           const due = dueById.get(allocation.invoiceId)!;
-          return { invoiceId: source._id, invoiceNumber: source.invoiceNumber, totalPayablePaise: source.totalPaise,
+          splits.set(allocation.invoiceId,allocationBreakdown(source,source.totalPaise-due,allocation.amountPaise));
+            return { invoiceId: source._id, invoiceNumber: source.invoiceNumber, totalPayablePaise: source.totalPaise,
             previousOutstandingPaise: due, remainingOutstandingPaise: due - allocation.amountPaise };
         });
       }
@@ -1606,6 +1610,7 @@ export async function decidePaymentSubmission(
         await PaymentAllocationModel.create(
           receiptBalanceSnapshots.map((snapshot) => ({
               paymentId: payment._id,
+              breakdownPaise:splits.get(String(snapshot.invoiceId)),
               invoiceId: snapshot.invoiceId,
               amountPaise: snapshot.previousOutstandingPaise - snapshot.remainingOutstandingPaise,
               allocatedByUserId: auth.userId,

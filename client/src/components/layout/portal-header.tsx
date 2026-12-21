@@ -77,7 +77,7 @@ export function PortalHeader({
         </div>
         <div className="ml-auto flex min-w-0 items-center gap-2 text-sm text-slate-500">
           <span>Signed in as</span>
-          <span className="max-w-48 truncate font-medium text-slate-800">{displayName}</span>
+          <span className="max-w-48 truncate font-medium text-slate-900">{displayName}</span>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <ThemeToggle />

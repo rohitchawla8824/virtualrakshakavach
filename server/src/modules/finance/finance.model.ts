@@ -250,8 +250,10 @@ paymentSubmissionSchema.index(
   { name: 'payment_submissions_customer_date' },
 );
 
+const breakdownSchema = new Schema(Object.fromEntries(["sub","install","tax","other"].map(k=>[k,{type:Number,min:0,required:true,validate:Number.isSafeInteger}])),{_id:false});
 const allocationSchema = new Schema(
   {
+    breakdownPaise:{type:breakdownSchema,immutable:true},
     invoiceBusiness: {
       type: invoiceBusinessSchema,
       immutable: true,
@@ -294,6 +296,7 @@ const refundSchema = new Schema(
   },
   { timestamps: true, versionKey: false },
 );
+refundSchema.index({ invoiceId: 1, status: 1 }, { name: 'refunds_invoice_status' });
 refundSchema.index({ paymentId: 1, createdAt: -1 }, { name: 'refunds_payment_history' });
 refundSchema.index({ status: 1, createdAt: 1 }, { name: 'refunds_approval_queue' });
 

@@ -77,3 +77,7 @@ export const EmployeeBankDetailsPage = lazy(() =>
     default: page.EmployeeBankDetailsPage,
   })),
 );
+
+export const InsightRecords = lazy(() =>
+  import('@/features/reports/insights').then((page) => ({ default: page.InsightRecords })),
+);

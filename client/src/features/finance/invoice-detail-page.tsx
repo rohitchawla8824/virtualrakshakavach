@@ -115,6 +115,8 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       qc.invalidateQueries({ queryKey: ['payments'] }),
       qc.invalidateQueries({ queryKey: ['ledger'] }),
       qc.invalidateQueries({ queryKey: ['billing-overview'] }),
+      qc.invalidateQueries({ queryKey: ['insights'] }),
+      qc.invalidateQueries({ queryKey: ['insight-records'] }),
       qc.invalidateQueries({ queryKey: ['admin-dashboard'] }),
       qc.invalidateQueries({ queryKey: ['customers'] }),
     ]);

@@ -58,7 +58,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
   const [showPlan, setShowPlan] = useState(false);
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
   const [durationUnit, setDurationUnit] = useState<'days' | 'months'>('months');
-  const [showAssign, setShowAssign] = useState(false);
+  const [showAssign, setShowAssign] = useState(role==="ADMIN"&&new URLSearchParams(location.search).has("assign"));
   const [duration, setDuration] = useState<Plan['duration']>('MONTHLY');
   const [history, setHistory] = useState<Subscription | null>(null);
   const [renewing, setRenewing] = useState<Subscription | null>(null);
@@ -84,9 +84,10 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
     queryFn: fetchInactivePlans,
     enabled: role === 'ADMIN',
   });
+  const focusCustomer=role==="ADMIN"?new URLSearchParams(location.search).get("customer")??"":"";
   const listQuery = useQuery({
-    queryKey: ['subscriptions', status],
-    queryFn: () => fetchSubscriptions(status),
+    queryKey: ['subscriptions', status,focusCustomer],
+    queryFn: () => fetchSubscriptions(status,focusCustomer),
   });
   const customersQuery = useQuery({
     queryKey: ['subscription-customers'],
@@ -411,7 +412,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       )}
       <Panel className="overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-slate-100 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-          <h2 className="font-semibold">Customer subscriptions</h2>
+          <h2 className="font-semibold">Customer subscriptions</h2>{focusCustomer&&<a href="/admin/subscriptions" className="text-red-700">Show all customers</a>}
           <select
             aria-label="Filter subscriptions"
             className="field min-h-11 w-full rounded-lg border border-slate-200 px-3 py-2 sm:w-auto"
@@ -467,6 +468,7 @@ export function SubscriptionsPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                   return (
                     <tr
                       key={sub.id}
+ ref={el=>{if(el&&role==="ADMIN"&&new URLSearchParams(location.search).get("renew")===sub.id&&!el.dataset.focused){el.dataset.focused="1";el.scrollIntoView({block:"center"});el.classList.add("bg-red-50")}}}
                       className="grid grid-cols-2 gap-1 border-t border-slate-100 p-2.5 xl:table-row xl:p-0"
                     >
                       <td className="col-span-2 min-w-0 break-words px-2 py-1 font-medium xl:px-4 xl:py-3">

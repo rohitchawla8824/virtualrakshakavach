@@ -1059,6 +1059,7 @@ function RemoveCustomerDialog({
 
 export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   const { customerId } = useParams();
+ const intent=new URLSearchParams(role==='ADMIN'?location.search:'');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { show, view } = useToasts();
@@ -1085,9 +1086,9 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   const [page, setPage] = useState(1);
   const [recordPage, setRecordPage] = useState(1);
   const [tab, setTab] = useState<'overview' | 'subscriptions' | 'invoices' | 'payments'>(
-    'overview',
+    intent.get('tab')==='payments'?'payments':intent.get('tab')==='subscriptions'?'subscriptions':'overview',
   );
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(!customerId&&intent.has('add'));
   const [activation, setActivation] = useState<CustomerAccountActivation | null>(null);
   const [loginPasswordOpen, setLoginPasswordOpen] = useState(false);
   const [loginPassword, setLoginPassword] = useState('');

@@ -60,9 +60,9 @@ export const updatePlan = (id: string, input: Partial<Plan>) =>
   });
 export const archivePlan = (id: string) =>
   authenticatedApiRequest(`/subscriptions/plans/${id}`, { method: 'DELETE' });
-export const fetchSubscriptions = (status = '') =>
+export const fetchSubscriptions = (status = '', customerId = '') =>
   authenticatedApiRequest<Page<Subscription>>(
-    `/subscriptions?limit=100${status ? `&status=${status}` : ''}`,
+    `/subscriptions?limit=100${customerId ? "&customerId="+encodeURIComponent(customerId):""}${status ? `&status=${status}` : ''}`,
   );
 export const assignSubscription = (
   input: {

@@ -198,3 +198,22 @@ export function invoicePaymentStatus(paidPaise: number, outstandingPaise: number
   if (pending) return 'PAYMENT_VERIFICATION_PENDING';
   return paidPaise > 0 ? 'PARTIALLY_PAID' : 'UNPAID';
 }
+
+/** Split an existing invoice allocation, retaining Finance's stored line order.
+ * The difference between cumulative shares puts any rounding paise on the last receipt.
+ */
+export function allocationBreakdown(invoice:{subscriptionId?:unknown;lines: readonly {lineTotalPaise:number;taxPaise?:number|null;chargeType?:string|null}[]},prior:number,amount:number){
+ let left=amount,offset=Math.max(0,prior)
+ let sub=0,install=0,tax=0
+ for(const line of invoice.lines??[]){
+ const total=line.lineTotalPaise
+ if(!total)continue
+ const start=Math.min(offset,total),used=Math.min(left,total-start)
+ const taxAt=(v:number)=>Number(BigInt(v)*BigInt(line.taxPaise??0)/BigInt(total))
+ const t=taxAt(start+used)-taxAt(start)
+ if(line.chargeType==='INSTALLATION_CHARGE')install+=used-t
+ else if(invoice.subscriptionId)sub+=used-t
+ tax+=t;left-=used;offset-=start
+ }
+ return {sub,install,tax,other:amount-sub-install-tax}
+}

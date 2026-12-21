@@ -231,7 +231,7 @@ export function ReportsPage() {
   const chartEnabled = report === 'collections' || report === 'product-sales';
   return (
     <main className="mx-auto w-full max-w-[1600px] space-y-5 px-4 py-6 sm:px-7 lg:px-10">
-      <BackButton fallbackTo="/admin" />
+      <BackButton fallbackTo="/admin" /><nav className="flex flex-wrap gap-5 font-semibold text-red-800">{Object.entries({billing:"Revenue records",payments:"Payment reports",outstanding:"Outstanding customers",customers:"Customers",subscriptions:"Subscriptions",activity:"Activity",salaries:"Salary history"}).map(([id,title])=><Link key={id} to={"/admin/reports/records?id="+id}>{title}</Link>)}</nav>
       <header className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-[#17181C] p-6 text-white shadow-sm sm:p-8">
         <div>
           <p className="text-xs font-bold uppercase tracking-[.18em] text-rose-300">

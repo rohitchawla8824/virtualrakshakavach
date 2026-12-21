@@ -1,0 +1,433 @@
+.bi {
+  --bi-page: #f5f5f5;
+  --bi-surface: #fff;
+  --bi-subtle: #f5f5f5;
+  --bi-text: #171717;
+  --bi-muted: #626262;
+  --bi-border: #ddd;
+  --bi-link: #991b1b;
+  --bi-icon: #fef2f2;
+  --bi-accent: #b91c1c;
+  --bi-series-1: #b91c1c;
+  --bi-series-2: #262626;
+  --bi-series-3: #b45309;
+  --bi-series-4: #737373;
+  --bi-series-5: #15803d;
+  --bi-series-6: #881337;
+  --bi-overdue-surface: #fffbeb;
+  --bi-overdue-text: #92400e;
+  color-scheme: light;
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--bi-text);
+  background: var(--bi-page);
+  padding: clamp(8px, 1.5vw, 24px);
+  border-radius: 18px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.bi h1 {
+  font-size: clamp(24px, 2vw, 34px);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+}
+.bi h2 {
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+.bi h2:first-child:not(:last-child) {
+  margin-bottom: 8px;
+}
+.bi small {
+  color: var(--bi-muted);
+  font-size: 12px;
+}
+.bi-kicker {
+  color: var(--bi-accent);
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  font-weight: 800;
+  font-size: 11px;
+}
+.bi .bi-panel {
+  background: var(--bi-surface);
+  border-radius: 14px;
+  border: 1px solid var(--bi-border);
+  box-shadow: 0 2px 6px #17171706;
+  min-width: 0;
+  padding: clamp(14px, 1.3vw, 22px);
+}
+.bi-row,
+.bi-tools,
+.bi-tabs,
+.bi-red {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.bi-row {
+  justify-content: space-between;
+}
+.bi-tools {
+  gap: 10px 16px;
+}
+.bi-tools > * {
+  max-width: 100%;
+  min-width: 0;
+}
+.bi :is(button, input, select, .bi-red) {
+  background: var(--bi-surface);
+  color: var(--bi-text);
+  border: 1px solid var(--bi-border);
+  border-radius: 9px;
+  font: inherit;
+  padding: 8px 12px;
+  min-height: 40px;
+  max-width: 100%;
+}
+.bi :is(button, summary, select) {
+  cursor: pointer;
+}
+.bi :is(button, a):hover {
+  border-color: var(--bi-accent);
+  color: var(--bi-link);
+}
+.bi button:disabled {
+  color: #737373;
+  background: var(--bi-subtle);
+  cursor: default;
+}
+.bi :focus-visible {
+  outline: 2px solid var(--bi-accent);
+  outline-offset: 2px;
+}
+.bi a {
+  font-weight: 600;
+  color: var(--bi-link);
+}
+.bi a.bi-red {
+  color: #fff;
+  background: #b91c1c;
+  border-color: #b91c1c;
+  padding-inline: 18px;
+}
+.bi a.bi-red:hover {
+  background: #991b1b;
+}
+.bi-grid,
+.bi-split {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.bi-split {
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+}
+.bi a.bi-card {
+  color: var(--bi-text);
+  transition: box-shadow 0.15s;
+  display: block;
+}
+.bi-card:hover {
+  box-shadow: 0 4px 12px #17171710;
+}
+.bi-card strong {
+  display: block;
+  font-size: clamp(20px, 1.7vw, 30px);
+  letter-spacing: -0.035em;
+  margin-block: 5px;
+  line-height: 1.25;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.bi-card small {
+  font-weight: 400;
+}
+.bi-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  float: right;
+  color: var(--bi-accent);
+  background: var(--bi-icon);
+  border-radius: 10px;
+}
+.bi-tabs {
+  padding: 3px;
+  gap: 2px;
+  background: var(--bi-subtle);
+  border-radius: 10px;
+}
+.bi-tabs button {
+  border: 0;
+  background: transparent;
+  font-weight: 600;
+  font-size: 12px;
+  min-height: 34px;
+  padding: 6px 10px;
+}
+.bi-tabs button[aria-pressed='true'] {
+  background: var(--bi-surface);
+  color: var(--bi-link);
+  box-shadow: 0 1px 4px #17171719;
+}
+.bi table {
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+}
+.bi :is(td, th) {
+  padding: 12px;
+  border-bottom: 1px solid var(--bi-border);
+  min-width: 110px;
+  max-width: 260px;
+}
+.bi th {
+  background: #262626;
+  color: #fff;
+}
+.bi td:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--bi-surface);
+}
+.bi td .bi-tools {
+  gap: 6px 12px;
+}
+@media (max-width: 1250px) {
+  .bi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bi-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .bi {
+    padding: 0;
+    gap: 12px;
+    font-size: 13px;
+  }
+  .bi-grid {
+    gap: 8px;
+  }
+  .bi-card {
+    padding: 11px;
+  }
+  .bi-icon {
+    width: 26px;
+    height: 26px;
+  }
+  .bi-card .bi-icon {
+    display: block;
+    float: none;
+    padding: 4px;
+    margin-bottom: 6px;
+  }
+  .bi td:first-child {
+    position: static;
+  }
+  .bi-tools {
+    gap: 8px;
+  }
+  .bi-tabs button {
+    padding-inline: 6px;
+  }
+  .bi-card strong {
+    font-size: clamp(15px, 4.5vw, 20px);
+  }
+  .bi :is(select, input, button) {
+    min-height: 42px;
+  }
+}
+@media (max-width: 374px) {
+  .bi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media print {
+  .bi .overflow-x-auto {
+    overflow: visible;
+  }
+  .bi table,
+  .bi tbody,
+  .bi tr,
+  .bi td {
+    display: block;
+    max-width: none;
+  }
+  .bi tr {
+    break-inside: avoid;
+  }
+  .bi thead,
+  .bi td:first-child,
+  .bi button {
+    display: none;
+  }
+  .bi td:before {
+    content: attr(data-label) '  ';
+    font-weight: bold;
+  }
+  .bi td {
+    padding: 2px;
+  }
+}
+
+.dark .bi {
+  --bi-page: #101010;
+  --bi-surface: #191919;
+  --bi-subtle: #242424;
+  --bi-text: #f5f5f5;
+  --bi-muted: #bdbdbd;
+  --bi-border: #424242;
+  --bi-link: #fca5a5;
+  --bi-icon: #3b1b1b;
+  --bi-accent: #f87171;
+  --bi-series-1: #f87171;
+  --bi-series-2: #d4d4d4;
+  --bi-series-3: #fbbf24;
+  --bi-series-4: #a3a3a3;
+  --bi-series-5: #4ade80;
+  --bi-series-6: #fda4af;
+  --bi-overdue-surface: #422a13;
+  --bi-overdue-text: #fcd34d;
+  color-scheme: dark;
+}
+.dark .app-surface .bi .bi-panel {
+  background-color: var(--bi-surface);
+  border-color: var(--bi-border);
+}
+.bi a.bi-card:hover {
+  outline: 1px solid var(--bi-accent);
+}
+.bi .bi-subtle {
+  background: var(--bi-subtle);
+}
+.bi .bi-secondary {
+  color: var(--bi-muted);
+}
+.bi .bi-divider {
+  border-color: var(--bi-border);
+}
+.bi .bi-activity-title {
+  color: var(--bi-text);
+}
+.bi .recharts-tooltip-wrapper .recharts-default-tooltip {
+  background: var(--bi-surface) !important;
+  border-color: var(--bi-border) !important;
+  color: var(--bi-text);
+}
+.bi .recharts-tooltip-cursor {
+  fill: var(--bi-muted);
+  fill-opacity: 0.12;
+}
+.bi-outstanding-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
+  gap: 10px;
+  margin-block: 18px;
+}
+.bi-outstanding-summary > div {
+  padding: 12px;
+  border: 1px solid var(--bi-border);
+  background: var(--bi-subtle);
+  border-radius: 10px;
+}
+.bi-outstanding-summary dt,
+.bi-outstanding-facts dt {
+  color: var(--bi-muted);
+  font-size: 12px;
+}
+.bi-outstanding-summary dd {
+  margin-top: 3px;
+  font-size: 1.25rem;
+  font-weight: 750;
+}
+.bi-outstanding-list {
+  display: grid;
+  gap: 12px;
+}
+.bi-outstanding-card {
+  border: 1px solid var(--bi-border);
+  border-radius: 12px;
+  padding: clamp(12px, 2vw, 20px);
+}
+.bi-outstanding-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+}
+.bi-outstanding-heading h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.bi-outstanding-amount {
+  font-size: 1.35rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.bi-status {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bi-subtle);
+  color: var(--bi-text);
+  font-size: 12px;
+  font-weight: 650;
+}
+.bi-status[data-overdue='true'] {
+  background: var(--bi-overdue-surface);
+  color: var(--bi-overdue-text);
+}
+.bi-outstanding-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 10px 16px;
+  margin-block: 14px;
+}
+.bi-outstanding-facts dd {
+  font-weight: 600;
+  margin-top: 2px;
+}
+.bi-outstanding-details {
+  border-top: 1px solid var(--bi-border);
+  padding-top: 10px;
+  margin-top: 12px;
+}
+.bi-outstanding-details summary {
+  font-weight: 650;
+}
+.bi-periods {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+.bi-periods li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  background: var(--bi-subtle);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+@media print {
+  .dark .bi {
+    color-scheme: light;
+    color: #171717;
+    background: white;
+  }
+  .bi-outstanding-card {
+    break-inside: avoid;
+  }
+}

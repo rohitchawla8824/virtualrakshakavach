@@ -58,6 +58,7 @@ auditLogSchema.index(
   { entityType: 1, entityId: 1, createdAt: -1 },
   { name: 'audit_entity_history' },
 );
+auditLogSchema.index({ createdAt: -1 }, { name: 'audit_activity_date' });
 auditLogSchema.index({ actorUserId: 1, createdAt: -1 }, { name: 'audit_actor_history' });
 
 const webhookEventSchema = new Schema(

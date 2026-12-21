@@ -27,16 +27,17 @@ export function NotificationsPage({ role }: { role: Role }) {
   const admin = role === 'ADMIN';
   const user = useQuery({ queryKey: ['current-user'], queryFn: getCurrentUser });
   const multiple = admin || user.data?.permissions?.includes('notifications:bulk') === true;
+  const reminder=admin?new URLSearchParams(location.search).get('remind'):null;
   const [tab, setTab] = useState('inbox'),
     [page, setPage] = useState(1),
     [target, setTarget] = useState<'CUSTOMER' | 'EMPLOYEE'>('CUSTOMER');
   const [filter, setFilter] = useState(''),
     [receiver, setReceiver] = useState(''),
-    [ids, setIds] = useState<string[]>([]);
+    [ids, setIds] = useState<string[]>(reminder?[reminder]:[]);
   const [all, setAll] = useState(false),
     [open, setOpen] = useState(''),
-    [title, setTitle] = useState(''),
-    [message, setMessage] = useState('');
+    [title, setTitle] = useState(reminder?'Payment reminder':''),
+    [message, setMessage] = useState(reminder?'Please review your outstanding balance in the customer portal.':'');
   const [notice, setNotice] = useState(''),
     [failure, setFailure] = useState('');
   const cache = useQueryClient();

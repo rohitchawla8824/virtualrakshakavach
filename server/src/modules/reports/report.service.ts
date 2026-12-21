@@ -30,7 +30,7 @@ export type ReportQuery = {
 const denied = () =>
   new AuthError(403, 'FORBIDDEN', 'You do not have permission to view this report.');
 const isoDayMs = 86_400_000;
-function dateRange(query: ReportQuery, now = new Date()) {
+export function dateRange(query: ReportQuery, now = new Date()) {
   const todayInIndia = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
@@ -84,7 +84,7 @@ function requireFinanceReport(auth: AuthContext) {
     throw denied();
 }
 
-async function invoiceOutstandingPipeline(match: Record<string, unknown>) {
+export async function invoiceOutstandingPipeline(match: Record<string, unknown>, all = false) {
   return [
     { $match: match },
     {
@@ -145,7 +145,7 @@ async function invoiceOutstandingPipeline(match: Record<string, unknown>) {
         },
       },
     },
-    { $match: { $expr: { $gt: ['$outstandingPaise', { $toDecimal: '0' }] } } },
+    ...(all ? [] : [{ $match: { $expr: { $gt: ['$outstandingPaise', { $toDecimal: '0' }] } } }]),
     {
       $lookup: {
         from: 'customers',

@@ -40,6 +40,8 @@ subscriptionSchema.index(
   { unique: true, sparse: true, name: 'subscriptions_renewal_key_unique' },
 );
 
+subscriptionSchema.index({ previousSubscriptionId: 1 }, { sparse: true, name: 'subscription_previous_period' });
+
 const subscriptionEventSchema = new Schema(
   {
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription', required: true },

@@ -78,14 +78,15 @@ const todayInIndia = () =>
     day: '2-digit',
   }).format(new Date());
 export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' }) {
-  const [customerId, setCustomerId] = useState('');
+  const intent=new URLSearchParams(role==='ADMIN'?location.search:'');
+ const [customerId, setCustomerId] = useState(intent.get('customer')??'');
   const [invoiceCustomerId, setInvoiceCustomerId] = useState('');
   const [invoiceCustomerSearch, setInvoiceCustomerSearch] = useState('');
   const [invoiceBillingAddress, setInvoiceBillingAddress] = useState('');
   const [includeInstallationCharge, setIncludeInstallationCharge] = useState(false);
   const [installationChargeAmount, setInstallationChargeAmount] = useState('0.00');
-  const [invoiceOpen, setInvoiceOpen] = useState(false);
-  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [invoiceOpen, setInvoiceOpen] = useState(intent.has("create"));
+  const [paymentOpen, setPaymentOpen] = useState(intent.has("record"));
   const [invoiceLines, setInvoiceLines] = useState([
     {
       key: crypto.randomUUID(),
@@ -650,7 +651,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
       {role === 'ADMIN' && invoiceTab !== 'VOID' && <PaidInvoicesPage admin />}
       {canVerifyPayments && (
         <Panel className="overflow-hidden">
-          <h2 className="border-b p-5 font-semibold">UPI payment verification</h2>
+          <h2 id="verification" ref={el=>{if(el&&location.hash==="#verification"&&!el.dataset.scrolled){el.dataset.scrolled="1";el.scrollIntoView({block:"center"})}}} className="border-b p-5 font-semibold">UPI payment verification</h2>
           {paymentSubmissions.isLoading ? (
             <Skeleton className="m-5 h-12" />
           ) : paymentSubmissions.error ? (

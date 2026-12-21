@@ -1,72 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import {
-  ArrowDownRight,
-  ArrowRight,
-  ArrowUpRight,
-  BarChart3,
-  CalendarDays,
-  Check,
-  ChevronRight,
-  Clock3,
-  CreditCard,
-  IndianRupee,
-  LoaderCircle,
-  ReceiptText,
-  UserPlus,
-  Users,
-  Wallet,
-  X,
-} from 'lucide-react';
+import { ArrowRight, Check, X, LoaderCircle, UserPlus } from 'lucide-react';
+import { BusinessOverview } from '../reports/insights';
 import { Link } from 'react-router-dom';
-import { Button, Field, Skeleton } from '@/components/ui/primitives';
+import { Button, Field } from '@/components/ui/primitives';
 import { useToasts } from '@/components/ui/use-toasts';
 import type { PortalLayoutOutletContext } from '@/features/portals/portal-layout';
 import { authenticatedApiRequest } from '@/features/auth/auth-api';
 import { hasValidPasswordLength, PASSWORD_LENGTH_ERROR } from '@/features/auth/password-validation';
-import { fetchCustomers } from '@/features/customers/customer-api';
-import { fetchReport, type ReportPayload } from '@/features/reports/report-api';
-import { fetchBillingOverview } from '@/features/finance/finance-api';
-
-const sections = [
-  {
-    to: '/admin/customers',
-    label: 'Customers',
-    description: 'Profiles, account access and assignments',
-    icon: Users,
-  },
-  {
-    to: '/admin/subscriptions',
-    label: 'Subscriptions',
-    description: 'Plans, renewals and expiry',
-    icon: CalendarDays,
-  },
-  {
-    to: '/admin/invoices',
-    label: 'Invoices',
-    description: 'Create invoices and review balances',
-    icon: ReceiptText,
-  },
-  {
-    to: '/admin/payments',
-    label: 'Payments',
-    description: 'Collections, allocations and refunds',
-    icon: CreditCard,
-  },
-  {
-    to: '/admin/reports',
-    label: 'Reports',
-    description: 'Business performance and exports',
-    icon: BarChart3,
-  },
-  {
-    to: '/admin/employees',
-    label: 'Employee Management',
-    description: 'Employee profiles, permissions and account access',
-    icon: Users,
-  },
-];
 const employeePermissions = [
   ['dashboard:read', 'View employee dashboard'],
   ['customers:read', 'View assigned customers'],
@@ -93,11 +35,7 @@ function indiaDay(date: Date) {
   }).formatToParts(date);
   return `${parts.find((part) => part.type === 'year')?.value}-${parts.find((part) => part.type === 'month')?.value}-${parts.find((part) => part.type === 'day')?.value}`;
 }
-function addDays(day: string, days: number) {
-  const date = new Date(`${day}T00:00:00+05:30`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return indiaDay(date);
-}
+
 function money(paise: unknown) {
   try {
     const amount = BigInt(String(paise ?? 0));
@@ -109,54 +47,6 @@ function money(paise: unknown) {
   } catch {
     return '—';
   }
-}
-function metric(report: ReportPayload | undefined, key: string) {
-  return report?.summary && !Array.isArray(report.summary) ? report.summary[key] : undefined;
-}
-function MetricCard({
-  label,
-  value,
-  detail,
-  icon: Icon,
-  loading,
-  accent = false,
-}: {
-  label: string;
-  value?: string;
-  detail: string;
-  icon: typeof Users;
-  loading: boolean;
-  accent?: boolean;
-}) {
-  return (
-    <article
-      style={
-        accent
-          ? { backgroundColor: '#C8102E', borderColor: '#C8102E', color: '#FFFFFF' }
-          : undefined
-      }
-      className={`rounded-2xl border p-5 shadow-sm ${accent ? 'border-[#C8102E] bg-[#C8102E] text-white' : 'border-slate-200 bg-white text-slate-900'}`}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className={`text-sm font-medium ${accent ? 'text-red-100' : 'text-slate-500'}`}>
-            {label}
-          </p>
-          {loading ? (
-            <Skeleton className="mt-3 h-8 w-32" />
-          ) : (
-            <p className="mt-2 text-3xl font-bold tracking-tight">{value ?? '—'}</p>
-          )}
-        </div>
-        <span
-          className={`grid size-10 place-items-center rounded-xl ${accent ? 'bg-white/15' : 'bg-rose-50 text-[#C8102E]'}`}
-        >
-          <Icon size={19} />
-        </span>
-      </div>
-      <p className={`mt-3 text-xs ${accent ? 'text-red-100' : 'text-slate-500'}`}>{detail}</p>
-    </article>
-  );
 }
 
 function EmployeeInviteDialog({ onClose }: { onClose: () => void }) {
@@ -374,30 +264,12 @@ export function AdminDashboardPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const { setQuickAction } = useOutletContext<PortalLayoutOutletContext>();
   const today = useMemo(() => indiaDay(new Date()), []);
-  const start = useMemo(() => addDays(today, -29), [today]);
-  const end = useMemo(() => addDays(today, 30), [today]);
   useEffect(() => {
     setQuickAction({ label: 'Add employee', onClick: () => setInviteOpen(true) });
     return () => {
       setQuickAction(null);
     };
   }, [setQuickAction]);
-  const customers = useQuery({
-    queryKey: ['customers', 'admin-dashboard', 'active-total'],
-    queryFn: () => fetchCustomers({ q: '', status: 'ACTIVE', page: 1, limit: 1 }),
-    retry: false,
-  });
-  const collections = useQuery({
-    queryKey: ['admin-dashboard', 'collections', start, today],
-    queryFn: () =>
-      fetchReport('collections', { from: start, to: today, period: 'daily', page: 1, limit: 30 }),
-    retry: false,
-  });
-  const outstanding = useQuery({
-    queryKey: ['billing-overview'],
-    queryFn: fetchBillingOverview,
-    retry: false,
-  });
   const salaryOverview = useQuery({
     queryKey: ['salary-overview', today.slice(0, 7)],
     queryFn: () =>
@@ -419,110 +291,9 @@ export function AdminDashboardPage() {
       }>(`/salary/overview?month=${today.slice(0, 7)}`),
     retry: false,
   });
-  const overdue = useQuery({
-    queryKey: ['admin-dashboard', 'overdue'],
-    queryFn: () =>
-      fetchReport('overdue-invoices', {
-        from: start,
-        to: today,
-        period: 'daily',
-        page: 1,
-        limit: 1,
-      }),
-    retry: false,
-  });
-  const renewals = useQuery({
-    queryKey: ['admin-dashboard', 'renewals', today, end],
-    queryFn: () =>
-      fetchReport('subscriptions', {
-        from: today,
-        to: end,
-        period: 'daily',
-        status: 'UPCOMING',
-        page: 1,
-        limit: 1,
-      }),
-    retry: false,
-  });
-  const collectionItems = collections.data?.items ?? [];
-  const chartMax = Math.max(1, ...collectionItems.map((item) => Number(item.amountPaise ?? 0)));
   return (
     <div className="min-w-0">
-      <section
-        style={{ backgroundColor: '#17181C', color: '#FFFFFF' }}
-        className="relative mt-5 overflow-hidden rounded-3xl bg-[#17181c] px-5 py-6 text-white shadow-lg sm:px-9 sm:py-9"
-      >
-        <div className="absolute -right-12 -top-24 size-72 rounded-full bg-[#C8102E]/25 blur-3xl" />
-        <div className="relative flex flex-wrap items-end justify-between gap-5">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[.18em] text-rose-300">
-              Business at a glance
-            </p>
-            <h2 className="mt-2 text-2xl font-bold sm:text-3xl">Good to see you, Admin</h2>
-            <p className="mt-2 max-w-xl text-sm text-slate-300">
-              A live view of customers, collections and upcoming renewals from your records.
-            </p>
-          </div>
-          <Link
-            to="/admin/reports"
-            className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-4 py-2.5 text-sm font-semibold hover:bg-white/10"
-          >
-            View reports <ArrowRight size={16} />
-          </Link>
-        </div>
-      </section>
-
-      <section
-        aria-label="Business summary"
-        className="mt-5 grid gap-4 sm:grid-cols-2 2xl:grid-cols-4"
-      >
-        <MetricCard
-          label="Customers"
-          value={
-            customers.data
-              ? new Intl.NumberFormat('en-IN').format(customers.data.pagination.total)
-              : undefined
-          }
-          detail="Active customer accounts"
-          icon={Users}
-          loading={customers.isLoading}
-        />
-        <MetricCard
-          label="Collected · 30 days"
-          value={collections.data ? money(metric(collections.data, 'amountPaise')) : undefined}
-          detail="Successful payments received"
-          icon={IndianRupee}
-          loading={collections.isLoading}
-          accent
-        />
-        <MetricCard
-          label="Outstanding"
-          value={outstanding.data ? money(outstanding.data.outstandingPaise) : undefined}
-          detail={`${outstanding.data?.pendingMonths ?? '—'} pending subscription months`}
-          icon={Wallet}
-          loading={outstanding.isLoading}
-        />
-        <MetricCard
-          label="Renewals · next 30 days"
-          value={
-            renewals.data?.pagination
-              ? new Intl.NumberFormat('en-IN').format(renewals.data.pagination.total)
-              : undefined
-          }
-          detail="Subscriptions ending soon"
-          icon={Clock3}
-          loading={renewals.isLoading}
-        />
-      </section>
-
-      <section className="mt-5 grid gap-4 sm:grid-cols-2" aria-label="Payment verification summary">
-        <MetricCard label="Approved payments" value={money(outstanding.data?.approvedPaymentPaise)}
-          detail={`${outstanding.data?.approvedPaymentCount ?? '—'} successful payments`}
-          icon={IndianRupee} loading={outstanding.isLoading} />
-        <MetricCard label="Pending payment verifications" value={String(outstanding.data?.pendingVerification ?? '—')}
-          detail="Submitted UPI payments awaiting review" icon={Clock3} loading={outstanding.isLoading} />
-      </section>
-
+      <BusinessOverview />
       <section
         className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
         aria-label="Salary overview"
@@ -537,7 +308,7 @@ export function AdminDashboardPage() {
           </div>
           <Link
             to="/admin/employees"
-            className="text-sm font-semibold text-cyan-800 hover:underline"
+            className="text-sm font-semibold text-red-800 hover:underline"
           >
             Manage salaries <ArrowRight className="ml-1 inline" size={15} />
           </Link>
@@ -575,181 +346,6 @@ export function AdminDashboardPage() {
             ))}
           </div>
         ) : null}
-      </section>
-
-      <section className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="font-bold">Collection trend</h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Daily successful collections · last 30 days
-              </p>
-            </div>
-            <Link
-              to="/admin/reports"
-              className="text-sm font-semibold text-[#C8102E] hover:underline"
-            >
-              Full report <ArrowUpRight className="ml-1 inline" size={15} />
-            </Link>
-          </div>
-          {collections.isLoading ? (
-            <Skeleton className="mt-6 h-52 w-full" />
-          ) : collections.isError ? (
-            <div className="mt-6 rounded-xl bg-red-50 p-4 text-sm text-red-700">
-              Collection data couldn’t load.{' '}
-              <button
-                className="ml-1 font-semibold underline"
-                onClick={() => void collections.refetch()}
-              >
-                Retry
-              </button>
-            </div>
-          ) : collectionItems.length === 0 ? (
-            <div className="mt-6 grid h-52 place-items-center rounded-xl bg-slate-50 text-sm text-slate-500">
-              No successful collections in this period.
-            </div>
-          ) : (
-            <div className="mt-6 w-full min-w-0">
-              <div className="flex h-52 w-full min-w-0 items-end gap-0.5 border-b border-slate-100 px-2 sm:gap-2">
-                {collectionItems.map((item, index) => {
-                  const amount = Number(item.amountPaise ?? 0);
-                  const height = Math.max(4, (amount / chartMax) * 150);
-                  const dateLabelInterval = Math.ceil(collectionItems.length / 5);
-                  const showDateLabel =
-                    index % dateLabelInterval === 0 || index === collectionItems.length - 1;
-                  return (
-                    <div
-                      key={`${item.date}-${index}`}
-                      className="group flex h-full min-w-0 flex-1 flex-col justify-end"
-                    >
-                      <span className="mb-1 truncate text-center text-[9px] text-slate-500 opacity-0 group-hover:opacity-100">
-                        {money(item.amountPaise)}
-                      </span>
-                      <div
-                        title={`${String(item.date)} · ${money(item.amountPaise)}`}
-                        className="rounded-t-md bg-[#C8102E] transition hover:bg-[#8f0b21]"
-                        style={{ height }}
-                      />
-                      <span className="mt-2 min-w-0 truncate text-center text-[8px] text-slate-400 sm:text-[9px]">
-                        {showDateLabel ? String(item.date ?? '').slice(5) : ''}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </article>
-        <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <div className="flex items-start justify-between">
-            <div>
-              <h2 className="font-bold">Needs attention</h2>
-              <p className="mt-1 text-xs text-slate-500">Current items to review</p>
-            </div>
-            <span className="grid size-9 place-items-center rounded-xl bg-amber-50 text-amber-700">
-              <ArrowDownRight size={18} />
-            </span>
-          </div>
-          {overdue.isLoading ? (
-            <Skeleton className="mt-5 h-16 w-full" />
-          ) : overdue.isError ? (
-            <p className="mt-5 rounded-xl bg-red-50 p-3 text-sm text-red-700">
-              Overdue invoice data unavailable.{' '}
-              <button className="underline" onClick={() => void overdue.refetch()}>
-                Retry
-              </button>
-            </p>
-          ) : (
-            <Link
-              to="/admin/invoices"
-              className="mt-5 flex items-center justify-between rounded-xl border border-amber-100 bg-amber-50/60 p-4 hover:border-amber-300"
-            >
-              <span>
-                <span className="block text-sm font-semibold">Overdue invoices</span>
-                <span className="mt-1 block text-xs text-slate-600">Past their due date</span>
-              </span>
-              <span className="flex items-center gap-2 text-lg font-bold text-amber-800">
-                {overdue.data?.pagination?.total ?? 0}
-                <ChevronRight size={18} />
-              </span>
-            </Link>
-          )}
-          <div className="mt-5 border-t border-slate-100 pt-4">
-            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">
-              Quick actions
-            </p>
-            <div className="space-y-1">
-              <Link
-                to="/admin/customers"
-                className="flex items-center justify-between rounded-lg px-2 py-2 text-sm hover:bg-slate-50"
-              >
-                <span className="flex items-center gap-2">
-                  <Users size={16} className="text-[#C8102E]" /> Add a customer
-                </span>
-                <ChevronRight size={16} className="text-slate-400" />
-              </Link>
-              <button
-                onClick={() => setInviteOpen(true)}
-                className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-sm hover:bg-slate-50"
-              >
-                <span className="flex items-center gap-2">
-                  <UserPlus size={16} className="text-[#C8102E]" /> Add an employee
-                </span>
-                <ChevronRight size={16} className="text-slate-400" />
-              </button>
-              <Link
-                to="/admin/invoices"
-                className="flex items-center justify-between rounded-lg px-2 py-2 text-sm hover:bg-slate-50"
-              >
-                <span className="flex items-center gap-2">
-                  <ReceiptText size={16} className="text-[#C8102E]" /> Create an invoice
-                </span>
-                <ChevronRight size={16} className="text-slate-400" />
-              </Link>
-            </div>
-          </div>
-        </article>
-      </section>
-
-      <section className="mt-7">
-        <div className="mb-4 flex items-end justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold">Manage your business</h2>
-            <p className="mt-1 text-sm text-slate-500">Open a workspace to continue.</p>
-          </div>
-        </div>
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {sections.map(({ to, label, description, icon: Icon }) => (
-            <Link
-              key={to}
-              to={to}
-              className="group flex min-w-0 items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-rose-200 hover:shadow-md"
-            >
-              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-rose-50 text-[#C8102E]">
-                <Icon size={19} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block font-semibold">{label}</span>
-                <span className="mt-1 block truncate text-xs text-slate-500">{description}</span>
-              </span>
-              <ArrowUpRight
-                size={17}
-                className="shrink-0 text-slate-400 group-hover:text-[#C8102E]"
-              />
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      <section className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm">
-        <p className="text-slate-600">
-          <span className="font-semibold text-slate-900">Customer login:</span> Add customers from
-          Customers; they receive a secure email link to set up their own sign-in.
-        </p>
-        <Link to="/admin/customers" className="font-semibold text-[#C8102E] hover:underline">
-          Manage customer access <ArrowRight className="ml-1 inline" size={15} />
-        </Link>
       </section>
       {inviteOpen && <EmployeeInviteDialog onClose={() => setInviteOpen(false)} />}
     </div>

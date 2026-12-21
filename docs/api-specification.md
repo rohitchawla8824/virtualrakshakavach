@@ -407,3 +407,13 @@ a unique index to prevent duplicate deliveries. In-app notifications and configu
 use a delivery queue with attempt counts, sent timestamps, safe error codes, retry backoff, and
 terminal `FAILED` status after five attempts. The delivery worker runs on startup and every minute;
 stale worker leases are recovered on the next pass.
+
+## Admin business insights
+
+All three GET routes run under the existing authenticated reports router with an additional ADMIN role check and private, no-store responses. No dashboard request changes subscription state, sends notifications, or touches the staff activity heartbeat.
+
+- `/api/v1/reports/insights/search?q=...` returns up to six matching customers and six invoice matches. Complete SUB or VRK payment invoice references can also resolve directly.
+- `/api/v1/reports/insights/summary?from=YYYY-MM-DD&to=YYYY-MM-DD&group=day` returns current account, coverage, pending submission and open balance metrics, selected-period flows, previous equal-length period totals, chart points, recent events and the first 20 upcoming expiries. Group is day, week or month.
+- `/api/v1/reports/insights/records` accepts the same dates, source, filter, search, customer, employee, method, status, plan, sort, order and page. Sources include billing, payments, pending, rejected, refunds, outstanding, customers, subscriptions, activity and salaries. JSON pages contain 20 rows with matching totals. CSV, XLSX and PDF exports use the same validated filters, capped at 5,000 matches. Dates use inclusive India calendar days. Range-independent lists always describe current state.
+
+See [dashboard delivery notes](admin-insights.md) for definitions and test coverage.
