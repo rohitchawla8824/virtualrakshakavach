@@ -63,6 +63,9 @@ const camera = new Schema(
     health: { type: String, enum: healthStates, default: 'UNKNOWN' },
     lastHealthCheck: Date,
     lastSuccessfulConnection: Date,
+    streamRevision: String,
+    streamSource: { type: String, select: false },
+    trialVerificationMode: { type: String, enum: ['TEST', 'CAMERA'], select: false },
   },
   timestamps,
 );
@@ -74,6 +77,10 @@ const settings = new Schema(
   {
     _id: String,
     launched: { type: Boolean, default: false },
+    trialCustomerId: ref('Customer'),
+    trialCameraId: ref('Camera'),
+    trialRevision: String,
+    trialEnabled: { type: Boolean, default: false },
     retentionDays: { type: Number, default: 365 },
   },
   timestamps,
@@ -97,6 +104,7 @@ const audit = new Schema(
     access: { type: String, enum: ['GRANTED', 'DENIED'] },
     reason: String,
     endedAt: Date,
+    viewExpiresAt: Date,
     expiresAt: { type: Date, required: true },
   },
   timestamps,
@@ -162,5 +170,20 @@ export async function ensureCameraIndexes() {
     CameraAudit.createIndexes(),
     CameraIssue.createIndexes(),
     CameraIncident.createIndexes(),
+    CameraViewing.createIndexes(),
   ]);
 }
+
+const viewing = new Schema({
+  cameraId: { ...ref('Camera'), required: true },
+  userId: { ...ref('User'), required: true },
+  sessionId: { ...ref('AuthSession'), required: true },
+  revision: { type: String, required: true },
+  managed: { type: Boolean, default: false },
+  cameraVersion: { type: Date, required: true },
+  auditId: ref('CameraAudit'),
+  gatewaySession: String,
+  expiresAt: { type: Date, required: true },
+});
+viewing.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+export const CameraViewing = model('CameraViewing', viewing);

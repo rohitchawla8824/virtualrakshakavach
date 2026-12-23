@@ -1,0 +1,22 @@
+{
+  "logLevel": "warn",
+  "rtsp": true,
+  "rtspAddress": "127.0.0.1:8554",
+  "rtspTransports": ["tcp"],
+  "rtmp": false,
+  "srt": false,
+  "moq": false,
+  "webrtc": false,
+  "hls": true,
+  "hlsAddress": "127.0.0.1:8888",
+  "hlsVariant": "mpegts",
+  "hlsSegmentDuration": "1s",
+  "hlsSegmentCount": 5,
+  "hlsSegmentMaxSize": "10M",
+  "hlsMuxerCloseAfter": "12s",
+  "api": false,
+  "metrics": false,
+  "pprof": false,
+  "playback": false,
+  "pathDefaults": { "record": false, "alwaysAvailable": false }
+}

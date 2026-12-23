@@ -33,7 +33,6 @@ import {
   readCamera,
   readImage,
   recordEvent,
-  requestViewing,
   requireCameraGrant,
   saveCamera,
   searchPattern,
@@ -120,11 +119,15 @@ const dateFilter = (q: PageQuery) =>
       }
     : {};
 const admin = requireRole('ADMIN');
+import { trialRouter } from './camera-trial.routes.js';
+import { discardGatewaySource } from './camera-source.service.js';
 export const cameraRouter = Router();
 cameraRouter.use(authenticateUser, (_req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   next();
 });
+
+cameraRouter.use(trialRouter);
 
 cameraRouter.get('/settings', async (req, res) => {
   const settings = await getCameraSettings();
@@ -435,11 +438,12 @@ cameraRouter.post('/:id/assignment', admin, requireCsrf, async (req, res) => {
     body = assignment.parse(req.body),
     auth = req.auth!;
   const saved = await saveCamera(async (session) => {
-    const camera = await readCamera(cameraId, auth, session);
+    const camera = await readCamera(cameraId, auth, session).select('+streamSource');
     if (!camera) throw missing();
     const customerChanged = (camera.customerId?.toString() ?? null) !== body.customerId;
     const employeeChanged = (camera.employeeId?.toString() ?? null) !== body.employeeId;
-    if (!customerChanged && !employeeChanged) return visibleCamera(camera, auth);
+    if (!customerChanged && !employeeChanged)
+      return { camera: visibleCamera(camera, auth), discarded: undefined as string | undefined };
     if (
       ((customerChanged && camera.customerId) || (employeeChanged && camera.employeeId)) &&
       !body.confirmed
@@ -454,7 +458,19 @@ cameraRouter.post('/:id/assignment', admin, requireCsrf, async (req, res) => {
       previousCustomerId: camera.customerId,
       previousEmployeeId: camera.employeeId,
     };
+    const discarded = customerChanged ? (camera.streamRevision ?? undefined) : undefined;
     camera.set({
+      ...(discarded
+        ? {
+            streamRevision: undefined,
+            streamSource: undefined,
+            streamingEnabled: false,
+            configurationStatus: 'NOT_CONFIGURED',
+            health: 'UNKNOWN',
+            lastHealthCheck: undefined,
+            lastSuccessfulConnection: undefined,
+          }
+        : {}),
       customerId: body.customerId,
       employeeId: body.employeeId,
       ...(customerChanged
@@ -465,18 +481,22 @@ cameraRouter.post('/:id/assignment', admin, requireCsrf, async (req, res) => {
     });
     await camera.save({ session });
     await recordEvent(auth, 'ASSIGNMENT_CHANGED', camera, session, previous);
-    return visibleCamera(camera, auth);
+    return { camera: visibleCamera(camera, auth), discarded };
   });
-  res.json(saved);
+  await discardGatewaySource(saved.discarded);
+  res.json(saved.camera);
 });
 
 cameraRouter.delete('/:id', admin, requireCsrf, async (req, res) => {
   const cameraId = id.parse(req.params.id),
     auth = req.auth!;
-  await saveCamera(async (session) => {
-    const camera = await readCamera(cameraId, auth, session);
+  const discarded = await saveCamera(async (session) => {
+    const camera = await readCamera(cameraId, auth, session).select('+streamSource');
     if (!camera) throw missing();
+    const revision = camera.streamRevision;
     camera.set({
+      streamRevision: undefined,
+      streamSource: undefined,
       removedAt: new Date(),
       enabled: false,
       customerLive: false,
@@ -485,7 +505,9 @@ cameraRouter.delete('/:id', admin, requireCsrf, async (req, res) => {
     });
     await camera.save({ session });
     await recordEvent(auth, 'CAMERA_REMOVED', camera, session);
+    return revision;
   });
+  await discardGatewaySource(discarded);
   res.status(204).end();
 });
 
@@ -499,6 +521,8 @@ cameraRouter.patch('/:id/configuration', admin, requireCsrf, async (req, res) =>
   const saved = await saveCamera(async (session) => {
     const camera = await readCamera(cameraId, auth, session);
     if (!camera) throw missing();
+    if (camera.streamRevision)
+      throw new AuthError(409, 'MANAGED_STREAM', 'Manage this camera in Stream URL settings.');
     camera.set({
       method: input.method,
       configurationStatus: input.disabled ? 'DISABLED' : 'NOT_CONFIGURED',
@@ -511,10 +535,6 @@ cameraRouter.patch('/:id/configuration', admin, requireCsrf, async (req, res) =>
     return visibleCamera(camera, auth);
   });
   res.json(saved);
-});
-
-cameraRouter.post('/:id/stream-session', requireCsrf, async (req) => {
-  await requestViewing(req.auth!, id.parse(req.params.id));
 });
 
 const upload = multer({
@@ -808,7 +828,7 @@ cameraRouter.get('/history', async (req, res) => {
     filter.$or = [{ cameraNumber: search }, { event: search }, { reason: search }];
   }
   if (conditions.length) filter.$and = conditions;
-  const [items, total] = await Promise.all([
+  const [events, total] = await Promise.all([
     CameraAudit.find(filter)
       .select('-expiresAt')
       .sort(q.sort === 'NUMBER' ? { cameraNumber: 1, _id: 1 } : order(q))
@@ -817,6 +837,13 @@ cameraRouter.get('/history', async (req, res) => {
       .lean(),
     CameraAudit.countDocuments(filter),
   ]);
+  const now = Date.now();
+  const items = events.map(({ viewExpiresAt, ...event }) => ({
+    ...event,
+    endedAt:
+      event.endedAt ??
+      (viewExpiresAt && viewExpiresAt.getTime() <= now ? viewExpiresAt : undefined),
+  }));
   if (q.format !== 'json') {
     if (items.length > 5000)
       throw new AuthError(400, 'EXPORT_LIMIT', 'Filter to 5,000 records or fewer.');

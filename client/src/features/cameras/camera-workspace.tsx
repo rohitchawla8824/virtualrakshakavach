@@ -2,7 +2,8 @@ import { useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cctv, Maximize, Plus, RefreshCw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { LiveCamComingSoon } from '@/features/portals/live-cam-page';
+import { CameraStreamSetup } from './camera-stream-setup';
+import { AdminCameraTrial, CustomerCameraTrial } from './camera-trial';
 import { BackButton } from '@/components/ui/back-button';
 import { getCurrentUser, type AccountRole } from '@/features/auth/auth-api';
 import {
@@ -24,7 +25,6 @@ import {
   Field,
   Picker,
   ServiceSettings,
-  StreamingSetup,
   TicketEditor,
   input,
   panel,
@@ -45,6 +45,7 @@ const adminTabs = [
   ['history', 'Access History'],
   ['reports', 'Camera Reports'],
   ['settings', 'Service Settings'],
+  ['trial', 'Live Cam Trial'],
 ];
 const employeeTabs = [
   ['inventory', 'Assigned Cameras', 'cameras:view'],
@@ -159,6 +160,10 @@ function MonitoringStaff() {
 }
 
 export function CameraWorkspace({ role }: { role: AccountRole }) {
+  return role === 'CUSTOMER' ? <CustomerCameraTrial /> : <StaffCameraWorkspace role={role} />;
+}
+
+function StaffCameraWorkspace({ role }: { role: AccountRole }) {
   const [params, setParams] = useSearchParams();
   const user = useQuery({
     queryKey: ['current-user'],
@@ -203,7 +208,7 @@ export function CameraWorkspace({ role }: { role: AccountRole }) {
           </h1>
         </div>
       </header>
-      {role === 'CUSTOMER' && settings.data?.launched === false && <LiveCamComingSoon />}
+
       <nav className="flex flex-wrap gap-2" aria-label="Camera sections">
         {tabs.map(([key, label]) => (
           <Link
@@ -222,6 +227,7 @@ export function CameraWorkspace({ role }: { role: AccountRole }) {
         <p className={panel}>Your account has no camera permissions. Contact an administrator.</p>
       )}
       {active === 'dashboard' && <CameraDashboard />}
+      {role === 'ADMIN' && active === 'trial' && <AdminCameraTrial />}
       {active === 'staff' && <MonitoringStaff />}
       {active === 'register' && <CameraEditor onDone={() => setParams({ tab: 'inventory' })} />}
       {active === 'settings' && settings.data && <ServiceSettings settings={settings.data} />}
@@ -457,7 +463,7 @@ function CameraInventory({
           <AssignmentEditor key={action.camera.id} camera={action.camera} onDone={done} />
         )}
         {action?.type === 'settings' && (
-          <StreamingSetup key={action.camera.id} camera={action.camera} onDone={done} />
+          <CameraStreamSetup key={action.camera.id} camera={action.camera} onDone={done} />
         )}
         {(action?.type === 'issue' || action?.type === 'incident') && (
           <TicketEditor
@@ -674,7 +680,7 @@ function CameraTile({
               Assign
             </button>
             <button className={secondary} onClick={() => choose('settings', camera)}>
-              Streaming setup
+              Stream URL settings
             </button>
             <button className={secondary} disabled={busy} onClick={remove}>
               Remove

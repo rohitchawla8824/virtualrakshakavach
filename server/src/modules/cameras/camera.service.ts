@@ -84,6 +84,7 @@ export function visibleCamera(camera: CameraDocument, auth: AuthContext) {
         notes: camera.notes,
         method: camera.method,
         streamingEnabled: camera.streamingEnabled,
+        sourceConfigured: !!camera.streamRevision,
         lastSuccessfulConnection: camera.lastSuccessfulConnection,
       };
 }

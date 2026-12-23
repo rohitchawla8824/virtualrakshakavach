@@ -24,6 +24,9 @@ export type CameraRow = {
   installationAddress?: string;
   installedOn?: string;
   customerLive?: boolean;
+  sourceConfigured?: boolean;
+  streamingEnabled?: boolean;
+  managedStream?: boolean;
   employeeLive?: boolean;
   notes?: string;
   method?: string | null;

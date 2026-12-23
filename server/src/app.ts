@@ -50,6 +50,7 @@ app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
+        mediaSrc: ["'self'", "blob:"],
         imgSrc: ["'self'", 'data:', 'https:'],
       },
     },
@@ -81,6 +82,7 @@ app.use(cookieParser());
 app.use(
   '/api',
   rateLimit({
+    skip: (req) => req.method === 'GET' && /^\/v1\/cameras\/trial\/media\//.test(req.path),
     windowMs: env.RATE_LIMIT_WINDOW_MS,
     limit: env.RATE_LIMIT_MAX,
     standardHeaders: 'draft-8',
