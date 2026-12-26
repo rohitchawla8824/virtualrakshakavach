@@ -8,14 +8,9 @@ import {
   IDLE_TIMEOUT_EVENT,
   sendSessionActivity,
 } from './auth-api';
-import {
-  getStaffLogout,
-  parseSessionSignal,
-  publishSessionSignal,
-  STAFF_LOGOUT_SIGNAL,
-  STAFF_SESSION_SIGNAL,
-  useSessionLogout,
-} from './session-logout';
+import { useLogoutSync, useSessionLogout } from './session-logout';
+
+const STAFF_SESSION_SIGNAL = 'vrk:staff-session';
 
 const ACTIVITY_EVENTS = [
   'pointermove',
@@ -38,6 +33,7 @@ export function StaffSessionMonitor() {
     queryFn: getCurrentUser,
     enabled: false,
   });
+  useLogoutSync(session.data?.sessionKey);
   const staff = session.data?.role === 'ADMIN' || session.data?.role === 'EMPLOYEE';
   const staffId = staff ? session.data?.id : undefined;
   const { pathname } = useLocation();
@@ -51,9 +47,10 @@ export function StaffSessionMonitor() {
       if (ending.current) return;
       ending.current = true;
       setBlocked(true);
-      void endSession({ idleLogout, remote, key: family.current }).finally(() => {
+      void endSession({ idleLogout, remote, key: family.current }).then((ended) => {
         ending.current = false;
         setBlocked(false);
+        if (!ended && !stopped) void checkStatus();
       });
     }
 
@@ -91,11 +88,6 @@ export function StaffSessionMonitor() {
           return;
         }
         family.current = idle.key;
-        const loggedOut = getStaffLogout(idle.key);
-        if (loggedOut) {
-          finish(loggedOut.idleLogout, true);
-          return;
-        }
         if (idle.remainingMs <= 0) {
           finish(true);
           return;
@@ -142,7 +134,11 @@ export function StaffSessionMonitor() {
         );
         if (stopped || ending.current || family.current !== idle.key) return;
         deadline = Math.max(deadline, Date.now() + idle.remainingMs);
-        publishSessionSignal({ key: idle.key, deadline });
+        try {
+          localStorage.setItem(STAFF_SESSION_SIGNAL, JSON.stringify({ key: idle.key, deadline }));
+        } catch {
+          // The server still enforces the shared idle deadline.
+        }
         scheduleDeadline();
       } catch {
         if (stopped || ending.current) return;
@@ -166,13 +162,20 @@ export function StaffSessionMonitor() {
 
     let lastInputAt = -Infinity;
     function onStorage(event: StorageEvent) {
-      if (event.key !== STAFF_SESSION_SIGNAL && event.key !== STAFF_LOGOUT_SIGNAL) return;
-      const signal = parseSessionSignal(event.newValue);
-      if (!signal || signal.key !== family.current) return;
-      if ('idleLogout' in signal) finish(signal.idleLogout, true);
-      else if (signal.deadline > deadline) {
-        deadline = signal.deadline;
-        scheduleDeadline();
+      if (event.key !== STAFF_SESSION_SIGNAL || !event.newValue) return;
+      try {
+        const signal = JSON.parse(event.newValue) as { key?: string; deadline?: number } | null;
+        if (
+          signal?.key === family.current &&
+          typeof signal?.deadline === 'number' &&
+          Number.isFinite(signal.deadline) &&
+          signal.deadline > deadline
+        ) {
+          deadline = signal.deadline;
+          scheduleDeadline();
+        }
+      } catch {
+        // Ignore malformed storage events.
       }
     }
 
@@ -180,19 +183,9 @@ export function StaffSessionMonitor() {
       if (document.visibilityState === 'visible') void checkStatus();
     }
 
-    function onPageHide(event: PageTransitionEvent) {
-      if (event.persisted) document.getElementById('root')?.setAttribute('hidden', '');
-    }
-
-    function onPageShow(event: PageTransitionEvent) {
-      if (event.persisted) window.location.reload();
-    }
-
     for (const type of ACTIVITY_EVENTS)
       window.addEventListener(type, onActivity, { capture: true, passive: true });
     window.addEventListener('storage', onStorage);
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('pageshow', onPageShow);
     document.addEventListener('visibilitychange', onVisibility);
     void checkStatus();
 
@@ -206,8 +199,6 @@ export function StaffSessionMonitor() {
       for (const type of ACTIVITY_EVENTS) window.removeEventListener(type, onActivity, true);
       window.removeEventListener(IDLE_TIMEOUT_EVENT, onIdleTimeout);
       window.removeEventListener('storage', onStorage);
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [endSession, staffId]);

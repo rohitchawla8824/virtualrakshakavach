@@ -50,7 +50,7 @@ function invoke(
   auth?: AuthContext,
 ) {
   const request = { auth } as Request;
-  const response = {} as Response;
+  const response = { setHeader: vi.fn() } as unknown as Response;
   const next = vi.fn();
   const result = middleware(request, response, next);
   return { request, response, next, result };
@@ -387,7 +387,7 @@ describe('authorization middleware', () => {
         response: Response,
         next: NextFunction,
       ) => Promise<void>
-    )(request, {} as Response, next);
+    )(request, { setHeader: vi.fn() } as unknown as Response, next);
 
     expect(next).toHaveBeenCalledWith(
       expect.objectContaining({ statusCode: 403, code: 'PASSWORD_CHANGE_REQUIRED' }),
@@ -414,7 +414,7 @@ describe('authorization middleware', () => {
         response: Response,
         next: NextFunction,
       ) => Promise<void>
-    )(request, {} as Response, next);
+    )(request, { setHeader: vi.fn() } as unknown as Response, next);
 
     expect(next).toHaveBeenCalledOnce();
     expect(next).toHaveBeenCalledWith();

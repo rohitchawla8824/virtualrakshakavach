@@ -20,6 +20,8 @@ import {
   hashPassword,
   signAccessToken,
   verifyPassword,
+  verifyAccessToken,
+  verifyCsrfToken,
 } from './auth.crypto.js';
 import { emailDeliveryConfigured, sendAccountLink } from './auth.mailer.js';
 import type { UserRole } from './auth.types.js';
@@ -45,6 +47,7 @@ export type PublicUser = {
 export type IssuedSession = {
   user: PublicUser;
   sessionId: string;
+  sessionKey: string;
   accessToken: string;
   refreshToken: string;
   csrfToken: string;
@@ -104,6 +107,7 @@ async function createSession(
       mustChangePassword: false,
     },
     sessionId: session.id,
+    sessionKey: session.familyId,
     accessToken,
     refreshToken,
     csrfToken: createCsrfToken(session.id),
@@ -299,15 +303,45 @@ export async function rotateRefreshToken(refreshToken: string, userAgent?: strin
   return next;
 }
 
-export async function revokeRefreshToken(refreshToken: string) {
-  const session = await AuthSessionModel.findOne({
-    refreshTokenHash: hashOpaqueToken(refreshToken),
-  });
-  if (session)
-    await AuthSessionModel.updateMany(
-      { familyId: session.familyId, revokedAt: null },
-      { $set: { revokedAt: new Date() } },
+export async function revokeLoginSession({
+  refreshToken,
+  accessToken,
+  csrfToken,
+  sessionKey,
+}: {
+  refreshToken?: string;
+  accessToken?: string;
+  csrfToken?: string;
+  sessionKey?: string;
+}) {
+  let session = refreshToken
+    ? await AuthSessionModel.findOne({ refreshTokenHash: hashOpaqueToken(refreshToken) })
+    : null;
+  if (!session && accessToken) {
+    const claims = await verifyAccessToken(accessToken).catch(() => null);
+    if (claims)
+      session = await AuthSessionModel.findOne({ _id: claims.sessionId, userId: claims.userId });
+  }
+  if (!session) return true;
+  // An older tab may still be completing logout when another account has signed in.
+  if (sessionKey && sessionKey !== session.familyId) return false;
+  const now = new Date();
+  if (
+    session.familyExpiresAt <= now ||
+    (!session.replacedBySessionId && (session.revokedAt || session.expiresAt <= now))
+  )
+    return true;
+  if (!verifyCsrfToken(session.id, csrfToken))
+    throw new AuthError(
+      403,
+      'CSRF_INVALID',
+      'The request could not be verified. Try signing out again.',
     );
+  await AuthSessionModel.updateMany(
+    { familyId: session.familyId, revokedAt: null },
+    { $set: { revokedAt: now } },
+  );
+  return true;
 }
 
 export async function recordSessionActivity(refreshToken: string, ageMs: number) {

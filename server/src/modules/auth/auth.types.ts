@@ -6,6 +6,7 @@ export type AuthContext = {
   userId: string;
   role: UserRole;
   sessionId: string;
+  sessionKey?: string;
   employeeId?: string;
   customerId?: string;
   permissions: string[];

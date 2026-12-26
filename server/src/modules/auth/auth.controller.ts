@@ -1,5 +1,5 @@
 import type { RequestHandler } from 'express';
-import { AuthSessionModel, UserModel } from '../identity/identity.model.js';
+import { UserModel } from '../identity/identity.model.js';
 import { AuthError } from './auth.errors.js';
 import {
   ACCESS_COOKIE,
@@ -21,7 +21,7 @@ import {
   loadPublicUser,
   login,
   requestEmailChange,
-  revokeRefreshToken,
+  revokeLoginSession,
   rotateRefreshToken,
   setAccountStatus,
 } from './auth.service.js';
@@ -40,7 +40,10 @@ function setSessionCookies(
 export const loginController: RequestHandler = async (request, response) => {
   const session = await login(request.body.email, request.body.password, request.get('user-agent'));
   setSessionCookies(response, session);
-  response.status(200).json({ user: session.user, csrfToken: session.csrfToken });
+  response.status(200).json({
+    user: { ...session.user, sessionKey: session.sessionKey },
+    csrfToken: session.csrfToken,
+  });
 };
 
 export const customerLoginController: RequestHandler = async (request, response) => {
@@ -50,7 +53,10 @@ export const customerLoginController: RequestHandler = async (request, response)
     request.get('user-agent'),
   );
   setSessionCookies(response, session);
-  response.status(200).json({ user: session.user, csrfToken: session.csrfToken });
+  response.status(200).json({
+    user: { ...session.user, sessionKey: session.sessionKey },
+    csrfToken: session.csrfToken,
+  });
 };
 
 export const changePasswordController: RequestHandler = async (request, response) => {
@@ -64,7 +70,10 @@ export const refreshController: RequestHandler = async (request, response) => {
   const refreshToken = request.cookies[REFRESH_COOKIE] as string;
   const session = await rotateRefreshToken(refreshToken, request.get('user-agent'));
   setSessionCookies(response, session);
-  response.status(200).json({ user: session.user, csrfToken: session.csrfToken });
+  response.status(200).json({
+    user: { ...session.user, sessionKey: session.sessionKey },
+    csrfToken: session.csrfToken,
+  });
 };
 
 export const csrfController: RequestHandler = async (request, response) => {
@@ -82,6 +91,7 @@ export const csrfController: RequestHandler = async (request, response) => {
   response.status(200).json({
     csrfToken: createCsrfToken(session.id),
     idle: idleSessionStatus(session, user.role),
+    sessionKey: session.familyId,
   });
 };
 
@@ -96,15 +106,16 @@ export const sessionActivityController: RequestHandler = async (request, respons
 };
 
 export const logoutController: RequestHandler = async (request, response) => {
-  const refreshToken = request.cookies?.[REFRESH_COOKIE];
-  if (typeof refreshToken === 'string') await revokeRefreshToken(refreshToken);
-  else if (request.auth)
-    await AuthSessionModel.updateOne(
-      { _id: request.auth.sessionId, revokedAt: null },
-      { $set: { revokedAt: new Date() } },
-    );
-  clearAuthCookies(response);
-  response.setHeader('Clear-Site-Data', '"cache"');
+  const shouldClear = await revokeLoginSession({
+    refreshToken: request.cookies?.[REFRESH_COOKIE],
+    accessToken: request.cookies?.[ACCESS_COOKIE],
+    csrfToken: request.get('x-csrf-token'),
+    sessionKey: request.body?.sessionKey,
+  });
+  if (shouldClear) {
+    clearAuthCookies(response);
+    response.setHeader('Clear-Site-Data', '"cache"');
+  }
   response.status(204).end();
 };
 
@@ -112,7 +123,7 @@ export const currentUserController: RequestHandler = async (request, response) =
   const user = await loadPublicUser(request.auth!.userId);
   if (!user) throw new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
   response.status(200).json({
-    user: { ...user, permissions: request.auth!.permissions },
+    user: { ...user, permissions: request.auth!.permissions, sessionKey: request.auth!.sessionKey },
   });
 };
 
@@ -138,7 +149,10 @@ export const acceptInvitationController: RequestHandler = async (request, respon
     request.get('user-agent'),
   );
   setSessionCookies(response, session);
-  response.status(200).json({ user: session.user, csrfToken: session.csrfToken });
+  response.status(200).json({
+    user: { ...session.user, sessionKey: session.sessionKey },
+    csrfToken: session.csrfToken,
+  });
 };
 
 export const setAccountStatusController: RequestHandler = async (request, response) => {

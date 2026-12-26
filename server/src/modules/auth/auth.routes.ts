@@ -20,7 +20,6 @@ import {
   authenticateUserForPasswordChange,
   requireCsrf,
   requireRefreshCsrf,
-  requireRefreshCsrfWhenPresent,
   requireRole,
 } from './auth.middleware.js';
 import { passwordSchema } from './auth.schemas.js';
@@ -91,7 +90,13 @@ authRouter.post(
   }),
   changePasswordController,
 );
-authRouter.post('/logout', requireRefreshCsrfWhenPresent, logoutController);
+authRouter.post(
+  '/logout',
+  validateRequest({
+    body: z.object({ sessionKey: z.string().min(1).max(128).optional() }).optional(),
+  }),
+  logoutController,
+);
 authRouter.post('/refresh', requireRefreshCsrf, refreshController);
 authRouter.post(
   '/activity',

@@ -82,7 +82,7 @@ cookies; neither token is returned in JSON. Authenticated state-changing request
 | -------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `POST /auth/login`                           | Public, rate limited                        | Admin/Employee email and password login; returns safe user data and a CSRF token; sets auth cookies         |
 | `POST /auth/customer/login`                  | Public, rate limited                        | Customer ID/password login; returns safe user data and a CSRF token; sets access and refresh cookies        |
-| `POST /auth/logout`                          | Refresh cookie + CSRF when a session exists | Revokes the refresh session and clears auth cookies                                                         |
+| `POST /auth/logout`                          | Refresh cookie + CSRF when a session exists | Revokes the current login family and clears auth cookies                                                         |
 | `POST /auth/refresh`                         | Refresh cookie + CSRF                       | Rotates the refresh secret and issues a new access cookie                                                   |
 | `GET /auth/csrf`                             | Refresh cookie                              | Returns a session-bound CSRF token and, for staff, the idle deadline as remaining milliseconds              |
 | `POST /auth/activity`                        | Admin/Employee refresh cookie + CSRF        | Records recent browser activity for the current session and returns its updated idle deadline               |
@@ -105,6 +105,8 @@ email is not required. Public forgot-password and token-based password-reset end
 Admins communicate manually set passwords to users through a secure channel. Authenticated employees
 and customers may change only their own password after current-password verification. All password
 changes are bcrypt-hashed, audited, and revoke the target user's active sessions.
+
+The auth session response includes a non-credential session family key for same-session logout synchronization across tabs. An optional matching `sessionKey` on logout prevents a delayed request from clearing a newer login. Logout clears browser authentication cookies, and authenticated responses use `Cache-Control: no-store`.
 
 Session defaults are configurable: access JWT 15 minutes, refresh token 7 days, and absolute session
 family limit 30 days. Refresh token use rotates the opaque token; reuse of a rotated token revokes its

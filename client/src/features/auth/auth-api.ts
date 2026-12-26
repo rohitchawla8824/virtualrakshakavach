@@ -1,3 +1,5 @@
+import { readLogoutSignal, rememberLogout } from './logout-signal';
+
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
 export type AccountRole = 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER';
@@ -9,6 +11,7 @@ export type CurrentUser = {
   status: string;
   mustChangePassword: boolean;
   permissions?: string[];
+  sessionKey?: string;
 };
 export type IdleSession = { key: string; remainingMs: number };
 export const IDLE_TIMEOUT_EVENT = 'vrk:session-idle-timeout';
@@ -16,6 +19,8 @@ const IDLE_TIMEOUT_CODE = 'SESSION_IDLE_TIMEOUT';
 let csrfToken: string | undefined;
 let authRevision = 0;
 let staffSessionKey: string | undefined;
+let sessionKey: string | undefined;
+let logoutRequest: Promise<boolean> | undefined;
 
 function withSessionLock<T>(callback: () => Promise<T>) {
   return navigator.locks?.request('vrk:session', callback) ?? callback();
@@ -25,6 +30,7 @@ export function clearSessionCredentials() {
   authRevision += 1;
   csrfToken = undefined;
   staffSessionKey = undefined;
+  sessionKey = undefined;
 }
 
 export class AuthApiError extends Error {
@@ -43,6 +49,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   const revision = authRevision;
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
   const response = await fetch(`${apiBaseUrl}${path}`, {
+    cache: 'no-store',
     ...init,
     credentials: 'include',
     headers: {
@@ -69,6 +76,8 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
 }
 
 export async function authenticatedApiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const revision = authRevision;
+  ensureSession(revision, sessionKey);
   const method = (init.method ?? 'GET').toUpperCase();
   const readOnly = ['GET', 'HEAD', 'OPTIONS'].includes(method);
   const send = async () => {
@@ -84,20 +93,29 @@ export async function authenticatedApiRequest<T>(path: string, init: RequestInit
   };
   const key = staffSessionKey;
   try {
-    return await send();
+    const result = await send();
+    ensureSession(revision, sessionKey);
+    return result;
   } catch (error) {
+    ensureSession(revision, sessionKey);
     if (!key || !(error instanceof AuthApiError) || error.code !== 'UNAUTHENTICATED') throw error;
     const { idle } = await getSessionStatus(init.signal ?? undefined);
     if (idle?.key !== key) throw error;
     await getCurrentUser();
-    return send();
+    ensureSession(revision, sessionKey);
+    const result = await send();
+    ensureSession(revision, sessionKey);
+    return result;
   }
 }
 
 export async function authenticatedApiDownload(path: string): Promise<Blob> {
+  const revision = authRevision;
   await getCurrentUser();
+  ensureSession(revision, sessionKey);
   const response = await fetch(`${apiBaseUrl}${path}`, {
     credentials: 'include',
+    cache: 'no-store',
     headers: { Accept: 'text/csv' },
   });
   if (!response.ok) {
@@ -110,7 +128,9 @@ export async function authenticatedApiDownload(path: string): Promise<Blob> {
       payload?.error?.code,
     );
   }
-  return response.blob();
+  const blob = await response.blob();
+  ensureSession(revision, sessionKey);
+  return blob;
 }
 
 function csrfHeaders() {
@@ -118,39 +138,53 @@ function csrfHeaders() {
   return { 'x-csrf-token': csrfToken };
 }
 
-export async function signIn(email: string, password: string) {
-  const session = await apiRequest<{ user: CurrentUser; csrfToken: string }>('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ email, password }),
-  });
+function initializeSession(session: { user: CurrentUser; csrfToken: string }) {
   clearSessionCredentials();
   csrfToken = session.csrfToken;
+  sessionKey = session.user.sessionKey;
   return session.user;
 }
 
-export async function signInCustomer(customerNumber: string, password: string) {
-  const session = await apiRequest<{ user: CurrentUser; csrfToken: string }>(
-    '/auth/customer/login',
-    {
-      method: 'POST',
-      body: JSON.stringify({ customerNumber, password }),
-    },
+export function signIn(email: string, password: string) {
+  return withSessionLock(async () =>
+    initializeSession(
+      await apiRequest<{ user: CurrentUser; csrfToken: string }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      }),
+    ),
   );
-  clearSessionCredentials();
-  csrfToken = session.csrfToken;
-  return session.user;
+}
+
+export function signInCustomer(customerNumber: string, password: string) {
+  return withSessionLock(async () =>
+    initializeSession(
+      await apiRequest<{ user: CurrentUser; csrfToken: string }>('/auth/customer/login', {
+        method: 'POST',
+        body: JSON.stringify({ customerNumber, password }),
+      }),
+    ),
+  );
+}
+
+function ensureSession(revision: number, key?: string) {
+  if (revision !== authRevision || (key && readLogoutSignal()?.key === key))
+    throw new AuthApiError('Please sign in to continue.', 401, 'SESSION_SIGNED_OUT');
+}
+
+function readSessionStatus(signal?: AbortSignal) {
+  return apiRequest<{ csrfToken: string; sessionKey?: string; idle?: IdleSession }>('/auth/csrf', {
+    signal,
+  });
 }
 
 export async function getSessionStatus(signal?: AbortSignal) {
   const revision = authRevision;
-  const result = await apiRequest<{ csrfToken: string; idle?: IdleSession }>('/auth/csrf', {
-    signal,
-    cache: 'no-store',
-  });
-  if (revision === authRevision) {
-    csrfToken = result.csrfToken;
-    staffSessionKey = result.idle?.key;
-  }
+  const result = await readSessionStatus(signal);
+  ensureSession(revision, result.sessionKey);
+  csrfToken = result.csrfToken;
+  sessionKey = result.sessionKey;
+  staffSessionKey = result.idle?.key;
   return result;
 }
 
@@ -161,7 +195,9 @@ async function fetchCsrfToken() {
 export function sendSessionActivity(eventAt: number, signal: AbortSignal) {
   return withSessionLock(async () => {
     if (signal.aborted) throw signal.reason;
+    const revision = authRevision;
     async function send() {
+      ensureSession(revision, sessionKey);
       return apiRequest<{ idle: IdleSession; csrfToken?: string }>('/auth/activity', {
         method: 'POST',
         headers: csrfHeaders(),
@@ -175,34 +211,43 @@ export function sendSessionActivity(eventAt: number, signal: AbortSignal) {
       await getSessionStatus(signal);
       return send();
     });
+    ensureSession(revision, result.idle.key);
     if (!signal.aborted && result.csrfToken) csrfToken = result.csrfToken;
     return result.idle;
   });
 }
 
-async function refreshSession() {
+async function refreshSession(revision: number) {
   const token = await fetchCsrfToken();
+  ensureSession(revision, sessionKey);
   const result = await apiRequest<{ user: CurrentUser; csrfToken: string }>('/auth/refresh', {
     method: 'POST',
     headers: { 'x-csrf-token': token },
   });
+  ensureSession(revision, result.user.sessionKey);
   csrfToken = result.csrfToken;
-  return result.user;
 }
 
 export async function getCurrentUser() {
-  const load = async () => (await apiRequest<{ user: CurrentUser }>('/auth/me')).user;
+  const revision = authRevision;
+  const load = async () => {
+    const { user } = await apiRequest<{ user: CurrentUser }>('/auth/me');
+    ensureSession(revision, user.sessionKey);
+    sessionKey = user.sessionKey;
+    return user;
+  };
   try {
     return await load();
   } catch (error) {
     if (!(error instanceof AuthApiError) || error.code !== 'UNAUTHENTICATED') throw error;
     return withSessionLock(async () => {
+      ensureSession(revision, sessionKey);
       try {
         return await load();
       } catch (currentError) {
         if (!(currentError instanceof AuthApiError) || currentError.code !== 'UNAUTHENTICATED')
           throw currentError;
-        await refreshSession();
+        await refreshSession(revision);
         return load();
       }
     });
@@ -210,28 +255,51 @@ export async function getCurrentUser() {
 }
 
 export function signOut({
-  signal,
-  idleOnly = false,
   key,
-}: { signal?: AbortSignal; idleOnly?: boolean; key?: string } = {}) {
-  return withSessionLock(async () => {
-    if (signal?.aborted) throw signal.reason;
-    let idle: IdleSession | undefined;
-    try {
-      idle = (await getSessionStatus(signal)).idle;
-      if (idleOnly && (idle?.remainingMs !== 0 || (key && key !== idle.key))) return undefined;
-      await apiRequest<void>('/auth/logout', {
+  idleOnly = false,
+}: { key?: string; idleOnly?: boolean } = {}): Promise<boolean> {
+  if (logoutRequest)
+    return idleOnly ? logoutRequest : logoutRequest.then((ended) => ended || signOut({ key }));
+  const savedCsrf = key === sessionKey ? csrfToken : undefined;
+  logoutRequest = withSessionLock(async () => {
+    const marker = readLogoutSignal();
+    if (key && marker?.key === key && !marker.pending) return true;
+    const signal = AbortSignal.timeout(8_000);
+    const send = (token?: string) =>
+      apiRequest<void>('/auth/logout', {
         method: 'POST',
-        headers: csrfToken ? csrfHeaders() : {},
+        body: key ? JSON.stringify({ sessionKey: key }) : undefined,
+        headers: token ? { 'x-csrf-token': token } : {},
+        keepalive: true,
         signal,
       });
-    } catch (error) {
-      if (!(error instanceof AuthApiError) || error.status !== 401) throw error;
-    } finally {
-      clearSessionCredentials();
+    let needsStatus = idleOnly || !savedCsrf;
+    if (!needsStatus) {
+      try {
+        await send(savedCsrf);
+      } catch (error) {
+        if (!(error instanceof AuthApiError) || error.code !== 'CSRF_INVALID') throw error;
+        needsStatus = true;
+      }
     }
-    return idle;
+    if (needsStatus) {
+      const status = await readSessionStatus(signal).catch((error: unknown) => {
+        if (error instanceof AuthApiError && error.status === 401) return undefined;
+        throw error;
+      });
+      const differentSession = status && key && status.sessionKey !== key;
+      if (!differentSession) {
+        if (status && idleOnly && status.idle?.remainingMs !== 0) return false;
+        await send(status?.csrfToken);
+      }
+    }
+    const current = readLogoutSignal();
+    if (key && current?.key === key) rememberLogout({ ...current, pending: false }, true);
+    return true;
+  }).finally(() => {
+    logoutRequest = undefined;
   });
+  return logoutRequest;
 }
 
 export async function updatePassword(currentPassword: string, password: string) {
@@ -242,14 +310,15 @@ export async function updatePassword(currentPassword: string, password: string) 
   csrfToken = undefined;
 }
 
-export async function acceptInvitation(token: string, password: string) {
-  const session = await apiRequest<{ user: CurrentUser; csrfToken: string }>(
-    '/auth/invitations/accept',
-    { method: 'POST', body: JSON.stringify({ token, password }) },
+export function acceptInvitation(token: string, password: string) {
+  return withSessionLock(async () =>
+    initializeSession(
+      await apiRequest<{ user: CurrentUser; csrfToken: string }>('/auth/invitations/accept', {
+        method: 'POST',
+        body: JSON.stringify({ token, password }),
+      }),
+    ),
   );
-  clearSessionCredentials();
-  csrfToken = session.csrfToken;
-  return session.user;
 }
 
 export async function confirmEmailChange(token: string) {

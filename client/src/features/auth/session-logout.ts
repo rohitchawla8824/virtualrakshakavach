@@ -1,44 +1,16 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { clearSessionCredentials, signOut } from './auth-api';
+import { clearSessionCredentials, signOut, type CurrentUser } from './auth-api';
+import {
+  LOGOUT_SIGNAL,
+  parseLogoutSignal,
+  readLogoutSignal,
+  rememberLogout,
+} from './logout-signal';
 
 export const IDLE_LOGOUT_MESSAGE =
   'You have been logged out due to inactivity. Please log in again.';
-export const STAFF_SESSION_SIGNAL = 'vrk:staff-session';
-export const STAFF_LOGOUT_SIGNAL = 'vrk:staff-session-logout';
-
-type SessionSignal = { key: string; deadline: number } | { key: string; idleLogout: boolean };
-
-export function publishSessionSignal(signal: SessionSignal) {
-  try {
-    const name = 'idleLogout' in signal ? STAFF_LOGOUT_SIGNAL : STAFF_SESSION_SIGNAL;
-    localStorage.setItem(name, JSON.stringify(signal));
-  } catch {
-    // The server still enforces the shared deadline when browser storage is unavailable.
-  }
-}
-
-export function parseSessionSignal(value: string | null): SessionSignal | undefined {
-  if (!value) return;
-  try {
-    const signal = JSON.parse(value) as SessionSignal;
-    if (typeof signal?.key !== 'string') return;
-    if ('deadline' in signal && Number.isFinite(signal.deadline)) return signal;
-    if ('idleLogout' in signal && typeof signal.idleLogout === 'boolean') return signal;
-  } catch {
-    // Ignore unavailable or malformed browser storage.
-  }
-}
-
-export function getStaffLogout(key: string) {
-  try {
-    const signal = parseSessionSignal(localStorage.getItem(STAFF_LOGOUT_SIGNAL));
-    if (signal?.key === key && 'idleLogout' in signal) return signal;
-  } catch {
-    // Some browser settings disable storage.
-  }
-}
 
 export function useSessionLogout() {
   const queryClient = useQueryClient();
@@ -49,25 +21,94 @@ export function useSessionLogout() {
       idleLogout = false,
       remote = false,
       key,
-    }: { idleLogout?: boolean; remote?: boolean; key?: string } = {}) => {
-      if (!remote) {
-        try {
-          const idle = await signOut({
-            signal: idleLogout ? AbortSignal.timeout(3_000) : undefined,
-            idleOnly: idleLogout,
-            key,
-          });
-          key ??= idle?.key;
-          idleLogout ||= idle?.remainingMs === 0;
-        } catch (error) {
-          if (!idleLogout) throw error;
-        }
-        if (key) publishSessionSignal({ key, idleLogout });
+    }: {
+      idleLogout?: boolean;
+      remote?: boolean;
+      key?: string;
+    } = {}) => {
+      key ??= queryClient.getQueryData<CurrentUser>(['auth', 'session'])?.sessionKey;
+      if (!remote && idleLogout) {
+        // Confirm the deadline with the server in case activity in another tab extended it.
+        const ended = await signOut({ idleOnly: true, key }).catch(() => true);
+        if (!ended) return false;
+        if (key) rememberLogout({ key, idleLogout, pending: false }, true);
+      }
+      let revoke: Promise<boolean> | undefined;
+      if (!remote && !idleLogout) {
+        if (key) rememberLogout({ key, idleLogout, pending: true }, true);
+        revoke = signOut({ key });
       }
       clearSessionCredentials();
       queryClient.clear();
-      await navigate('/login', { replace: true, state: { idleLogout } });
+      await navigate('/login', {
+        replace: true,
+        flushSync: !remote && !idleLogout,
+        state: { idleLogout },
+      });
+      // Keep the session blocked locally if the network is down. Retry when it returns.
+      await revoke?.catch(() => undefined);
+      return true;
     },
     [navigate, queryClient],
   );
+}
+
+export function useLogoutSync(sessionKey?: string) {
+  const queryClient = useQueryClient();
+  const endSession = useSessionLogout();
+  const initialized = useRef(false);
+
+  useEffect(() => {
+    function receive(value: unknown) {
+      const signal = parseLogoutSignal(value);
+      const active = queryClient.getQueryData<CurrentUser>(['auth', 'session']);
+      if (!signal || signal.key !== active?.sessionKey) return;
+      rememberLogout(signal);
+      void endSession({ key: signal.key, idleLogout: signal.idleLogout, remote: true });
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key !== LOGOUT_SIGNAL || !event.newValue) return;
+      try {
+        receive(JSON.parse(event.newValue));
+      } catch {
+        // Ignore malformed storage events.
+      }
+    }
+    function retry() {
+      const signal = readLogoutSignal();
+      if (signal?.pending) void signOut({ key: signal.key }).catch(() => undefined);
+    }
+    const channel =
+      typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(LOGOUT_SIGNAL);
+    if (channel) channel.onmessage = (event) => receive(event.data);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('online', retry);
+    const saved = readLogoutSignal();
+    if (sessionKey && saved?.key === sessionKey) receive(saved);
+    if (!initialized.current) {
+      initialized.current = true;
+      if (!sessionKey) retry();
+    }
+    return () => {
+      channel?.close();
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('online', retry);
+    };
+  }, [endSession, queryClient, sessionKey]);
+
+  useEffect(() => {
+    if (!sessionKey) return;
+    function onPageHide(event: PageTransitionEvent) {
+      if (event.persisted) document.getElementById('root')?.setAttribute('hidden', '');
+    }
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) window.location.reload();
+    }
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [sessionKey]);
 }

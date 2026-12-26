@@ -17,7 +17,8 @@ function unauthorized() {
 }
 
 function createAuthenticateUser(allowPasswordChange: boolean): RequestHandler {
-  return async (request, _response, next) => {
+  return async (request, response, next) => {
+    if (!response.headersSent) response.setHeader('Cache-Control', 'no-store');
     try {
       const token = request.cookies?.[ACCESS_COOKIE];
       if (typeof token !== 'string') throw unauthorized();
@@ -45,6 +46,7 @@ function createAuthenticateUser(allowPasswordChange: boolean): RequestHandler {
         userId: user.id,
         role: user.role as UserRole,
         sessionId: session.id,
+        sessionKey: session.familyId,
         permissions: [],
       };
       if (auth.role === 'EMPLOYEE') {
@@ -162,17 +164,6 @@ export const requireRefreshCsrf: RequestHandler = async (request, _response, nex
   } catch (error) {
     next(error instanceof AuthError ? error : unauthorized());
   }
-};
-
-export const requireRefreshCsrfWhenPresent: RequestHandler = (request, response, next) => {
-  if (request.cookies?.[REFRESH_COOKIE]) return requireRefreshCsrf(request, response, next);
-  if (request.cookies?.[ACCESS_COOKIE]) {
-    return authenticateUserForPasswordChange(request, response, (error) => {
-      if (error) return next(error);
-      return requireCsrf(request, response, next);
-    });
-  }
-  return next();
 };
 
 export const authenticateCsrfSource: RequestHandler = (request, response, next) => {
