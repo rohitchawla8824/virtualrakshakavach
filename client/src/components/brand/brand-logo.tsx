@@ -14,11 +14,17 @@ export function BrandLogo({ size = 'medium', className = '' }: BrandLogoProps) {
     <span
       className={`inline-grid shrink-0 place-items-center overflow-hidden rounded-xl bg-white ${sizes[size]} ${className}`}
     >
-      <img
-        src="/virtuallogo.jpeg"
-        alt="Virtual Raksha Kavach logo"
-        className="size-full scale-[1.12] object-contain"
-      />
+      <picture className="size-full">
+        <source srcSet="/virtuallogo.webp" type="image/webp" />
+        <img
+          src="/virtuallogo.jpeg"
+          alt="Virtual Raksha Kavach logo"
+          width={192}
+          height={192}
+          decoding="async"
+          className="size-full scale-[1.12] object-contain"
+        />
+      </picture>
     </span>
   );
 }

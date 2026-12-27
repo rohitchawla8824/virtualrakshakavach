@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server-core';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app.js';
+import { env } from '../src/config/env.js';
 import {
   createCsrfToken,
   hashOpaqueToken,
+  hashPassword,
   signAccessToken,
 } from '../src/modules/auth/auth.crypto.js';
 import type { UserRole } from '../src/modules/auth/auth.types.js';
@@ -141,6 +143,75 @@ describe.runIf(process.env.VRK_INTEGRATION === '1')('immediate session logout', 
       .get(auth + '/me')
       .set('Cookie', rotatedCookies)
       .expect(401);
+  });
+
+  it('renews customer login beyond the old absolute limit and revokes it on logout', async () => {
+    const password = 'TestPass21';
+    const user = await UserModel.create({
+      passwordHash: await hashPassword(password),
+      role: 'CUSTOMER',
+      status: 'ACTIVE',
+      mustChangePassword: false,
+    });
+    const customer = await CustomerModel.create({
+      userId: user.id,
+      customerNumber: 'VRK-909090',
+      displayName: 'Long Session Fixture',
+      status: 'ACTIVE',
+    });
+    const issuedAt = Date.now();
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(issuedAt));
+    try {
+      const login = await request(app)
+        .post(auth + '/customer/login')
+        .send({ customerNumber: customer.customerNumber, password })
+        .expect(200);
+      const key = login.body.user.sessionKey;
+      const cookies = login.headers['set-cookie'] as unknown as string[];
+      expect(cookies.find((cookie) => cookie.startsWith('vrk_refresh='))).toContain(
+        'Max-Age=34560000',
+      );
+      const family = await AuthSessionModel.findOne({ familyId: key, revokedAt: null });
+      expect(family?.familyExpiresAt).toBeNull();
+
+      const later = issuedAt + (env.AUTH_SESSION_MAX_DAYS + 1) * 86_400_000;
+      vi.setSystemTime(new Date(later));
+      await request(app).get(auth + '/me').set('Cookie', cookieHeader(cookies)).expect(401);
+      const status = await request(app)
+        .get(auth + '/csrf')
+        .set('Cookie', cookieHeader(cookies))
+        .expect(200);
+      expect(status.body.idle).toBeUndefined();
+
+      const refreshed = await request(app)
+        .post(auth + '/refresh')
+        .set('Cookie', cookieHeader(cookies))
+        .set('x-csrf-token', status.body.csrfToken)
+        .expect(200);
+      const rotatedCookies = cookieHeader(refreshed.headers['set-cookie'] as unknown as string[]);
+      expect(refreshed.body.user.sessionKey).toBe(key);
+      const rotated = await AuthSessionModel.findOne({ familyId: key, revokedAt: null });
+      expect(rotated?.expiresAt.getTime()).toBe(later + 400 * 86_400_000);
+      expect(rotated?.familyExpiresAt).toBeNull();
+      await request(app).get(auth + '/me').set('Cookie', rotatedCookies).expect(200);
+
+      await request(app)
+        .post(auth + '/logout')
+        .set('Cookie', rotatedCookies)
+        .set('x-csrf-token', refreshed.body.csrfToken)
+        .send({ sessionKey: key })
+        .expect(204);
+      await request(app).get(auth + '/me').set('Cookie', rotatedCookies).expect(401);
+      await request(app)
+        .post(auth + '/refresh')
+        .set('Cookie', rotatedCookies)
+        .set('x-csrf-token', refreshed.body.csrfToken)
+        .expect(401);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('revokes a valid access-only session and clears unrecognized stale cookies', async () => {

@@ -1,3 +1,4 @@
+import compression from 'compression';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import express from 'express';
@@ -120,6 +121,12 @@ if (env.SERVE_CLIENT === 'true') {
   if (!existsSync(index)) throw new Error('Client build is missing. Run npm run build.');
 
   app.use('/api', notFoundHandler);
+  app.use(
+    compression({
+      filter: (request, response) =>
+        !response.getHeader('Content-Range') && compression.filter(request, response),
+    }),
+  );
   app.use(
     express.static(clientDir, {
       index: false,

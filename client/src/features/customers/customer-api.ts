@@ -79,18 +79,16 @@ export type CustomerAccountActivation = {
   activationUrl?: string;
 };
 
-export async function fetchCustomers(params: {
-  q: string;
-  status: string;
-  page: number;
-  limit: number;
-}): Promise<CustomerPage> {
+export async function fetchCustomers(
+  params: { q: string; status: string; page: number; limit: number },
+  signal?: AbortSignal,
+): Promise<CustomerPage> {
   const query = new URLSearchParams();
   if (params.q) query.set('q', params.q);
   if (params.status !== 'ALL') query.set('status', params.status);
   query.set('page', String(params.page));
   query.set('limit', String(params.limit));
-  return authenticatedApiRequest<CustomerPage>(`/customers?${query.toString()}`);
+  return authenticatedApiRequest<CustomerPage>(`/customers?${query.toString()}`, { signal });
 }
 
 export function fetchCustomer(customerId: string): Promise<CustomerDetail> {
@@ -101,9 +99,10 @@ export function fetchOwnCustomer(): Promise<CustomerDetail> {
   return authenticatedApiRequest<CustomerDetail>('/customers/me');
 }
 
-export function fetchReferrers(q: string) {
+export function fetchReferrers(q: string, signal?: AbortSignal) {
   return authenticatedApiRequest<{ items: { id: string; name: string; customerNumber: string }[] }>(
     `/customers/referrers?${new URLSearchParams({ q })}`,
+    { signal },
   );
 }
 

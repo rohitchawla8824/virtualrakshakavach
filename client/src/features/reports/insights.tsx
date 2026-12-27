@@ -1,7 +1,8 @@
+import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { fetchCustomerRecords, setCustomerStatus } from '../customers/customer-api';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useToasts } from '@/components/ui/use-toasts';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -136,26 +137,18 @@ function Dates({ value, set }: { value: Range; set: (r: Range) => void }) {
     </div>
   );
 }
-function useDelay(text: string) {
-  const [value, set] = useState(text);
-  useEffect(() => {
-    const t = setTimeout(() => set(text), 300);
-    return () => clearTimeout(t);
-  }, [text]);
-  return value;
-}
 function Finder() {
   const [text, set] = useState(''),
-    q = useDelay(text.trim());
+    q = useDebouncedValue(text.trim());
   const result = useQuery({
     queryKey: ['insight-search', q],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       authenticatedApiRequest<{
         customers: Row[];
         invoices: Row[];
         statement?: string;
         receipt?: Row;
-      }>(base + 'search?q=' + encodeURIComponent(q)),
+      }>(base + 'search?q=' + encodeURIComponent(q), { signal }),
     enabled: q.length >= 2,
   });
   return (
@@ -1038,7 +1031,7 @@ export function InsightRecords() {
   function move(n: number) {
     update({ ...r, id, page: String(n) }, { replace: true });
   }
-  const delayed = useDelay(JSON.stringify(fields));
+  const delayed = useDebouncedValue(JSON.stringify(fields));
   const path =
     base +
     'records?' +
@@ -1055,7 +1048,8 @@ export function InsightRecords() {
     });
   const result = useQuery({
     queryKey: ['insight-records', path],
-    queryFn: () => authenticatedApiRequest<{ rows: Row[]; summary: Metrics }>(path),
+    queryFn: ({ signal }) =>
+      authenticatedApiRequest<{ rows: Row[]; summary: Metrics }>(path, { signal }),
     retry: false,
   });
   async function download(format: string) {

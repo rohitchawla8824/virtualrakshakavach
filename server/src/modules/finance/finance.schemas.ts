@@ -25,6 +25,16 @@ export const paymentListSchema = page.extend({
   customerId: id.optional(),
   status: z.enum(['PENDING', 'SUCCEEDED', 'FAILED', 'REVERSED']).optional(),
 });
+export const collectionListSchema = page
+  .extend({
+    period: z.enum(['all', 'today', 'month', 'custom']).default('all'),
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+  })
+  .refine(
+    ({ period, from, to }) => period === 'custom' ? Boolean(from && to && from <= to) : !from && !to,
+    { message: 'Choose a valid start and end date for a custom range.', path: ['to'] },
+  );
 const invoiceLineSchema = z
   .object({
     productId: id,

@@ -1,4 +1,5 @@
 import { PaidInvoicesPage } from './paid-invoices-page';
+import { EmployeeCollectionRecords } from './employee-collection-records';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -77,7 +78,13 @@ const todayInIndia = () =>
     month: '2-digit',
     day: '2-digit',
   }).format(new Date());
-export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' }) {
+export function FinancePage({
+  role,
+  collectionsOnly = false,
+}: {
+  role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER';
+  collectionsOnly?: boolean;
+}) {
   const intent=new URLSearchParams(role==='ADMIN'?location.search:'');
  const [customerId, setCustomerId] = useState(intent.get('customer')??'');
   const [invoiceCustomerId, setInvoiceCustomerId] = useState('');
@@ -141,7 +148,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const customers = useQuery({
     queryKey: ['finance-customers'],
     queryFn: () => fetchCustomers({ q: '', status: 'ACTIVE', page: 1, limit: 100 }),
-    enabled: role !== 'CUSTOMER' && (canInvoice || canPay),
+    enabled: role !== 'CUSTOMER' && (collectionsOnly ? paymentOpen && canPay : canInvoice || canPay),
   });
   const invoiceCustomers = useQuery({
     queryKey: ['invoice-customers', invoiceCustomerSearch],
@@ -177,17 +184,17 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
       if (invoiceTo) params.set('to', new Date(`${invoiceTo}T23:59:59.999+05:30`).toISOString());
       return fetchFilteredInvoices(params);
     },
-    enabled: canReadFinance || canInvoice,
+    enabled: !collectionsOnly && (canReadFinance || canInvoice),
   });
   const payments = useQuery({
     queryKey: ['payments'],
     queryFn: fetchPayments,
-    enabled: canReadFinance,
+    enabled: !collectionsOnly && canReadFinance,
   });
   const taxes = useQuery({
     queryKey: ['tax-configurations'],
     queryFn: fetchTaxConfigurations,
-    enabled: role === 'ADMIN' || user.data?.permissions?.includes('finance:read') === true,
+    enabled: !collectionsOnly && (role === 'ADMIN' || user.data?.permissions?.includes('finance:read') === true),
   });
   const refunds = useQuery({
     queryKey: ['refunds'],
@@ -202,19 +209,19 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
   const collections = useQuery({
     queryKey: ['payments', 'collections', collectionPage],
     queryFn: () => fetchCollections(collectionPage),
-    enabled: canReadFinance && showCollections,
+    enabled: !collectionsOnly && canReadFinance && showCollections,
   });
   const shownPayments = showCollections ? collections : payments;
   const paymentSubmissions = useQuery({
     queryKey: ['payment-submissions', 'PENDING_VERIFICATION'],
     queryFn: () => fetchPaymentSubmissions('PENDING_VERIFICATION'),
-    enabled: canVerifyPayments,
+    enabled: !collectionsOnly && canVerifyPayments,
   });
   const selected = customerId || (role === 'CUSTOMER' ? ownCustomer.data?.customer.id : '');
   const ledger = useQuery({
     queryKey: ['ledger', selected],
     queryFn: () => fetchLedger(selected!),
-    enabled: Boolean(selected) && canReadFinance,
+    enabled: !collectionsOnly && Boolean(selected) && canReadFinance,
   });
   const canRefund = role === 'ADMIN' || user.data?.permissions?.includes('refunds:request');
   const refresh = () => {
@@ -360,6 +367,119 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
       show(error instanceof Error ? error.message : 'Enter a valid verified amount.', 'error');
     }
   };
+  const paymentDialog = paymentOpen && (
+    <div className="fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center bg-black/50 p-3 sm:p-5">
+      <Panel className="max-h-full min-h-0 w-full max-w-lg space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-6">
+        <h2 className="text-xl font-bold">Record manual payment</h2>
+        <label className="block text-sm">
+          Customer
+          <select
+            className="field mt-1 w-full rounded-xl border p-2.5"
+            value={customerId}
+            onChange={(e) => setCustomerId(e.target.value)}
+          >
+            <option value="">Select customer</option>
+            {customers.data?.items.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Field
+          label="Amount in rupees"
+          type="text"
+          inputMode="decimal"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+        <label className="block text-sm">
+          Method
+          <select
+            className="field mt-1 w-full rounded-xl border p-2.5"
+            value={method}
+            onChange={(e) => setMethod(e.target.value)}
+          >
+            {['CASH', 'BANK_TRANSFER'].map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-sm">
+          Result
+          <select
+            className="field mt-1 w-full rounded-xl border p-2.5"
+            value={paymentStatus}
+            onChange={(e) => setPaymentStatus(e.target.value as 'SUCCEEDED' | 'FAILED')}
+          >
+            <option value="SUCCEEDED">Received</option>
+            <option value="FAILED">Failed / not received</option>
+          </select>
+        </label>
+        <Field label="Reference (optional)" id="payment-ref" />
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setPaymentOpen(false)}>
+            Close
+          </Button>
+          <Button
+            disabled={!customerId || !amount || paymentMutation.isPending}
+            onClick={() => {
+              let paise: number;
+              try {
+                paise = rupeesToPaise(amount);
+              } catch (error) {
+                return show(
+                  error instanceof Error ? error.message : 'Invalid amount.',
+                  'error',
+                );
+              }
+              paymentMutation.mutate({
+                customerId,
+                amountPaise: paise,
+                method,
+                status: paymentStatus,
+                idempotencyKey: key,
+                reference:
+                  (document.getElementById('payment-ref') as HTMLInputElement)?.value ||
+                  undefined,
+              });
+            }}
+          >
+            Save payment record
+          </Button>
+        </div>
+      </Panel>
+    </div>
+  );
+  if (collectionsOnly) {
+    return (
+      <section aria-labelledby="collections-title" className="min-w-0 space-y-5 sm:space-y-6">
+        {view}
+        <header className="flex flex-col gap-4 rounded-2xl border-l-4 border-[#B91C1C] bg-[#171717] p-4 text-white sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div>
+            <h1 id="collections-title" className="text-xl font-bold sm:text-2xl">Collections</h1>
+            <p className="mt-1 text-sm text-white/75">Successful payments for your assigned customers.</p>
+          </div>
+          {canPay && (
+            <Button className="min-h-11" onClick={() => setPaymentOpen(true)}>
+              <Plus aria-hidden="true" size={18} />
+              Record manual payment
+            </Button>
+          )}
+        </header>
+        {user.isPending ? (
+          <Skeleton className="h-32" />
+        ) : user.isError ? (
+          <ErrorState retry={() => void user.refetch()} />
+        ) : canReadFinance ? (
+          <EmployeeCollectionRecords />
+        ) : (
+          <EmptyState title="Collection totals unavailable" description="Finance access is required to view collection records." />
+        )}
+        {paymentDialog}
+      </section>
+    );
+  }
   return (
     <section aria-labelledby="finance-title" className="min-w-0 space-y-4 sm:space-y-6">
       {view}
@@ -1446,90 +1566,7 @@ export function FinancePage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER' 
           </Panel>
         </div>
       )}
-      {paymentOpen && (
-        <div className="fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center bg-black/50 p-3 sm:p-5">
-          <Panel className="max-h-full min-h-0 w-full max-w-lg space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-6">
-            <h2 className="text-xl font-bold">Record manual payment</h2>
-            <label className="block text-sm">
-              Customer
-              <select
-                className="field mt-1 w-full rounded-xl border p-2.5"
-                value={customerId}
-                onChange={(e) => setCustomerId(e.target.value)}
-              >
-                <option value="">Select customer</option>
-                {customers.data?.items.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.displayName}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Field
-              label="Amount in rupees"
-              type="text"
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-            />
-            <label className="block text-sm">
-              Method
-              <select
-                className="field mt-1 w-full rounded-xl border p-2.5"
-                value={method}
-                onChange={(e) => setMethod(e.target.value)}
-              >
-                {['CASH', 'BANK_TRANSFER'].map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-sm">
-              Result
-              <select
-                className="field mt-1 w-full rounded-xl border p-2.5"
-                value={paymentStatus}
-                onChange={(e) => setPaymentStatus(e.target.value as 'SUCCEEDED' | 'FAILED')}
-              >
-                <option value="SUCCEEDED">Received</option>
-                <option value="FAILED">Failed / not received</option>
-              </select>
-            </label>
-            <Field label="Reference (optional)" id="payment-ref" />
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setPaymentOpen(false)}>
-                Close
-              </Button>
-              <Button
-                disabled={!customerId || !amount || paymentMutation.isPending}
-                onClick={() => {
-                  let paise: number;
-                  try {
-                    paise = rupeesToPaise(amount);
-                  } catch (error) {
-                    return show(
-                      error instanceof Error ? error.message : 'Invalid amount.',
-                      'error',
-                    );
-                  }
-                  paymentMutation.mutate({
-                    customerId,
-                    amountPaise: paise,
-                    method,
-                    status: paymentStatus,
-                    idempotencyKey: key,
-                    reference:
-                      (document.getElementById('payment-ref') as HTMLInputElement)?.value ||
-                      undefined,
-                  });
-                }}
-              >
-                Save payment record
-              </Button>
-            </div>
-          </Panel>
-        </div>
-      )}
+      {paymentDialog}
       {refundTarget && (
         <div className="fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center bg-black/50 p-3 sm:p-5">
           <Panel className="max-h-full min-h-0 w-full max-w-lg space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-6">

@@ -20,10 +20,14 @@ describe('notification delivery', () => {
       message: 'Payment received.',
       attemptCount: 1,
     };
+    const findClaim = (result: typeof notification | null) => ({
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue(result),
+    });
     const claim = vi.spyOn(NotificationModel, 'findOneAndUpdate');
     claim
-      .mockReturnValueOnce({ lean: () => Promise.resolve(notification) } as never)
-      .mockReturnValueOnce({ lean: () => Promise.resolve(null) } as never);
+      .mockReturnValueOnce(findClaim(notification) as never)
+      .mockReturnValueOnce(findClaim(null) as never);
     const update = vi.spyOn(NotificationModel, 'updateOne').mockResolvedValue({} as never);
     await expect(runNotificationDeliveryJob(now)).resolves.toEqual({ delivered: 1, failed: 0 });
     expect(claim).toHaveBeenCalledWith(

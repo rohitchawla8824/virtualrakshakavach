@@ -33,7 +33,10 @@ import {
 } from './auth.idle.js';
 
 const dummyPasswordHash = bcrypt.hash(randomBytes(32).toString('hex'), env.BCRYPT_ROUNDS);
-const EMAIL_CHANGE_TTL_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Match the browser's maximum persistent cookie lifetime for customer refresh credentials.
+const CUSTOMER_REFRESH_TTL_MS = 400 * DAY_MS;
+const EMAIL_CHANGE_TTL_MS = DAY_MS;
 const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type PublicUser = {
@@ -73,19 +76,20 @@ function publicUser(user: {
 async function createSession(
   user: { id: string; role: UserRole; email?: string | null },
   familyId: string = randomUUID(),
-  familyExpiresAt?: Date,
+  familyExpiresAt?: Date | null,
   userAgent?: string,
   lastActivity?: Date,
 ): Promise<IssuedSession> {
   assertAuthConfiguration();
   const now = new Date();
   const absoluteExpiry =
-    familyExpiresAt ?? new Date(now.getTime() + env.AUTH_SESSION_MAX_DAYS * 24 * 60 * 60 * 1000);
+    user.role === 'CUSTOMER'
+      ? null
+      : (familyExpiresAt ?? new Date(now.getTime() + env.AUTH_SESSION_MAX_DAYS * DAY_MS));
   const refreshExpiresAt = new Date(
-    Math.min(
-      now.getTime() + env.AUTH_REFRESH_TTL_DAYS * 24 * 60 * 60 * 1000,
-      absoluteExpiry.getTime(),
-    ),
+    absoluteExpiry
+      ? Math.min(now.getTime() + env.AUTH_REFRESH_TTL_DAYS * DAY_MS, absoluteExpiry.getTime())
+      : now.getTime() + CUSTOMER_REFRESH_TTL_MS,
   );
   const refreshToken = createOpaqueToken();
   const session = await AuthSessionModel.create({
@@ -245,7 +249,7 @@ export async function rotateRefreshToken(refreshToken: string, userAgent?: strin
   }
 
   const now = new Date();
-  if (session.expiresAt <= now || session.familyExpiresAt <= now) {
+  if (session.expiresAt <= now || (session.familyExpiresAt && session.familyExpiresAt <= now)) {
     await AuthSessionModel.updateOne(
       { _id: session._id, revokedAt: null },
       { $set: { revokedAt: now } },
@@ -276,10 +280,24 @@ export async function rotateRefreshToken(refreshToken: string, userAgent?: strin
       _id: session._id,
       revokedAt: null,
       expiresAt: { $gt: rotationTime },
-      familyExpiresAt: { $gt: rotationTime },
-      ...(staff ? activeIdleFilter(rotationTime) : {}),
+      ...(staff
+        ? { familyExpiresAt: { $gt: rotationTime }, ...activeIdleFilter(rotationTime) }
+        : activeSessionFamilyFilter(rotationTime)),
     },
-    { $set: { revokedAt: rotationTime, replacedBySessionId: next.sessionId } },
+    {
+      $set: {
+        revokedAt: rotationTime,
+        replacedBySessionId: next.sessionId,
+        ...(!staff && {
+          expiresAt: new Date(
+            Math.min(
+              session.expiresAt.getTime(),
+              rotationTime.getTime() + env.AUTH_REFRESH_TTL_DAYS * DAY_MS,
+            ),
+          ),
+        }),
+      },
+    },
     { returnDocument: 'before' },
   );
   if (!rotated) {
@@ -327,8 +345,9 @@ export async function revokeLoginSession({
   if (sessionKey && sessionKey !== session.familyId) return false;
   const now = new Date();
   if (
-    session.familyExpiresAt <= now ||
-    (!session.replacedBySessionId && (session.revokedAt || session.expiresAt <= now))
+    !session.replacedBySessionId &&
+    (session.revokedAt || session.expiresAt <= now ||
+      (session.familyExpiresAt && session.familyExpiresAt <= now))
   )
     return true;
   if (!verifyCsrfToken(session.id, csrfToken))
@@ -372,23 +391,28 @@ export async function recordSessionActivity(refreshToken: string, ageMs: number)
   return idleSessionStatus(updated, user.role);
 }
 
+export function activeSessionFamilyFilter(now: Date) {
+  return { $or: [{ familyExpiresAt: { $gt: now } }, { familyExpiresAt: { $type: 'null' as const } }] };
+}
+
 export function getRefreshSession(refreshToken: string) {
   const now = new Date();
   return AuthSessionModel.findOne({
     refreshTokenHash: hashOpaqueToken(refreshToken),
     revokedAt: null,
     expiresAt: { $gt: now },
-    familyExpiresAt: { $gt: now },
+    ...activeSessionFamilyFilter(now),
   });
 }
 
 export async function getActiveSession(sessionId: string, userId: string) {
+  const now = new Date();
   return AuthSessionModel.findOne({
     _id: sessionId,
     userId,
     revokedAt: null,
-    expiresAt: { $gt: new Date() },
-    familyExpiresAt: { $gt: new Date() },
+    expiresAt: { $gt: now },
+    ...activeSessionFamilyFilter(now),
   });
 }
 

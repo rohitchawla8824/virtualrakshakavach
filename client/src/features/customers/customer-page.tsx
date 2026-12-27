@@ -1,3 +1,4 @@
+import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -90,8 +91,10 @@ function ReferralDetails({ customer, canCancel }: { customer: CustomerRecord; ca
   const [reason, setReason] = useState('');
   const [search, setSearch] = useState('');
   const [referrerId, setReferrerId] = useState('');
+  const referrerQuery = useDebouncedValue(search.trim());
   const referrers = useQuery({
-    queryKey: ['eligible-referrers', search], queryFn: () => fetchReferrers(search),
+    queryKey: ['eligible-referrers', referrerQuery],
+    queryFn: ({ signal }) => fetchReferrers(referrerQuery, signal),
     enabled: canCancel && action === 'correct',
   });
   const save = useMutation({
@@ -288,9 +291,10 @@ export function CustomerEditor({
   const [referred, setReferred] = useState(false);
   const [referrerSearch, setReferrerSearch] = useState('');
   const [referrerId, setReferrerId] = useState('');
+  const referrerQuery = useDebouncedValue(referrerSearch.trim());
   const referrers = useQuery({
-    queryKey: ['eligible-referrers', referrerSearch],
-    queryFn: () => fetchReferrers(referrerSearch),
+    queryKey: ['eligible-referrers', referrerQuery],
+    queryFn: ({ signal }) => fetchReferrers(referrerQuery, signal),
     enabled: isCreate && referred,
   });
   const [displayName, setDisplayName] = useState(customer?.displayName ?? prefill?.displayName ?? '');
@@ -1101,10 +1105,12 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
   const [removal, setRemoval] = useState<{ customer: CustomerRecord; step: 1 | 2 } | null>(null);
 
   const listStatus = status === 'ALL' ? 'ACTIVE' : status;
+  const searchQuery = useDebouncedValue(search.trim());
   const list = useQuery({
-    queryKey: ['customers', { search, status: listStatus, page }],
-    queryFn: () => fetchCustomers({ q: search, status: listStatus, page, limit: 20 }),
-    enabled: !ownPortal && !customerId && canReadCustomers,
+    queryKey: ['customers', { search: searchQuery, status: listStatus, page }],
+    queryFn: ({ signal }) =>
+      fetchCustomers({ q: searchQuery, status: listStatus, page, limit: 20 }, signal),
+    enabled: !ownPortal && !customerId && canReadCustomers && search.trim() === searchQuery,
   });
   const detail = useQuery({
     queryKey: ['customers', ownPortal ? 'me' : customerId],
@@ -1391,7 +1397,7 @@ export function CustomerManagementPage({ role }: { role: WorkspaceRole }) {
                     description="Use Add customer to create an account. Customer records remain restricted by employee permissions."
                   />
                 </div>
-              ) : list.isLoading ? (
+              ) : list.isLoading || search.trim() !== searchQuery ? (
                 <div className="space-y-3 p-5">
                   <Skeleton className="h-11" />
                   <Skeleton className="h-11" />

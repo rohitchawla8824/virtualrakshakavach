@@ -1,3 +1,4 @@
+import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera as CameraIcon } from 'lucide-react';
@@ -79,10 +80,14 @@ export function Picker({
   initial?: string;
 }) {
   const [q, setQ] = useState('');
+  const search = useDebouncedValue(q.trim());
   const { data, isFetching, error } = useQuery({
-    queryKey: ['camera', 'directory', type, q],
-    queryFn: () =>
-      cameraApi.get<List<DirectoryEntry>>('/directory?' + new URLSearchParams({ type, q })),
+    queryKey: ['camera', 'directory', type, search],
+    queryFn: ({ signal }) =>
+      cameraApi.get<List<DirectoryEntry>>(
+        '/directory?' + new URLSearchParams({ type, q: search }),
+        signal,
+      ),
     placeholderData: (previous) => previous,
   });
   const items = data?.items ?? [];

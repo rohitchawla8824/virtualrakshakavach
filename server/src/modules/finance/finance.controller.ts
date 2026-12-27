@@ -19,6 +19,7 @@ import {
   ledger,
   listInvoices,
   listPayments,
+  listCollectionOverview,
   listPaymentSubmissions,
   listRefunds,
   listTaxConfigurations,
@@ -132,6 +133,8 @@ export const invoicePdfController: RequestHandler = async (req, res) => {
 };
 export const listPaymentsController: RequestHandler = async (req, res) =>
   res.json(json(await listPayments(auth(req), req.query as never)));
+export const listCollectionOverviewController: RequestHandler = async (req, res) =>
+  res.json(json(await listCollectionOverview(auth(req), req.query as never)));
 export const createPaymentSubmissionController: RequestHandler = async (req, res) =>
   res.status(201).json({
     submission: json(await createPaymentSubmission(req.body, req.file?.buffer, auth(req))),

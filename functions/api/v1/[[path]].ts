@@ -31,13 +31,40 @@ export async function onRequest({ request, env }: PagesContext): Promise<Respons
   }
 
   const incoming = new URL(request.url);
-  const target = new URL(`${incoming.pathname}${incoming.search}`, origin);
+  const target = new URL(origin);
+  target.pathname = incoming.pathname;
+  target.search = incoming.search;
   const method = request.method.toUpperCase();
   const headers = new Headers(request.headers);
   headers.delete('host');
 
-  const init: RequestInit = { method, headers, redirect: 'manual' };
-  if (method !== 'GET' && method !== 'HEAD') init.body = request.body;
+  const upstream = new AbortController();
+  const timeout = setTimeout(() => upstream.abort(), 60_000);
+  const signal = AbortSignal.any([request.signal, upstream.signal]);
+  const init: RequestInit & { duplex?: 'half' } = { method, headers, redirect: 'manual', signal };
+  if (method !== 'GET' && method !== 'HEAD' && request.body) {
+    init.body = request.body;
+    init.duplex = 'half';
+  }
 
-  return fetch(new Request(target, init));
+  try {
+    return await fetch(target, init);
+  } catch (error) {
+    if (request.signal.aborted) throw error;
+    const timedOut = upstream.signal.aborted;
+    return Response.json(
+      {
+        error: {
+          code: timedOut ? 'API_TIMEOUT' : 'API_UNAVAILABLE',
+          message: timedOut
+            ? 'The server took too long to respond.'
+            : 'The server is temporarily unavailable. Please try again.',
+        },
+      },
+      { status: timedOut ? 504 : 502, headers: { 'Cache-Control': 'no-store' } },
+    );
+  } finally {
+    // Only limit the wait for response headers. Keep open media and event streams usable.
+    clearTimeout(timeout);
+  }
 }

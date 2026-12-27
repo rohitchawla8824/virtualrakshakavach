@@ -215,6 +215,10 @@ body {
   aspect-ratio: 584 / 765;
   transform: translate(-50%, -50%);
   background: url('/virtuallogo-transparent.png') center / contain no-repeat;
+  background-image: image-set(
+    url('/virtuallogo-transparent.webp') type('image/webp'),
+    url('/virtuallogo-transparent.png') type('image/png')
+  );
   content: '';
   opacity: 0.055;
   pointer-events: none;
@@ -251,6 +255,10 @@ body {
   aspect-ratio: 584 / 765;
   transform: translate(-50%, -50%);
   background: url('/virtuallogo-transparent.png') center / contain no-repeat;
+  background-image: image-set(
+    url('/virtuallogo-transparent.webp') type('image/webp'),
+    url('/virtuallogo-transparent.png') type('image/png')
+  );
   content: '';
   opacity: 0.14;
 }

@@ -89,7 +89,7 @@ const routes = [
         path: 'collections',
         element: (
           <PermissionGuard anyOf={['finance:read']} allOf={['customers:read', 'payments:record']}>
-            <FinancePage role="EMPLOYEE" />
+            <FinancePage role="EMPLOYEE" collectionsOnly />
           </PermissionGuard>
         ),
       },

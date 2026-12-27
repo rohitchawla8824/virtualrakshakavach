@@ -357,7 +357,16 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
       <article className="invoice-sheet mx-auto max-w-5xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-10">
         <header className="invoice-brand flex flex-col gap-4 border-b-2 border-red-700 pb-5 sm:flex-row sm:items-center sm:justify-between sm:gap-5 print:flex-row print:items-center print:justify-between">
           <div className="flex min-w-0 items-center gap-4">
-            <img className="h-14 w-14 shrink-0 rounded-lg object-contain" src="/virtuallogo.jpeg" alt="" />
+            <picture className="size-14 shrink-0">
+              <source srcSet="/virtuallogo.webp" type="image/webp" />
+              <img
+                className="size-full rounded-lg object-contain"
+                src="/virtuallogo.jpeg"
+                width={192}
+                height={192}
+                alt=""
+              />
+            </picture>
             <div className="min-w-0">
               <h2 className="text-lg font-extrabold tracking-wide">VIRTUAL RAKSHA KAVACH</h2>
               <p className="text-xs text-slate-500">
@@ -609,6 +618,10 @@ export function InvoiceDetailPage({ role }: { role: 'ADMIN' | 'EMPLOYEE' | 'CUST
                       className="h-auto max-h-80 w-full max-w-64 object-contain"
                       src="/images/virtual-raksha-kavach-upi-qr.png"
                       alt="Virtual Raksha Kavach UPI payment QR code"
+                      width={484}
+                      height={469}
+                      loading="lazy"
+                      decoding="async"
                       onError={() => setQrAvailable(false)}
                     />
                   ) : (

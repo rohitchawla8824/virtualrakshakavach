@@ -143,7 +143,7 @@ const authSessionSchema = new Schema(
     familyId: { type: String, required: true, index: true },
     refreshTokenHash: { type: String, required: true, select: false },
     expiresAt: { type: Date, required: true },
-    familyExpiresAt: { type: Date, required: true },
+    familyExpiresAt: { type: Date, default: null },
     revokedAt: { type: Date },
     replacedBySessionId: { type: Schema.Types.ObjectId, ref: 'AuthSession' },
     lastUsedAt: { type: Date },

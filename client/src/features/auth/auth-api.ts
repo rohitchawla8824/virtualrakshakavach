@@ -20,6 +20,7 @@ let csrfToken: string | undefined;
 let authRevision = 0;
 let staffSessionKey: string | undefined;
 let sessionKey: string | undefined;
+let sessionRole: AccountRole | undefined;
 let logoutRequest: Promise<boolean> | undefined;
 
 function withSessionLock<T>(callback: () => Promise<T>) {
@@ -31,6 +32,7 @@ export function clearSessionCredentials() {
   csrfToken = undefined;
   staffSessionKey = undefined;
   sessionKey = undefined;
+  sessionRole = undefined;
 }
 
 export class AuthApiError extends Error {
@@ -45,34 +47,54 @@ export class AuthApiError extends Error {
   }
 }
 
+async function withApiTimeout<T>(
+  timeoutMs: number,
+  callerSignal: AbortSignal | null | undefined,
+  send: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
+  try {
+    return await send(signal);
+  } catch (error) {
+    if (timeout.aborted && signal.reason === timeout.reason) {
+      throw new AuthApiError('The server took too long to respond.', 504, 'API_TIMEOUT');
+    }
+    throw error;
+  }
+}
+
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const revision = authRevision;
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
-  const response = await fetch(`${apiBaseUrl}${path}`, {
-    cache: 'no-store',
-    ...init,
-    credentials: 'include',
-    headers: {
-      Accept: 'application/json',
-      ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
-      ...init.headers,
-    },
+  return withApiTimeout(65_000, init.signal, async (signal) => {
+    const response = await fetch(`${apiBaseUrl}${path}`, {
+      cache: 'no-store',
+      ...init,
+      signal,
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
+        ...init.headers,
+      },
+    });
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => null)) as {
+        error?: { message?: string; code?: string | number; requestId?: string };
+      } | null;
+      if (revision === authRevision && payload?.error?.code === IDLE_TIMEOUT_CODE)
+        window.dispatchEvent(new Event(IDLE_TIMEOUT_EVENT));
+      throw new AuthApiError(
+        payload?.error?.message ?? 'Request failed. Please try again.',
+        response.status,
+        payload?.error?.code,
+        payload?.error?.requestId ?? response.headers.get('x-request-id') ?? undefined,
+      );
+    }
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
   });
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as {
-      error?: { message?: string; code?: string | number; requestId?: string };
-    } | null;
-    if (revision === authRevision && payload?.error?.code === IDLE_TIMEOUT_CODE)
-      window.dispatchEvent(new Event(IDLE_TIMEOUT_EVENT));
-    throw new AuthApiError(
-      payload?.error?.message ?? 'Request failed. Please try again.',
-      response.status,
-      payload?.error?.code,
-      payload?.error?.requestId ?? response.headers.get('x-request-id') ?? undefined,
-    );
-  }
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
 }
 
 export async function authenticatedApiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -91,7 +113,8 @@ export async function authenticatedApiRequest<T>(path: string, init: RequestInit
       return apiRequest<T>(path, { ...init, headers: { ...init.headers, ...csrfHeaders() } });
     }
   };
-  const key = staffSessionKey;
+  const isCustomer = sessionRole === 'CUSTOMER';
+  const key = isCustomer ? sessionKey : staffSessionKey;
   try {
     const result = await send();
     ensureSession(revision, sessionKey);
@@ -99,10 +122,11 @@ export async function authenticatedApiRequest<T>(path: string, init: RequestInit
   } catch (error) {
     ensureSession(revision, sessionKey);
     if (!key || !(error instanceof AuthApiError) || error.code !== 'UNAUTHENTICATED') throw error;
-    const { idle } = await getSessionStatus(init.signal ?? undefined);
-    if (idle?.key !== key) throw error;
-    await getCurrentUser();
-    ensureSession(revision, sessionKey);
+    const status = await getSessionStatus(init.signal ?? undefined);
+    if ((isCustomer ? status.sessionKey : status.idle?.key) !== key) throw error;
+    const user = await getCurrentUser();
+    if (user.sessionKey !== key) throw error;
+    ensureSession(revision, key);
     const result = await send();
     ensureSession(revision, sessionKey);
     return result;
@@ -113,24 +137,27 @@ export async function authenticatedApiDownload(path: string): Promise<Blob> {
   const revision = authRevision;
   await getCurrentUser();
   ensureSession(revision, sessionKey);
-  const response = await fetch(`${apiBaseUrl}${path}`, {
-    credentials: 'include',
-    cache: 'no-store',
-    headers: { Accept: 'text/csv' },
+  return withApiTimeout(90_000, undefined, async (signal) => {
+    const response = await fetch(`${apiBaseUrl}${path}`, {
+      credentials: 'include',
+      signal,
+      cache: 'no-store',
+      headers: { Accept: 'text/csv' },
+    });
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => null)) as {
+        error?: { message?: string; code?: string | number };
+      } | null;
+      throw new AuthApiError(
+        payload?.error?.message ?? 'Download failed. Please try again.',
+        response.status,
+        payload?.error?.code,
+      );
+    }
+    const blob = await response.blob();
+    ensureSession(revision, sessionKey);
+    return blob;
   });
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as {
-      error?: { message?: string; code?: string | number };
-    } | null;
-    throw new AuthApiError(
-      payload?.error?.message ?? 'Download failed. Please try again.',
-      response.status,
-      payload?.error?.code,
-    );
-  }
-  const blob = await response.blob();
-  ensureSession(revision, sessionKey);
-  return blob;
 }
 
 function csrfHeaders() {
@@ -142,6 +169,7 @@ function initializeSession(session: { user: CurrentUser; csrfToken: string }) {
   clearSessionCredentials();
   csrfToken = session.csrfToken;
   sessionKey = session.user.sessionKey;
+  sessionRole = session.user.role;
   return session.user;
 }
 
@@ -234,6 +262,7 @@ export async function getCurrentUser() {
     const { user } = await apiRequest<{ user: CurrentUser }>('/auth/me');
     ensureSession(revision, user.sessionKey);
     sessionKey = user.sessionKey;
+    sessionRole = user.role;
     return user;
   };
   try {

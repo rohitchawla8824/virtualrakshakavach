@@ -143,6 +143,28 @@ export const voidInvoice = (id: string, reason: string) =>
     method: 'POST',
     body: JSON.stringify({ reason }),
   });
+export type CollectionPeriod = 'all' | 'today' | 'month' | 'custom';
+export type CollectionRange = { period: Exclude<CollectionPeriod, 'custom'> } | {
+  period: 'custom';
+  from: string;
+  to: string;
+};
+type CollectionTotal = { amountPaise: string; count: number };
+export function fetchCollectionOverview(range: CollectionRange, page: number, signal: AbortSignal) {
+  const query = new URLSearchParams({ ...range, page: String(page) });
+  return authenticatedApiRequest<{
+    items: {
+      id: string;
+      receivedOn: string;
+      amountPaise: number;
+      method: string;
+      customerName?: string;
+      customerNumber?: string;
+    }[];
+    totals: Record<CollectionPeriod, CollectionTotal>;
+    pagination: { page: number; count: number; pages: number };
+  }>(`/payments/collection-overview?${query}`, { signal });
+}
 export const fetchCollections = (page: number) =>
   authenticatedApiRequest<{ items: Payment[]; pagination: InvoiceListResponse['pagination'] }>(`/payments?view=collections&page=${page}`);
 export const fetchPayments = () =>

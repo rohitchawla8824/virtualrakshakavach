@@ -10,7 +10,7 @@ import { ACCESS_COOKIE, REFRESH_COOKIE } from './auth.cookies.js';
 import { AuthError } from './auth.errors.js';
 import { requireActiveIdleSession } from './auth.idle.js';
 import type { AuthContext, UserRole } from './auth.types.js';
-import { getRefreshSession } from './auth.service.js';
+import { activeSessionFamilyFilter, getRefreshSession } from './auth.service.js';
 
 function unauthorized() {
   return new AuthError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
@@ -23,13 +23,14 @@ function createAuthenticateUser(allowPasswordChange: boolean): RequestHandler {
       const token = request.cookies?.[ACCESS_COOKIE];
       if (typeof token !== 'string') throw unauthorized();
       const claims = await verifyAccessToken(token);
+      const now = new Date();
       const [session, user] = await Promise.all([
         AuthSessionModel.findOne({
           _id: claims.sessionId,
           userId: claims.userId,
           revokedAt: null,
-          expiresAt: { $gt: new Date() },
-          familyExpiresAt: { $gt: new Date() },
+          expiresAt: { $gt: now },
+          ...activeSessionFamilyFilter(now),
         }),
         UserModel.findById(claims.userId),
       ]);

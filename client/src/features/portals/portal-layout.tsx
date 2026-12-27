@@ -101,6 +101,9 @@ function employeeLinks(permissions: string[] | undefined) {
       );
     if (to === '/employee/payment-verification')
       return permissions?.includes('payments:verify') === true;
+    if (to === '/employee/collections')
+      return permissions?.includes('finance:read') === true ||
+        (permissions?.includes('customers:read') === true && permissions.includes('payments:record'));
     return (
       permissions?.includes('finance:read') === true ||
       permissions?.includes('payments:record') === true
@@ -140,7 +143,7 @@ export function PortalLayout({ role }: { role: PortalRole }) {
 
   const inbox = useQuery({
     queryKey: ['managed-notifications', 'badge'],
-    queryFn: () => notificationHistory(),
+    queryFn: ({ signal }) => notificationHistory('', signal),
     refetchInterval: 30000,
   });
   const unread = inbox.data?.unread ?? 0;

@@ -467,6 +467,9 @@ describe('subscription rules', () => {
       lean: vi.fn().mockResolvedValue({ userId: '665f00000000000000000005' }),
     };
     vi.spyOn(CustomerModel, 'findById').mockReturnValue(customerQuery as never);
+    const findRecipients = vi.spyOn(CustomerModel, 'find').mockReturnValue(
+      chain([{ _id: '665f00000000000000000004', userId: '665f00000000000000000005' }]) as never,
+    );
     vi.spyOn(UserModel, 'findById').mockReturnValue({
       select: vi.fn().mockReturnThis(),
       session: vi.fn().mockReturnThis(),
@@ -479,6 +482,8 @@ describe('subscription rules', () => {
     const result = await runSubscriptionExpiryJob(new Date('2025-01-01T00:00:00Z'));
 
     expect(result).toEqual({ expired: 1, remindersChecked: 1 });
+    expect(findRecipients).toHaveBeenCalledOnce();
+    expect(findRecipients).toHaveBeenCalledWith({ _id: { $in: ['665f00000000000000000004'] } });
     expect(NotificationModel.updateOne).toHaveBeenCalledWith(
       expect.objectContaining({
         deduplicationKey: expect.stringContaining('subscription-expiry:'),

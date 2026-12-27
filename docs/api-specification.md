@@ -108,15 +108,21 @@ changes are bcrypt-hashed, audited, and revoke the target user's active sessions
 
 The auth session response includes a non-credential session family key for same-session logout synchronization across tabs. An optional matching `sessionKey` on logout prevents a delayed request from clearing a newer login. Logout clears browser authentication cookies, and authenticated responses use `Cache-Control: no-store`.
 
-Session defaults are configurable: access JWT 15 minutes, refresh token 7 days, and absolute session
-family limit 30 days. Refresh token use rotates the opaque token; reuse of a rotated token revokes its
-session family. Production cookies require HTTPS and use Secure, HttpOnly and SameSite Strict flags.
+Access JWTs default to 15 minutes for all roles. Staff refresh tokens default to 7 days with an
+absolute session family limit of 30 days. Refresh rotates the opaque token. Rotated credentials
+cannot obtain a new access token. Production cookies require HTTPS and use Secure, HttpOnly and
+SameSite Strict flags.
 Admin and Employee sessions expire after 600 seconds without reported user activity. Protected requests
 and refreshes enforce the deadline. Loading a page, checking CSRF, and rotating refresh tokens do not
 extend it. The activity endpoint accepts an elapsed event age in milliseconds from 0 to 60,000. The
 server uses its own clock and only lets the age move the effective event time earlier. Sessions that
-predate this policy use the stored session timestamp as their initial activity time. Customer sessions
-retain their existing expiry rules.
+predate this policy use the stored session timestamp as their initial activity time.
+
+Customer sessions have no inactivity timer or fixed family deadline. The portal renews access
+automatically while the customer's refresh cookie is retained. The refresh cookie and credential
+roll forward for up to 400 days per renewal, subject to browser cookie retention. Existing valid
+customer sessions switch to the rolling lifetime on their next refresh. Logout, account suspension
+and credential changes still revoke access.
 
 Unknown paths return HTTP `404` with a stable error code and safe message. Unexpected errors return
 HTTP `500` without stack traces or secret values in the response.
@@ -298,6 +304,7 @@ outstanding amount. Outstanding balances are never writable.
 | `POST /invoices/:invoiceId/reissue` | Admin | Reissue a voided subscription invoice with its original installation and tax snapshots. The original remains VOID. Retries return the same replacement. |
 | `GET /invoices/:invoiceId/pdf` | Admin, authorized assigned Employee, or owning Customer for eligible legacy invoices | Branded PDF. Admin can download the original VOID document, clearly marked VOID. Drafts and customer balance PDFs follow existing restrictions. Use `?inline=1` to print. |
 | `POST /payments`                                     | Admin; Employee with `payments:record`                                             | Record CASH or BANK_TRANSFER as SUCCEEDED or FAILED; idempotency key required. Customer UPI submissions must use the verification workflow below.                                                                                                           |
+| `GET /payments/collection-overview` | Admin; Employee with `finance:read` | Returns all-time, today and month-to-date collection totals in integer-paise strings and paginated successful payment rows. Employees see successful, non-sandbox payments for assigned customers. Filter records with `period` values `all`, `today`, `month` and `custom`. A custom range requires inclusive IST dates `from` and `to` in YYYY-MM-DD format. |
 | `GET /payments` | Admin, assigned Employee with `finance:read`, or owning Customer | Payment history. Optional `view=collections` returns successful payments only, with FIFO subscription and installation breakdown, plus other or advance amounts. |
 | `GET /payments/:paymentId`                           | Admin; assigned Employee; owning Customer                                          | Read a payment and invoice allocations for receipt/refund context.                                                                                                                                                                                          |
 | `GET /payments/:paymentId/receipt.pdf`               | Admin; assigned Employee with `finance:read` or `payments:verify`; owning Customer | Streams a separate receipt PDF only for successful payments; UPI receipts require staff verification. Captured invoice-balance snapshots are shown when available; legacy balances are not reconstructed.                                                   |

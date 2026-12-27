@@ -30,8 +30,8 @@ production; review production index changes before applying them.
 | `MONGODB_URI`                         | Production        | Private Atlas connection URI; optional only for local development without database-backed work |
 | `JWT_ACCESS_SECRET`                   | Auth / production | Random secret of at least 32 characters; generate with the command in `server/.env.example`    |
 | `AUTH_ACCESS_TTL_SECONDS`             | No                | Access token lifetime; defaults to 900 seconds                                                 |
-| `AUTH_REFRESH_TTL_DAYS`               | No                | Refresh token rotation lifetime; defaults to 7 days                                            |
-| `AUTH_SESSION_MAX_DAYS`               | No                | Absolute session-family lifetime; defaults to 30 days                                          |
+| `AUTH_REFRESH_TTL_DAYS`               | No                | Staff refresh token lifetime; defaults to 7 days                                            |
+| `AUTH_SESSION_MAX_DAYS`               | No                | Staff session-family lifetime; defaults to 30 days                                          |
 | `BCRYPT_ROUNDS`                       | No                | Password hash cost; defaults to 12, permitted range 10–15                                      |
 | `FRONTEND_URL`                        | Email links       | Base URL for customer activation and email-confirmation links; defaults to local Vite frontend |
 | `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURE` | Production        | SMTP transport settings; production requires a host                                            |

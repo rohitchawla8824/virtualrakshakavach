@@ -1,6 +1,6 @@
 import { SubscriptionModel } from '../subscriptions/subscription.model.js';
 import { createHash } from 'node:crypto';
-import mongoose, { Types } from 'mongoose';
+import mongoose, { Types, type PipelineStage } from 'mongoose';
 import { AuthError } from '../auth/auth.errors.js';
 import type { AuthContext } from '../auth/auth.types.js';
 import { CustomerModel, EmployeeModel, UserModel } from '../identity/identity.model.js';
@@ -1717,6 +1717,111 @@ export async function getPaymentSubmissionProof(submissionId: string, auth: Auth
       throw notFound();
   }
   return { data: submission.proofData, contentType: submission.proofContentType };
+}
+
+type CollectionTotal = { amountPaise: string; count: number };
+type CollectionQuery = {
+  page: number;
+  limit: number;
+  period: 'all' | 'today' | 'month' | 'custom';
+  from?: string;
+  to?: string;
+};
+
+export async function listCollectionOverview(auth: AuthContext, query: CollectionQuery, now = new Date()) {
+  permission(auth, 'finance:read');
+  const match: Record<string, unknown> = {
+    status: 'SUCCEEDED',
+    method: { $ne: 'RAZORPAY_SANDBOX' },
+  };
+  if (auth.role === 'EMPLOYEE') {
+    if (!auth.employeeId) throw denied();
+    match.customerId = {
+      $in: await CustomerModel.distinct('_id', { assignedEmployeeIds: auth.employeeId }),
+    };
+  }
+
+  const { period, from, to, page, limit } = query;
+  const today = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Asia/Kolkata',
+  }).format(now);
+  const firstDay = today.slice(0, 7) + '-01';
+  const midnight = (date: string) => new Date(date + 'T00:00:00+05:30');
+  const range = (start: string, end: string) => ({
+    $gte: midnight(start),
+    $lt: new Date(midnight(end).getTime() + 86_400_000),
+  });
+  const dailyRange = range(today, today);
+  const monthRange = range(firstDay, today);
+  const customRange = from && to ? range(from, to) : undefined;
+  const selectedRange =
+    period === 'today' ? dailyRange : period === 'month' ? monthRange : customRange;
+  const selected: PipelineStage.Match[] = selectedRange
+    ? [{ $match: { receivedOn: selectedRange } }]
+    : [];
+  const total = (dateFilter?: ReturnType<typeof range>): PipelineStage.FacetPipelineStage[] => [
+    ...(dateFilter ? [{ $match: { receivedOn: dateFilter } }] : []),
+    {
+      $group: {
+        _id: null,
+        amountPaise: { $sum: { $toDecimal: '$amountPaise' } },
+        count: { $sum: 1 },
+      },
+    },
+    { $project: { _id: 0, amountPaise: { $toString: '$amountPaise' }, count: 1 } },
+  ];
+  const [result] = await PaymentModel.aggregate<{
+    items: { _id: Types.ObjectId; receivedOn: Date; amountPaise: number; method: string; customerName?: string; customerNumber?: string }[];
+    all: CollectionTotal[];
+    today: CollectionTotal[];
+    month: CollectionTotal[];
+    custom?: CollectionTotal[];
+  }>([
+    { $match: match },
+    { $project: {
+      receivedOn: { $ifNull: ['$receivedAt', '$createdAt'] },
+      amountPaise: 1,
+      method: 1,
+      customerId: 1,
+    } },
+    {
+      $facet: {
+        all: total(),
+        today: total(dailyRange),
+        month: total(monthRange),
+        ...(customRange ? { custom: total(customRange) } : {}),
+        items: [
+          ...selected,
+          { $sort: { receivedOn: -1, _id: -1 } },
+          { $skip: (page - 1) * limit },
+          { $limit: limit },
+          { $lookup: {
+            from: CustomerModel.collection.name,
+            localField: 'customerId',
+            foreignField: '_id',
+            as: 'customer',
+            pipeline: [{ $project: { _id: 0, displayName: 1, customerNumber: 1 } }],
+          } },
+          { $project: {
+            receivedOn: 1,
+            amountPaise: 1,
+            method: 1,
+            customerName: { $first: '$customer.displayName' },
+            customerNumber: { $first: '$customer.customerNumber' },
+          } },
+        ],
+      },
+    },
+  ]);
+  const zero: CollectionTotal = { amountPaise: '0', count: 0 };
+  const totals = {
+    all: result?.all[0] ?? zero,
+    today: result?.today[0] ?? zero,
+    month: result?.month[0] ?? zero,
+    custom: result?.custom?.[0] ?? zero,
+  };
+  const count = totals[period].count;
+  return { items: result?.items ?? [], totals, pagination: { page, count, pages: Math.ceil(count / limit) } };
 }
 
 type CollectionPayment = Pick<InstanceType<typeof PaymentModel>, '_id' | 'receiptBalanceSnapshots'>;

@@ -1,3 +1,4 @@
+import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cctv, Maximize, Plus, RefreshCw } from 'lucide-react';
@@ -118,11 +119,13 @@ function CameraDashboard() {
 }
 function MonitoringStaff() {
   const [q, setQ] = useState('');
+  const search = useDebouncedValue(q.trim());
   const staff = useQuery({
-    queryKey: ['camera', 'monitoring-staff', q],
-    queryFn: () =>
+    queryKey: ['camera', 'monitoring-staff', search],
+    queryFn: ({ signal }) =>
       cameraApi.get<List<DirectoryEntry>>(
-        '/directory?' + new URLSearchParams({ type: 'monitoring', q }),
+        '/directory?' + new URLSearchParams({ type: 'monitoring', q: search }),
+        signal,
       ),
   });
   return (

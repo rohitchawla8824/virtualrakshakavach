@@ -2,7 +2,7 @@ import { notificationTabs } from './notification-controls';
 import { useState, type FormEvent } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { authenticatedApiRequest, getCurrentUser } from '@/features/auth/auth-api';
-import { Button, Panel } from '@/components/ui/primitives';
+import { Button, EmptyState, Panel, Skeleton } from '@/components/ui/primitives';
 
 type Role = 'ADMIN' | 'EMPLOYEE' | 'CUSTOMER';
 type Item = {
@@ -18,10 +18,9 @@ type Item = {
   status: string;
   createdAt: string;
 };
-export const notificationHistory = (params = '') =>
-  authenticatedApiRequest<{ items: Item[]; total: number; unread: number }>(
-    '/notifications/management?' + params,
-  );
+type NotificationHistory = { items: Item[]; total: number; unread: number };
+export const notificationHistory = (params = '', signal?: AbortSignal) =>
+  authenticatedApiRequest<NotificationHistory>('/notifications/management?' + params, { signal });
 
 export function NotificationsPage({ role }: { role: Role }) {
   const admin = role === 'ADMIN';
@@ -48,7 +47,7 @@ export function NotificationsPage({ role }: { role: Role }) {
   }).toString();
   const history = useQuery({
     queryKey: ['managed-notifications', params],
-    queryFn: () => notificationHistory(params),
+    queryFn: ({ signal }) => notificationHistory(params, signal),
     refetchInterval: 30000,
   });
   const recipients = useQuery({
@@ -82,8 +81,33 @@ export function NotificationsPage({ role }: { role: Role }) {
         method: 'PATCH',
         body: JSON.stringify({ read }),
       }),
-    onSuccess: refresh,
-    onError: (e) => setFailure(e.message),
+    onMutate: async ({ id, read }) => {
+      setFailure('');
+      const filter = { queryKey: ['managed-notifications'] };
+      await cache.cancelQueries(filter);
+      const previous = cache.getQueriesData<NotificationHistory>(filter);
+      const updates = previous.flatMap(([key, data]) => {
+        if (!data) return [];
+        const optimistic = cache.setQueryData<NotificationHistory>(key, {
+          ...data,
+          items: data.items.map((item) =>
+            item.id === id ? { ...item, status: read ? 'READ' : 'SENT' } : item,
+          ),
+          unread: Math.max(0, data.unread + (read ? -1 : 1)),
+        });
+        return [{ key, data, optimistic }];
+      });
+      return updates;
+    },
+    onError: (error, _variables, updates) => {
+      for (const { key, data, optimistic } of updates ?? []) {
+        cache.setQueryData<NotificationHistory>(key, (current) =>
+          current === optimistic && current ? data : current,
+        );
+      }
+      setFailure(error.message);
+    },
+    onSettled: refresh,
   });
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -237,11 +261,22 @@ export function NotificationsPage({ role }: { role: Role }) {
         </div>
       )}
       {history.isPending ? (
-        <p>Loading notifications…</p>
-      ) : history.isError ? (
+        <div aria-label="Loading notifications" role="status" className="space-y-3">
+          <Skeleton className="h-20" />
+          <Skeleton className="h-20" />
+          <Skeleton className="h-20" />
+        </div>
+      ) : history.isLoadingError ? (
         <p role="alert">{history.error.message}</p>
       ) : !history.data.items.length ? (
-        <p>No notifications.</p>
+        <EmptyState
+          title={tab === 'inbox' ? 'Your inbox is empty' : 'No notifications match'}
+          description={
+            tab === 'inbox'
+              ? 'Account updates and reminders will appear here.'
+              : 'Try a different recipient or tab.'
+          }
+        />
       ) : (
         history.data.items.map((i) => (
           <Panel key={i.id} className="space-y-2 break-words p-4">
@@ -250,7 +285,9 @@ export function NotificationsPage({ role }: { role: Role }) {
               aria-expanded={open === i.id}
               onClick={() => {
                 setOpen(open === i.id ? '' : i.id);
-                if (tab === 'inbox' && i.status === 'SENT') mark.mutate({ id: i.id, read: true });
+                if (open !== i.id && tab === 'inbox' && i.status === 'SENT' && !mark.isPending) {
+                  mark.mutate({ id: i.id, read: true });
+                }
               }}
             >
               {i.title ?? i.type.replaceAll('_', ' ')}

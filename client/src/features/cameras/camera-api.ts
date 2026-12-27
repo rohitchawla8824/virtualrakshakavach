@@ -86,7 +86,7 @@ export type Event = {
 export type List<T> = { items: T[]; total: number };
 
 export const cameraApi = {
-  get: <T>(path = '') => authenticatedApiRequest<T>('/cameras' + path),
+  get: <T>(path = '', signal?: AbortSignal) => authenticatedApiRequest<T>('/cameras' + path, { signal }),
   send: <T>(path: string, method: string, body?: unknown) =>
     authenticatedApiRequest<T>('/cameras' + path, {
       method,

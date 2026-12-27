@@ -909,16 +909,24 @@ export async function runSubscriptionExpiryJob(now = new Date()) {
   })
     .select('_id customerId endsAt')
     .lean();
+  const reminderRecipients = expiring.length
+    ? await CustomerModel.find({ _id: { $in: expiring.map((sub) => sub.customerId) } })
+        .select('userId')
+        .lean()
+    : [];
+  const reminderUsers = new Map(
+    reminderRecipients.map((customer) => [String(customer._id), customer.userId]),
+  );
   for (const sub of expiring) {
-    const customer = await CustomerModel.findById(sub.customerId).select('userId').lean();
-    if (!customer?.userId) continue;
+    const userId = reminderUsers.get(String(sub.customerId));
+    if (!userId) continue;
     const dateKey = sub.endsAt.toISOString().slice(0, 10);
     const expiryDate = new Intl.DateTimeFormat('en-IN', {
       dateStyle: 'medium',
       timeZone: 'Asia/Kolkata',
     }).format(sub.endsAt);
     await enqueueNotification({
-      userId: customer.userId,
+      userId,
       type: 'SUBSCRIPTION_EXPIRING',
       message: `Your subscription expires on ${expiryDate}. Renew soon to keep your protection active.`,
       entityType: 'Subscription',

@@ -22,6 +22,7 @@ import {
   listRefundsController,
   listInvoicesController,
   listPaymentsController,
+  listCollectionOverviewController,
   getPaymentController,
   paymentSubmissionProofController,
   receiptPdfController,
@@ -34,6 +35,7 @@ import {
   createInvoiceSchema,
   invoiceListSchema,
   paymentListSchema,
+  collectionListSchema,
   recordPaymentSchema,
   refundIdSchema,
   refundSchema,
@@ -114,6 +116,11 @@ invoiceRouter.post('/:invoiceId/reissue', requireCsrf, validateRequest({ params:
 invoiceRouter.get('/:invoiceId/pdf', validateRequest({ params: id }), invoicePdfController);
 export const paymentRouter = Router();
 paymentRouter.use(authenticateUser);
+paymentRouter.get(
+  '/collection-overview',
+  validateRequest({ query: collectionListSchema }),
+  listCollectionOverviewController,
+);
 paymentRouter.get('/', validateRequest({ query: paymentListSchema }), listPaymentsController);
 paymentRouter.post(
   '/',

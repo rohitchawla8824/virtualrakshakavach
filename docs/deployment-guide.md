@@ -119,7 +119,7 @@ Keep preview-branch environments disconnected from the demo database, or disable
 
 The repository provides:
 
-- `functions/api/v1/[[path]].ts` — Pages Function reverse proxy for API requests.
+- `functions/api/v1/[[path]].ts` — Pages Function reverse proxy for API requests. It returns a 504 if the origin takes over 60 seconds to send headers. Established event and camera streams can continue after that deadline.
 - `client/public/_routes.json` — restricts Function invocation to `/api/*`.
 - `client/public/_headers` — security headers for static frontend assets. API responses use Express
   Helmet. The CSP permits only application-origin scripts and connections plus inline chart height

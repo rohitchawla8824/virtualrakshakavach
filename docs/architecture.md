@@ -173,7 +173,8 @@ Relationships are initial schema definitions and indexes, not finalized business
 - Authentication uses a short-lived JWT access cookie plus a rotating opaque refresh cookie. Both
   are HttpOnly, SameSite Strict, and Secure in production. Refresh secrets and one-time links are
   stored only as hashes. A server-validated HMAC-bound CSRF token is required for cookie-authenticated
-  state changes. Sessions expire and are revocable server-side.
+  state changes. Staff sessions have idle and absolute time limits. Customer sessions renew through
+  a persistent refresh cookie and remain revocable server-side.
 - Email is the login identifier for Admin and Employee accounts; Customer accounts use Customer ID
   and password. Admins can create customer profiles with login credentials. Employees with
   `customers:create` can create customer profiles without login credentials; Admin can grant login
